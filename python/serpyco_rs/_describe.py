@@ -284,11 +284,21 @@ class _TypeResolver:
             with self.resolver_context.push(
                 dataclasses.replace(self.resolver_context.get(), discriminator_field=discriminator.name)
             ):
+                item_types: dict[str, BaseType] = {}
+                members: dict[str, Any] = {}
+                for arg in args:
+                    value = _get_discriminator_value(get_origin(arg) or arg, discriminator.name)
+                    # A repeated value would silently shadow the earlier member on load.
+                    if value in members:
+                        raise RuntimeError(
+                            f'Types {members[value]} and {arg} have the same discriminator value '
+                            f'"{value}" for field "{discriminator.name}"'
+                        )
+                    members[value] = arg
+                    item_types[value] = self.resolve(arg)
+
                 return DiscriminatedUnionType(
-                    item_types={
-                        _get_discriminator_value(get_origin(arg) or arg, discriminator.name): self.resolve(arg)
-                        for arg in args
-                    },
+                    item_types=item_types,
                     ref_name=name,
                     dump_discriminator=discriminator.name,
                     load_discriminator=_apply_format(annotations.get(FieldFormat, NoFormat), discriminator.name),
