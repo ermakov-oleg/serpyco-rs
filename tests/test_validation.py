@@ -369,6 +369,37 @@ def test_tuple_validation__invalid_length():
     assert e.value.errors == [ErrorItem(message="[1, 'foo', 3] has more than 2 items", instance_path='')]
 
 
+def test_dict_validation__too_few_properties():
+    s = Serializer(Annotated[dict[str, int], MinLength(2)])
+    _check_errors(s, {'a': 1}, [ErrorItem(message="{'a': 1} has less than 2 properties", instance_path='')])
+
+
+def test_dict_validation__too_many_properties():
+    s = Serializer(Annotated[dict[str, int], MaxLength(1)])
+    _check_errors(
+        s, {'a': 1, 'b': 2}, [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='')]
+    )
+
+
+def test_dict_validation__instance_path():
+    @dataclass
+    class Holder:
+        values: Annotated[dict[str, int], MaxLength(1)]
+
+    s = Serializer(Holder)
+    _check_errors(
+        s,
+        {'values': {'a': 1, 'b': 2}},
+        [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='values')],
+    )
+
+
+def test_dict_validation__inclusive_boundary():
+    s = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(2)])
+    assert s.load({'a': 1}) == {'a': 1}
+    assert s.load({'a': 1, 'b': 2}) == {'a': 1, 'b': 2}
+
+
 def test_bytes_validation__invalid_type():
     s = Serializer(bytes)
     with pytest.raises(SchemaValidationError) as e:

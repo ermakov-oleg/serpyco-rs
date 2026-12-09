@@ -526,6 +526,17 @@ def test_array_length():
     }
 
 
+def test_dict_length():
+    serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10)])
+    assert serializer.get_json_schema() == {
+        '$schema': 'https://json-schema.org/draft/2020-12/schema',
+        'type': 'object',
+        'additionalProperties': {'type': 'integer', 'format': 'int64'},
+        'minProperties': 1,
+        'maxProperties': 10,
+    }
+
+
 def test_json_schema__exclusive_bounds():
     serializer = Serializer(Annotated[int, Min(0, inclusive=False), Max(10, inclusive=False)])
     assert serializer.get_json_schema() == {

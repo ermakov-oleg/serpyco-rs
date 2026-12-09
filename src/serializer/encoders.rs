@@ -175,7 +175,7 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
         self.inner.accepts_kind(kind)
     }
 
-    // `load_query_params` loads through this view, so a wrapped container's constraints are skipped.
+    // `load_query_params` reads only the field layout from this view; it loads through `self`.
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         self.inner.as_container_encoder()
     }

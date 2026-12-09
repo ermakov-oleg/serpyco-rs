@@ -226,3 +226,12 @@ def test_load_query_params__dict_of_lists():
         'foo': [1, 2],
         'bar': [3],
     }
+
+
+def test_load_query_params__dict_length_bound():
+    serializer = serpyco_rs.Serializer(Annotated[dict[str, int], metadata.MaxLength(1)])
+    with pytest.raises(serpyco_rs.SchemaValidationError) as e:
+        serializer.load_query_params(MultiDict({'a': '1', 'b': '2'}))
+    assert e.value.errors == [
+        serpyco_rs.ErrorItem(message="{'a': '1', 'b': '2'} has more than 1 properties", instance_path='')
+    ]

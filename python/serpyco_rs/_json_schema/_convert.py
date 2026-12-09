@@ -263,6 +263,8 @@ def _(arg: _type_info.ArrayType, doc: str | None = None, *, config: Config) -> S
 def _(arg: _type_info.DictionaryType, doc: str | None = None, *, config: Config) -> Schema:
     return ObjectType(
         additionalProperties=to_json_schema(arg.value_type, config=config),
+        minProperties=arg.min_length,
+        maxProperties=arg.max_length,
         description=doc,
         config=config,
         json_schema_extensions=arg.json_schema_extensions,

@@ -185,7 +185,9 @@ impl Serializer {
             }
         };
 
-        encoder
+        // Through the root, not the container view: a `Checked` root forwards the view to
+        // its inner encoder, so loading via the view would skip the root's constraints.
+        self.encoder
             .load(&new_data, &instance_path, &ctx)
             .map_err(SerdeError::into_py_err)
     }
@@ -327,14 +329,17 @@ pub fn get_encoder(
             let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
             let value_encoder = get_encoder(py, value_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = DictionaryEncoder {
-                key_encoder,
-                value_encoder,
-                omit_none: type_info.omit_none,
-                key_is_plain_str,
-            };
+            let encoder = with_constraints(
+                DictionaryEncoder {
+                    key_encoder,
+                    value_encoder,
+                    omit_none: type_info.omit_none,
+                    key_is_plain_str,
+                },
+                Constraint::dict_length(type_info.min_length, type_info.max_length),
+            );
 
-            encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
+            encoder_state.register(py, encoder, base_type, python_object_id)?
         }
         Type::Array(type_info, base_type, python_object_id) => {
             let item_type = get_object_type(type_info.item_type.bind(py))?;

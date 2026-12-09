@@ -213,10 +213,15 @@ class _TypeResolver:
             )
 
         if origin in {Mapping, dict}:
+            min_length_meta = annotations.get(MinLength)
+            max_length_meta = annotations.get(MaxLength)
+
             return DictionaryType(
                 key_type=(self.resolve(args[0]) if args else AnyType(custom_encoder=None)),
                 value_type=(self.resolve(args[1]) if args else AnyType(custom_encoder=None)),
                 omit_none=annotations.get(NoneFormat, KeepNone).omit,
+                min_length=min_length_meta.value if min_length_meta else None,
+                max_length=max_length_meta.value if max_length_meta else None,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -367,6 +372,11 @@ class _TypeResolver:
         for field in fields:
             if field.is_flattened:
                 if isinstance(field.field_type, DictionaryType):
+                    if field.field_type.min_length is not None or field.field_type.max_length is not None:
+                        raise RuntimeError(
+                            f"Flatten dict field '{field.name}' cannot have MinLength/MaxLength: "
+                            f'it only holds the keys left over after the other fields.'
+                        )
                     dict_flatten_fields.append(field)
                 elif isinstance(field.field_type, (EntityType, TypedDictType)):
                     struct_flatten_fields.append(field)

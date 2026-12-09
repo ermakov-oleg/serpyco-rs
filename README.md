@@ -347,7 +347,7 @@ ser.load(0.0)
 ```
 
 ### MinLength / MaxLength
-`MinLength` / `MaxLength` can be used to restrict the length of loaded strings or lists. Bounds are **inclusive**.
+`MinLength` / `MaxLength` can be used to restrict the length of loaded strings, lists or dicts (number of items / keys). Bounds are **inclusive**.
 
 ```python
 from typing import Annotated
