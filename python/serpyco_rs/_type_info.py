@@ -211,5 +211,17 @@ class RecursionHolder(BaseType):
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
+class PostLoadType(BaseType):
+    """Uncached wrapper: keeps the hook out of the inner type's identity (cache key, schema component)."""
+
+    inner: BaseType
+    func: Callable[[Any], Any]
+
+
+def unwrap_post_load(t: BaseType) -> BaseType:
+    return t.inner if isinstance(t, PostLoadType) else t
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
 class CustomType(BaseType):
     json_schema: dict[str, Any]

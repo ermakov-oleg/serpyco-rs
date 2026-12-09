@@ -197,6 +197,7 @@ Currently available:
 * MinLength / MaxLength
 * Pattern
 * CustomEncoder
+* post_load
 * NoneAsDefaultForOptional (ForceDefaultForOptional)
 * Flatten
 * JsonSchemaExtension
@@ -529,6 +530,47 @@ An exception raised by a custom `serialize`/`deserialize` function becomes an `E
 with the exception's class name (e.g. `"ValueError: ..."`). Raise `serpyco_rs.ValidationError('text')` to get `text`
 as the message. A `SchemaValidationError` (e.g. from a nested `Serializer.load`) keeps its errors, reported under
 the field's path.
+
+### post_load
+
+`post_load(func)` runs `func` on a value after it is loaded as usual (type check and constraints included).
+Raise from `func` to reject the value: the exception becomes a `SchemaValidationError` at that value's path, with
+the message built as for custom functions above (`ValidationError('text')` gives just `text`).
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+from serpyco_rs import Serializer
+from serpyco_rs.metadata import MinLength, post_load
+
+def unique(items: list[str]) -> list[str]:
+    if len(set(items)) != len(items):
+        raise ValueError('items must be unique')
+    return items
+
+@dataclass
+class Order:
+    tags: Annotated[list[str], MinLength(1), post_load(unique)]
+
+ser = Serializer(Order)
+ser.load({'tags': ['a', 'b']})
+>> Order(tags=['a', 'b'])
+ser.load({'tags': ['a', 'a']})
+>> SchemaValidationError(errors=[ErrorItem(message='ValueError: items must be unique', instance_path='tags')])
+```
+
+The return value of `func` replaces the loaded value, so `func` can also normalise it.
+A function that only checks must return its argument.
+
+```python
+ser = Serializer(Annotated[str, post_load(str.strip)])
+ser.load('  a ')
+>> 'a'
+```
+
+- Applies to load only (dict, JSON and MessagePack), not dump, and does not change the JSON Schema.
+- Combined with `deserialize_with`, `func` receives the value the custom deserializer produced.
+- Only one `post_load` per annotation: a second one in the same `Annotated` replaces the first.
 
 ### Bytes fields
 
