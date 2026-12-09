@@ -28,8 +28,8 @@ use super::encoders::{
     NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
 };
 use super::encoders::{
-    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder, TEncoder,
-    TimeEncoder,
+    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
+    PostLoadEncoder, TEncoder, TimeEncoder,
 };
 
 type CustomEncoderFns = (Option<Py<PyAny>>, Option<Py<PyAny>>);
@@ -475,6 +475,13 @@ pub fn get_encoder(
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
+        }
+        Type::PostLoad(type_info, _base_type) => {
+            let inner = get_object_type(type_info.inner.bind(py))?;
+            Box::new(PostLoadEncoder {
+                inner: get_encoder(py, inner, encoder_state, naive_datetime_to_utc)?,
+                func: type_info.func,
+            })
         }
         Type::RecursionHolder(type_info, base_type) => {
             let encoder_ref = encoder_state.get_encoder_ref(type_info.inner_type_id);

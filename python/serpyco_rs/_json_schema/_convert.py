@@ -204,18 +204,20 @@ def _(arg: _type_info.EntityType, doc: str | None = None, *, config: Config) -> 
     dict_flatten_additional_properties: bool | Schema | None = None
 
     for prop in arg.fields:
+        field_type = _type_info.unwrap_post_load(prop.field_type)
         if prop.is_flattened:
-            if isinstance(prop.field_type, _type_info.EntityType):
-                flattened_schema = to_json_schema(prop.field_type, prop.doc, config=config)
+            if isinstance(field_type, _type_info.EntityType):
+                flattened_schema = to_json_schema(field_type, prop.doc, config=config)
                 if isinstance(flattened_schema, ObjectType) and flattened_schema.properties:
                     properties.update(flattened_schema.properties)
                     if flattened_schema.required:
                         required.extend(flattened_schema.required)
-            elif isinstance(prop.field_type, _type_info.DictionaryType):
-                if isinstance(prop.field_type.value_type, _type_info.NeverType):
+            elif isinstance(field_type, _type_info.DictionaryType):
+                value_type = _type_info.unwrap_post_load(field_type.value_type)
+                if isinstance(value_type, _type_info.NeverType):
                     dict_flatten_additional_properties = False
                 else:
-                    dict_flatten_additional_properties = to_json_schema(prop.field_type.value_type, config=config)
+                    dict_flatten_additional_properties = to_json_schema(value_type, config=config)
         else:
             properties[prop.dict_key] = to_json_schema(prop.field_type, prop.doc, config=config)
             if prop.required:
@@ -290,6 +292,11 @@ def _(arg: _type_info.TupleType, doc: str | None = None, *, config: Config) -> S
 @to_json_schema.register
 def _(arg: _type_info.AnyType, doc: str | None = None, *, config: Config) -> Schema:
     return Schema(description=doc, config=config, json_schema_extensions=arg.json_schema_extensions)
+
+
+@to_json_schema.register
+def _(arg: _type_info.PostLoadType, doc: str | None = None, *, config: Config) -> Schema:
+    return to_json_schema(arg.inner, doc, config=config)
 
 
 @to_json_schema.register

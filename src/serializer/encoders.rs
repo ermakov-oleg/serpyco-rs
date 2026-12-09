@@ -2957,6 +2957,81 @@ impl Encoder for CustomEncoder {
     }
 }
 
+/// User hook run on the value `inner` loaded; its result replaces that value.
+#[derive(Debug, Clone)]
+pub struct PostLoadEncoder {
+    pub(crate) inner: Box<TEncoder>,
+    pub(crate) func: Py<PyAny>,
+}
+
+impl PostLoadEncoder {
+    #[inline(always)]
+    fn apply<'py>(
+        &self,
+        value: &Bound<'py, PyAny>,
+        instance_path: &InstancePath,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        self.func
+            .bind(value.py())
+            .call1((value,))
+            .map_err(|err| SerdeError::from_user_callback(err, instance_path))
+    }
+}
+
+impl Encoder for PostLoadEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.dump(value, ctx)
+    }
+
+    #[inline]
+    fn load<'a>(
+        &self,
+        value: &Bound<'a, PyAny>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'a, PyAny>> {
+        let value = self.inner.load(value, instance_path, ctx)?;
+        self.apply(&value, instance_path)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.inner.dump_format(value, writer, ctx)
+    }
+
+    #[inline]
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        let value = self.inner.load_format(py, parser, instance_path, ctx)?;
+        self.apply(&value, instance_path)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    // `load_query_params` reads only the field layout from this view; it loads through `self`.
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CustomTypeEncoder {
     pub(crate) dump: Py<PyAny>,

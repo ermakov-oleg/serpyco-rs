@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Annotated, Optional, Union
 
 from serpyco_rs import Serializer
-from serpyco_rs.metadata import MaxLength, MinLength, Pattern
+from serpyco_rs.metadata import MaxLength, MinLength, Pattern, post_load
 
 from .utils import repeat
 
@@ -79,6 +79,13 @@ def test_load_list_str_constrained(bench_or_check_refcount):
 
 def test_load_list_str_pattern(bench_or_check_refcount):
     serializer = Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]])
+    bench_or_check_refcount.group = 'list'
+    data = [f'string-number-{i}' for i in range(1000)]
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_list_str_post_load(bench_or_check_refcount):
+    serializer = Serializer(list[Annotated[str, post_load(str.strip)]])
     bench_or_check_refcount.group = 'list'
     data = [f'string-number-{i}' for i in range(1000)]
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))

@@ -229,6 +229,22 @@ impl OptionalTypeInfo {
     }
 }
 
+/// `post_load` hook around `inner`; kept out of the inner type so its identity is unchanged.
+#[derive(Clone, Debug)]
+pub struct PostLoadTypeInfo {
+    pub inner: Py<PyAny>,
+    pub func: Py<PyAny>,
+}
+
+impl PostLoadTypeInfo {
+    fn extract(type_info: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            inner: type_info.getattr("inner")?.unbind(),
+            func: type_info.getattr("func")?.unbind(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DictionaryTypeInfo {
     pub key_type: Py<PyAny>,
@@ -458,6 +474,7 @@ pub enum Type {
     Literal(LiteralTypeInfo, BaseTypeInfo),
     Any(BaseTypeInfo),
     RecursionHolder(RecursionHolderInfo, BaseTypeInfo),
+    PostLoad(PostLoadTypeInfo, BaseTypeInfo),
     Custom(BaseTypeInfo),
 }
 
@@ -482,6 +499,7 @@ type_registry! {
     Enum                : "EnumType"               => Info(EnumTypeInfo, EnumTypeInfo::extract),
     Literal             : "LiteralType"            => Info(LiteralTypeInfo, LiteralTypeInfo::extract),
     RecursionHolder     : "RecursionHolder"        => Info(RecursionHolderInfo, RecursionHolderInfo::extract),
+    PostLoad            : "PostLoadType"           => Info(PostLoadTypeInfo, PostLoadTypeInfo::extract),
     Optional            : "OptionalType"           => CachedInfo(OptionalTypeInfo, OptionalTypeInfo::extract),
     Array               : "ArrayType"              => CachedInfo(ArrayTypeInfo, ArrayTypeInfo::extract),
     Dictionary          : "DictionaryType"         => CachedInfo(DictionaryTypeInfo, DictionaryTypeInfo::extract),

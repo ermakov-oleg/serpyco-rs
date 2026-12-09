@@ -38,8 +38,33 @@ def test_deserialize_with__validation_error():
         serializer.load('foo')
 
     assert exc_info.value.errors == [
-        ErrorItem(message="ValueError: invalid literal for int() with base 10: 'foo'", instance_path='')
+        ErrorItem(message="invalid literal for int() with base 10: 'foo'", instance_path='')
     ]
+
+
+def test_deserialize_with__non_value_error_keeps_type_prefix():
+    def fail(value):
+        raise TypeError('bad type')
+
+    serializer = Serializer(Annotated[int, deserialize_with(fail)])
+    with pytest.raises(SchemaValidationError) as exc_info:
+        serializer.load(1)
+
+    assert exc_info.value.errors == [ErrorItem(message='TypeError: bad type', instance_path='')]
+
+
+def test_deserialize_with__empty_value_error_gives_type_name():
+    class EmptyError(ValueError):
+        pass
+
+    def fail(value):
+        raise EmptyError()
+
+    serializer = Serializer(Annotated[int, deserialize_with(fail)])
+    with pytest.raises(SchemaValidationError) as exc_info:
+        serializer.load(1)
+
+    assert exc_info.value.errors == [ErrorItem(message=EmptyError.__qualname__, instance_path='')]
 
 
 def _raise_validation_error(value):
