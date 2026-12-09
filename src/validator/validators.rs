@@ -3,8 +3,8 @@ use crate::serde_error::{Expected, Message, SchemaError, SerdeError};
 use crate::validator::InstancePath;
 
 use pyo3::exceptions::PyOverflowError;
-use pyo3::prelude::{PyAnyMethods, PyListMethods};
-use pyo3::types::{PyInt, PyList, PySequence, PyString};
+use pyo3::prelude::{PyAnyMethods, PyDictMethods, PyListMethods};
+use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString};
 use pyo3::{Bound, FromPyObject, PyAny, PyErr};
 use std::cmp::Ordering;
 use std::fmt::Display;
@@ -135,6 +135,9 @@ where
     }
 }
 
+// Variants are named after the annotation they implement (MinLength/MaxLength), and a
+// bare `Str`/`List`/`Dict` would be ambiguous once other constraint kinds are added.
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone)]
 pub enum Constraint {
     StrLength {
@@ -142,6 +145,10 @@ pub enum Constraint {
         max: Option<usize>,
     },
     ListLength {
+        min: Option<usize>,
+        max: Option<usize>,
+    },
+    DictLength {
         min: Option<usize>,
         max: Option<usize>,
     },
@@ -155,6 +162,10 @@ impl Constraint {
 
     pub fn list_length(min: Option<usize>, max: Option<usize>) -> Option<Self> {
         (min.is_some() || max.is_some()).then_some(Constraint::ListLength { min, max })
+    }
+
+    pub fn dict_length(min: Option<usize>, max: Option<usize>) -> Option<Self> {
+        (min.is_some() || max.is_some()).then_some(Constraint::DictLength { min, max })
     }
 
     /// A value of another Python type passes: the wrapped encoder owns the type error.
@@ -192,6 +203,22 @@ impl Constraint {
                     if let Some(max) = *max {
                         if len > max {
                             return Err(list_more_err(val, max, instance_path));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Constraint::DictLength { min, max } => {
+                if let Ok(val) = value.cast::<PyDict>() {
+                    let len = val.len();
+                    if let Some(min) = *min {
+                        if len < min {
+                            return Err(dict_less_err(val, min, instance_path));
+                        }
+                    }
+                    if let Some(max) = *max {
+                        if len > max {
+                            return Err(dict_more_err(val, max, instance_path));
                         }
                     }
                 }
@@ -239,6 +266,26 @@ fn list_less_err(val: &Bound<'_, PyList>, min: usize, instance_path: &InstancePa
 #[inline(never)]
 fn list_more_err(val: &Bound<'_, PyList>, max: usize, instance_path: &InstancePath) -> SerdeError {
     SchemaError::new(format!(r#"{val} has more than {max} items"#), instance_path).into()
+}
+
+#[cold]
+#[inline(never)]
+fn dict_less_err(val: &Bound<'_, PyDict>, min: usize, instance_path: &InstancePath) -> SerdeError {
+    SchemaError::new(
+        format!(r#"{val} has less than {min} properties"#),
+        instance_path,
+    )
+    .into()
+}
+
+#[cold]
+#[inline(never)]
+fn dict_more_err(val: &Bound<'_, PyDict>, max: usize, instance_path: &InstancePath) -> SerdeError {
+    SchemaError::new(
+        format!(r#"{val} has more than {max} properties"#),
+        instance_path,
+    )
+    .into()
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on

@@ -232,6 +232,8 @@ pub struct DictionaryTypeInfo {
     pub key_type: Py<PyAny>,
     pub value_type: Py<PyAny>,
     pub omit_none: bool,
+    pub min_length: Option<usize>,
+    pub max_length: Option<usize>,
 }
 
 impl DictionaryTypeInfo {
@@ -240,6 +242,8 @@ impl DictionaryTypeInfo {
             key_type: type_info.getattr("key_type")?.unbind(),
             value_type: type_info.getattr("value_type")?.unbind(),
             omit_none: type_info.getattr("omit_none")?.extract()?,
+            min_length: type_info.getattr("min_length")?.extract()?,
+            max_length: type_info.getattr("max_length")?.extract()?,
         })
     }
 }

@@ -1544,3 +1544,38 @@ def test_int_enum_from_string_is_unaffected(codec):
     assert serializer.load(dump_any(codec, 1)) is Numbers.ONE
     with pytest.raises(SchemaValidationError):
         serializer.load(dump_any(codec, 'nope'))
+
+
+@parametrize_codec
+def test_load_codec_dict_too_few_properties(codec):
+    s = Serializer(Annotated[dict[str, int], MinLength(2)], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'a': 1}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1} has less than 2 properties", instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_too_many_properties(codec):
+    s = Serializer(Annotated[dict[str, int], MaxLength(1)], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'a': 1, 'b': 2}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_length_inclusive_boundary(codec):
+    s = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(2)], codec=codec)
+    assert s.load(dump_any(codec, {'a': 1})) == {'a': 1}
+    assert s.load(dump_any(codec, {'a': 1, 'b': 2})) == {'a': 1, 'b': 2}
+
+
+@parametrize_codec
+def test_load_codec_dict_length_instance_path(codec):
+    @dataclass
+    class Holder:
+        values: Annotated[dict[str, int], MaxLength(1)]
+
+    s = Serializer(Holder, codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'values': {'a': 1, 'b': 2}}))
+    assert e.value.errors == [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='values')]

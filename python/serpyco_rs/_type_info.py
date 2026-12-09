@@ -171,6 +171,8 @@ class DictionaryType(BaseType):
     key_type: BaseType
     value_type: BaseType
     omit_none: bool = False
+    min_length: int | None = None
+    max_length: int | None = None
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)

@@ -3,7 +3,7 @@ from typing import Annotated, Any, Optional
 
 import pytest
 from serpyco_rs import SchemaValidationError, Serializer
-from serpyco_rs.metadata import Alias, Flatten
+from serpyco_rs.metadata import Alias, Flatten, MaxLength, MinLength
 from typing_extensions import Never, TypedDict
 
 
@@ -515,3 +515,14 @@ def test_typeddict_flatten_dict_never():
     invalid_data = {'name': 'John', 'extra': 'value'}
     with pytest.raises(SchemaValidationError, match='extra'):
         serializer.load(invalid_data)
+
+
+@pytest.mark.parametrize('bound', [MinLength(1), MaxLength(1)])
+def test_flatten_dict_with_length_bound_error(bound):
+    @dataclass
+    class WithBoundedFlatten:
+        name: str
+        extra: Annotated[dict[str, Any], Flatten, bound]
+
+    with pytest.raises(RuntimeError, match="Flatten dict field 'extra' cannot have MinLength/MaxLength"):
+        Serializer(WithBoundedFlatten)

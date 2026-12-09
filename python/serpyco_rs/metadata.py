@@ -30,14 +30,14 @@ class Max:
 
 @dataclass(frozen=True)
 class MinLength:
-    """Minimum length for strings/sequences. Use with ``Annotated[str, MinLength(1)]``."""
+    """Minimum length for strings/sequences/dicts. Use with ``Annotated[str, MinLength(1)]``."""
 
     value: int
 
 
 @dataclass(frozen=True)
 class MaxLength:
-    """Maximum length for strings/sequences. Use with ``Annotated[str, MaxLength(64)]``."""
+    """Maximum length for strings/sequences/dicts. Use with ``Annotated[str, MaxLength(64)]``."""
 
     value: int
 
