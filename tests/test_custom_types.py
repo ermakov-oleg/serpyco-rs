@@ -3,7 +3,7 @@ from ipaddress import AddressValueError, IPv4Address
 from typing import Optional
 
 import pytest
-from serpyco_rs import ErrorItem, SchemaValidationError, Serializer
+from serpyco_rs import ErrorItem, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._custom_types import CustomType
 
 
@@ -71,3 +71,24 @@ def test_custom_type__validation_error():
         ErrorItem(message="AddressValueError: Expected 4 octets in 'invalid'", instance_path='ip')
     ]
     assert isinstance(exc_info.value.__cause__, AddressValueError)
+
+
+class StrictIPv4AddressType(IPv4AddressType):
+    def deserialize(self, value: str) -> IPv4Address:
+        try:
+            return IPv4Address(value)
+        except AddressValueError as e:
+            raise ValidationError(f'{value!r} is not a valid IPv4 address') from e
+
+
+def test_custom_type__raises_validation_error():
+    @dataclass
+    class Data:
+        ip: IPv4Address
+
+    serializer = Serializer(Data, custom_type_resolver=lambda t: StrictIPv4AddressType() if t is IPv4Address else None)
+    with pytest.raises(SchemaValidationError) as exc_info:
+        serializer.load({'ip': 'invalid'})
+
+    assert exc_info.value.errors == [ErrorItem(message="'invalid' is not a valid IPv4 address", instance_path='ip')]
+    assert isinstance(exc_info.value.__cause__, ValidationError)

@@ -525,6 +525,11 @@ assert ser.load(val) == Foo(val='bar')
 
 **Note:** `CustomEncoder` has no effect to validation and JSON Schema generation.
 
+An exception raised by a custom `serialize`/`deserialize` function becomes an `ErrorItem` whose message is prefixed
+with the exception's class name (e.g. `"ValueError: ..."`). Raise `serpyco_rs.ValidationError('text')` to get `text`
+as the message. A `SchemaValidationError` (e.g. from a nested `Serializer.load`) keeps its errors, reported under
+the field's path.
+
 ### Bytes fields
 
 `serpyco-rs` can loads bytes fields as is (without base64 encoding and validation).
