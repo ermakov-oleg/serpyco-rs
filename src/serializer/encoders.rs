@@ -2009,15 +2009,15 @@ impl Encoder for EnumEncoder {
         instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'a, PyAny>> {
-        match self.load_map.bind(value.py()).get_item(value) {
-            Ok(Some(val)) => Ok(val),
-            _ if ctx.try_cast_from_string => {
+        match get_load_member(self.load_map.bind(value.py()), value) {
+            Some(val) => Ok(val),
+            None if ctx.try_cast_from_string => {
                 if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value, instance_path)
             }
-            _ => invalid_enum_item!(&self.enum_items, value, instance_path),
+            None => invalid_enum_item!(&self.enum_items, value, instance_path),
         }
     }
 

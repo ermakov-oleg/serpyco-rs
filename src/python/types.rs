@@ -401,7 +401,7 @@ impl EnumTypeInfo {
             let value = py_value.getattr(intern!(py_value.py(), "value"))?;
             let py_value_id = py_value.as_ptr() as *const _ as usize;
             dump_map.insert(py_value_id, value.clone().unbind());
-            load_map.set_item(&value, &py_value)?;
+            insert_load_member(&load_map, &value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 

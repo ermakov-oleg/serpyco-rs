@@ -1606,6 +1606,41 @@ def test_literal_int_enum_member_rejects_true(codec):
         serializer.load(_wire(codec, True))
 
 
+@parametrize_codec_or_dict
+def test_int_enum_rejects_true(codec):
+    class Numbers(IntEnum):
+        ONE = 1
+
+    serializer = Serializer(Numbers, codec=codec)
+    assert serializer.load(_wire(codec, 1)) is Numbers.ONE
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_enum_with_bool_value_rejects_one(codec):
+    class Flag(Enum):
+        ON = True
+
+    serializer = Serializer(Flag, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Flag.ON
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, 1))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('bool_first', [True, False])
+def test_enum_bool_member_does_not_collide_with_tuple_member(codec, bool_first):
+    # `(1, None) == (True, None)`, so a bool member must not be keyed by a tuple.
+    members = [('BOOL', True), ('TUPLE', (1, None))]
+    Mixed = Enum('Mixed', members if bool_first else members[::-1])
+
+    serializer = Serializer(Mixed, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Mixed.BOOL
+    if codec is None:
+        assert serializer.load(serializer.dump(Mixed.TUPLE)) is Mixed.TUPLE
+
+
 @parametrize_codec
 def test_load_codec_dict_too_few_properties(codec):
     s = Serializer(Annotated[dict[str, int], MinLength(2)], codec=codec)
