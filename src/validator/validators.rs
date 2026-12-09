@@ -177,114 +177,88 @@ impl Constraint {
         match self {
             Constraint::StrLength { min, max } => {
                 if let Ok(val) = value.cast::<PyString>() {
-                    let len = val.len()?;
-                    if let Some(min) = *min {
-                        if len < min {
-                            return Err(str_shorter_err(val, min, instance_path));
-                        }
-                    }
-                    if let Some(max) = *max {
-                        if len > max {
-                            return Err(str_longer_err(val, max, instance_path));
-                        }
+                    if out_of_bounds(val.len()?, *min, *max) {
+                        return Err(str_length_err(val, *min, *max, instance_path));
                     }
                 }
-                Ok(())
             }
             Constraint::ListLength { min, max } => {
                 if let Ok(val) = value.cast::<PyList>() {
-                    let len = val.len();
-                    if let Some(min) = *min {
-                        if len < min {
-                            return Err(list_less_err(val, min, instance_path));
-                        }
-                    }
-                    if let Some(max) = *max {
-                        if len > max {
-                            return Err(list_more_err(val, max, instance_path));
-                        }
+                    if out_of_bounds(val.len(), *min, *max) {
+                        return Err(list_length_err(val, *min, *max, instance_path));
                     }
                 }
-                Ok(())
             }
             Constraint::DictLength { min, max } => {
                 if let Ok(val) = value.cast::<PyDict>() {
-                    let len = val.len();
-                    if let Some(min) = *min {
-                        if len < min {
-                            return Err(dict_less_err(val, min, instance_path));
-                        }
-                    }
-                    if let Some(max) = *max {
-                        if len > max {
-                            return Err(dict_more_err(val, max, instance_path));
-                        }
+                    if out_of_bounds(val.len(), *min, *max) {
+                        return Err(dict_length_err(val, *min, *max, instance_path));
                     }
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 }
 
+#[inline(always)]
+fn out_of_bounds(len: usize, min: Option<usize>, max: Option<usize>) -> bool {
+    min.is_some_and(|min| len < min) || max.is_some_and(|max| len > max)
+}
+
+// The error builders re-read the length: they only run once a bound is broken, and the
+// shorter-than message wins when `min` is the broken one.
 #[cold]
 #[inline(never)]
-fn str_shorter_err(
+fn str_length_err(
     val: &Bound<'_, PyString>,
-    min: usize,
+    min: Option<usize>,
+    max: Option<usize>,
     instance_path: &InstancePath,
 ) -> SerdeError {
-    SchemaError::new(
-        format!(r#""{val}" is shorter than {min} characters"#),
-        instance_path,
-    )
-    .into()
+    let message = match min {
+        Some(min) if val.len().is_ok_and(|len| len < min) => {
+            format!(r#""{val}" is shorter than {min} characters"#)
+        }
+        _ => format!(
+            r#""{val}" is longer than {} characters"#,
+            max.unwrap_or_default()
+        ),
+    };
+    SchemaError::new(message, instance_path).into()
 }
 
 #[cold]
 #[inline(never)]
-fn str_longer_err(
-    val: &Bound<'_, PyString>,
-    max: usize,
+fn list_length_err(
+    val: &Bound<'_, PyList>,
+    min: Option<usize>,
+    max: Option<usize>,
     instance_path: &InstancePath,
 ) -> SerdeError {
-    SchemaError::new(
-        format!(r#""{val}" is longer than {max} characters"#),
-        instance_path,
-    )
-    .into()
+    let message = match min {
+        Some(min) if val.len() < min => format!(r#"{val} has less than {min} items"#),
+        _ => format!(r#"{val} has more than {} items"#, max.unwrap_or_default()),
+    };
+    SchemaError::new(message, instance_path).into()
 }
 
 #[cold]
 #[inline(never)]
-fn list_less_err(val: &Bound<'_, PyList>, min: usize, instance_path: &InstancePath) -> SerdeError {
-    SchemaError::new(format!(r#"{val} has less than {min} items"#), instance_path).into()
-}
-
-#[cold]
-#[inline(never)]
-fn list_more_err(val: &Bound<'_, PyList>, max: usize, instance_path: &InstancePath) -> SerdeError {
-    SchemaError::new(format!(r#"{val} has more than {max} items"#), instance_path).into()
-}
-
-#[cold]
-#[inline(never)]
-fn dict_less_err(val: &Bound<'_, PyDict>, min: usize, instance_path: &InstancePath) -> SerdeError {
-    SchemaError::new(
-        format!(r#"{val} has less than {min} properties"#),
-        instance_path,
-    )
-    .into()
-}
-
-#[cold]
-#[inline(never)]
-fn dict_more_err(val: &Bound<'_, PyDict>, max: usize, instance_path: &InstancePath) -> SerdeError {
-    SchemaError::new(
-        format!(r#"{val} has more than {max} properties"#),
-        instance_path,
-    )
-    .into()
+fn dict_length_err(
+    val: &Bound<'_, PyDict>,
+    min: Option<usize>,
+    max: Option<usize>,
+    instance_path: &InstancePath,
+) -> SerdeError {
+    let message = match min {
+        Some(min) if val.len() < min => format!(r#"{val} has less than {min} properties"#),
+        _ => format!(
+            r#"{val} has more than {} properties"#,
+            max.unwrap_or_default()
+        ),
+    };
+    SchemaError::new(message, instance_path).into()
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on
