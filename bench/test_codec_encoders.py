@@ -3,12 +3,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Optional, Union
+from typing import Annotated, Any, Optional, Union
 
 import pytest
 from typing_extensions import TypedDict
 
 from serpyco_rs import JSON, MSGPACK, Codec, Serializer
+from serpyco_rs.metadata import MaxLength, MinLength
 
 from .utils import repeat
 
@@ -121,6 +122,17 @@ def test_dump_list_str(bench_or_check_refcount, codec):
 @parametrize_codec
 def test_load_list_str(bench_or_check_refcount, codec):
     serializer = Serializer(list[str], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_str_constrained(bench_or_check_refcount, codec):
+    serializer = Serializer(
+        Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)], codec=codec
+    )
     bench_or_check_refcount.group = 'list_str (codec)'
     data = [f'string-number-{i}' for i in range(1000)]
     raw = serializer.dump(data)

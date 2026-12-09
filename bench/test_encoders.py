@@ -3,9 +3,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 
 from serpyco_rs import Serializer
+from serpyco_rs.metadata import MaxLength, MinLength
 
 from .utils import repeat
 
@@ -57,6 +58,15 @@ def test_load_list_simple_types(bench_or_check_refcount):
     serializer = Serializer(list[int])
     bench_or_check_refcount.group = 'list'
     data = list(range(1000))
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_list_str_constrained(bench_or_check_refcount):
+    serializer = Serializer(
+        Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)]
+    )
+    bench_or_check_refcount.group = 'list'
+    data = [f'string-number-{i}' for i in range(1000)]
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
