@@ -2173,9 +2173,9 @@ impl Encoder for TupleEncoder {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len(), None)?;
             let result = create_py_list(value.py(), seq_len)?;
-            for index in 0..seq_len {
+            for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                let val = self.encoders[index].dump(&item, ctx)?;
+                let val = encoder.dump(&item, ctx)?;
                 py_list_set_item(&result, index, val);
             }
 
@@ -2200,10 +2200,10 @@ impl Encoder for TupleEncoder {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len(), Some(instance_path))?;
             let result = create_py_tuple(value.py(), seq_len)?;
-            for index in 0..seq_len {
+            for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
                 let instance_path = instance_path.push(index);
-                let val = self.encoders[index].load(&item, &instance_path, ctx)?;
+                let val = encoder.load(&item, &instance_path, ctx)?;
                 py_tuple_set_item(&result, index, val);
             }
             Ok(result.into_any())
@@ -2224,9 +2224,9 @@ impl Encoder for TupleEncoder {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len(), None)?;
             writer.begin_array(Some(seq_len));
-            for index in 0..seq_len {
+            for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                self.encoders[index].dump_format(&item, writer, ctx)?;
+                encoder.dump_format(&item, writer, ctx)?;
                 writer.item_end();
             }
             writer.end_array();

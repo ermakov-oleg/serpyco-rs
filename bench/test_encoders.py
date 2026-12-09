@@ -3,9 +3,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 
 from serpyco_rs import Serializer
+from serpyco_rs.metadata import MaxLength, MinLength
 
 from .utils import repeat
 
@@ -60,6 +61,22 @@ def test_load_list_simple_types(bench_or_check_refcount):
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
+def test_load_list_str(bench_or_check_refcount):
+    serializer = Serializer(list[str])
+    bench_or_check_refcount.group = 'list'
+    data = [f'string-number-{i}' for i in range(1000)]
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_list_str_constrained(bench_or_check_refcount):
+    serializer = Serializer(
+        Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)]
+    )
+    bench_or_check_refcount.group = 'list'
+    data = [f'string-number-{i}' for i in range(1000)]
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
 def test_dump_small_list_simple_types(bench_or_check_refcount):
     serializer = Serializer(list[int])
     bench_or_check_refcount.group = 'small_list'
@@ -106,6 +123,13 @@ def test_dump_dict_dataclass_value(bench_or_check_refcount):
 
 def test_load_dict_simple_types(bench_or_check_refcount):
     serializer = Serializer(dict[str, int])
+    bench_or_check_refcount.group = 'dict'
+    data = {str(i): i for i in range(1000)}
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_dict_constrained(bench_or_check_refcount):
+    serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)])
     bench_or_check_refcount.group = 'dict'
     data = {str(i): i for i in range(1000)}
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
