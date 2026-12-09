@@ -34,13 +34,13 @@ use crate::python::{
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
     py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
 };
-use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap, StringTypeInfo};
+use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
 use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
-    check_bounds, check_int_bounds, check_length, check_sequence_bounds, check_sequence_size,
-    invalid_enum_item, invalid_type, invalid_type_dump, invalid_type_dump_err,
-    invalid_type_dump_err_with_cause, invalid_type_err, missing_required_property,
-    no_encoder_for_discriminator, sequence_size_err, sequence_size_ordering, str_as_bool,
+    check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
+    invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause, invalid_type_err,
+    missing_required_property, no_encoder_for_discriminator, sequence_size_err,
+    sequence_size_ordering, str_as_bool, Constraint,
 };
 use crate::validator::{Context, InstancePath};
 
@@ -109,6 +109,80 @@ pub trait ContainerEncoder: Encoder {
 }
 
 clone_trait_object!(Encoder);
+
+/// Adds value constraints to a base encoder so the base's load loop stays constraint-free.
+#[derive(Debug, Clone)]
+pub struct Checked<E> {
+    pub(crate) inner: E,
+    pub(crate) constraints: Box<[Constraint]>,
+}
+
+impl<E> Checked<E> {
+    #[inline(always)]
+    fn check(&self, value: &Bound<'_, PyAny>, instance_path: &InstancePath) -> SerdeResult<()> {
+        for constraint in self.constraints.iter() {
+            constraint.check(value, instance_path)?;
+        }
+        Ok(())
+    }
+}
+
+impl<E: Encoder + Clone> Encoder for Checked<E> {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.dump(value, ctx)
+    }
+
+    /// Input checked before `inner` runs: a list length error fails fast, before any item is loaded.
+    #[inline]
+    fn load<'a>(
+        &self,
+        value: &Bound<'a, PyAny>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'a, PyAny>> {
+        self.check(value, instance_path)?;
+        self.inner.load(value, instance_path, ctx)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.inner.dump_format(value, writer, ctx)
+    }
+
+    /// A streamed array's length is only known at its closing bracket, so the result is
+    /// checked after `inner`: an item error surfaces before a length error here.
+    #[inline]
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        let value = self.inner.load_format(py, parser, instance_path, ctx)?;
+        self.check(&value, instance_path)?;
+        Ok(value)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct NoopEncoder;
@@ -537,9 +611,7 @@ impl Encoder for DecimalEncoder {
 }
 
 #[derive(Debug, Clone)]
-pub struct StringEncoder {
-    pub(crate) type_info: StringTypeInfo,
-}
+pub struct StringEncoder;
 
 impl Encoder for StringEncoder {
     #[inline]
@@ -554,13 +626,7 @@ impl Encoder for StringEncoder {
         instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'a, PyAny>> {
-        if let Ok(val) = value.cast::<PyString>() {
-            check_length(
-                val,
-                self.type_info.min_length,
-                self.type_info.max_length,
-                instance_path,
-            )?;
+        if value.cast::<PyString>().is_ok() {
             Ok(value.clone())
         } else {
             invalid_type!("string", value, instance_path)
@@ -590,14 +656,7 @@ impl Encoder for StringEncoder {
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
-            let py_str = parser.take_pystring_known(py)?;
-            check_length(
-                &py_str,
-                self.type_info.min_length,
-                self.type_info.max_length,
-                instance_path,
-            )?;
-            return Ok(py_str.into_any());
+            return Ok(parser.take_pystring_known(py)?.into_any());
         }
         Err(wrong_type_at_cursor(parser, "string", instance_path))
     }
@@ -980,8 +1039,6 @@ impl ContainerEncoder for DictionaryEncoder {
 #[derive(Debug, Clone)]
 pub struct ArrayEncoder {
     pub(crate) encoder: Box<TEncoder>,
-    pub(crate) min_length: Option<usize>,
-    pub(crate) max_length: Option<usize>,
 }
 
 impl Encoder for ArrayEncoder {
@@ -1014,13 +1071,6 @@ impl Encoder for ArrayEncoder {
         let _guard = ctx.enter_depth()?;
         if let Ok(val) = value.cast::<PyList>() {
             let size = val.len();
-            check_sequence_bounds(
-                val,
-                size,
-                self.min_length,
-                self.max_length,
-                Some(instance_path),
-            )?;
             let result = create_py_list(value.py(), size)?;
 
             for index in 0..size {
@@ -1076,8 +1126,6 @@ impl Encoder for ArrayEncoder {
             // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
             items.reserve(parser.container_len_hint().unwrap_or(8));
             loop {
-                // Length is only known at the closing bracket, so an element-type
-                // error surfaces before a length error (dict path checks length up front).
                 let item_path = instance_path.push(items.len());
                 items.push(self.encoder.load_format(py, parser, &item_path, ctx)?);
                 if !parser.next_array_item()? {
@@ -1085,15 +1133,7 @@ impl Encoder for ArrayEncoder {
                 }
             }
         }
-        let list = PyList::new(py, items)?;
-        check_sequence_bounds(
-            &list,
-            list.len(),
-            self.min_length,
-            self.max_length,
-            Some(instance_path),
-        )?;
-        Ok(list.into_any())
+        Ok(PyList::new(py, items)?.into_any())
     }
 
     #[inline]
