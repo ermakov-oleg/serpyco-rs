@@ -34,7 +34,7 @@ use crate::python::{
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
     py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
 };
-use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
+use crate::python::{get_load_member, DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
 use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
@@ -2083,15 +2083,15 @@ impl Encoder for LiteralEncoder {
         instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'a, PyAny>> {
-        match self.load_map.bind(value.py()).get_item(value) {
-            Ok(Some(val)) => Ok(val),
-            _ if ctx.try_cast_from_string => {
+        match get_load_member(self.load_map.bind(value.py()), value) {
+            Some(val) => Ok(val),
+            None if ctx.try_cast_from_string => {
                 if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value, instance_path)
             }
-            _ => invalid_enum_item!(&self.enum_items, value, instance_path),
+            None => invalid_enum_item!(&self.enum_items, value, instance_path),
         }
     }
 

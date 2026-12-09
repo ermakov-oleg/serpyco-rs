@@ -4,7 +4,9 @@ use nohash_hasher::IntMap;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::{PyAnyMethods, PyModule};
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyDict, PyInt, PyList, PyListMethods, PySet, PyString, PyType};
+use pyo3::types::{
+    PyBool, PyDict, PyDictMethods, PyInt, PyList, PyListMethods, PySet, PyString, PyType,
+};
 use pyo3::{intern, Bound, Py, PyAny, PyResult, Python};
 use rustc_hash::FxHashMap;
 
@@ -336,6 +338,48 @@ fn add_str_member(map: &mut StrLoadMap, value: &Bound<'_, PyAny>, member: &Bound
     map.insert(text.into(), member.clone().unbind());
 }
 
+// A dict lookup has `0 == False`, but JSON Schema tells booleans from numbers: bool
+// members are keyed by these identity-only objects, which no member value can equal.
+static BOOL_KEYS: PyOnceLock<[Py<PyAny>; 2]> = PyOnceLock::new();
+
+fn insert_load_member(
+    load_map: &Bound<'_, PyDict>,
+    value: &Bound<'_, PyAny>,
+    member: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    if !value.is_exact_instance_of::<PyBool>() {
+        return load_map.set_item(value, member);
+    }
+    let py = value.py();
+    let keys = BOOL_KEYS.get_or_try_init(py, || -> PyResult<_> {
+        let object = py.get_type::<PyAny>();
+        Ok([object.call0()?.unbind(), object.call0()?.unbind()])
+    })?;
+    load_map.set_item(&keys[bool_index(value)], member)
+}
+
+/// Look a loaded value up in a `load_map` built by `insert_load_member`.
+#[inline(always)]
+pub fn get_load_member<'py>(
+    load_map: &Bound<'py, PyDict>,
+    value: &Bound<'py, PyAny>,
+) -> Option<Bound<'py, PyAny>> {
+    // A type-pointer check, not `cast_exact`: its error value costs refcount traffic per non-bool load.
+    let found = if value.is_exact_instance_of::<PyBool>() {
+        // Keys still unset: no bool member was ever registered.
+        load_map.get_item(&BOOL_KEYS.get(value.py())?[bool_index(value)])
+    } else {
+        load_map.get_item(value)
+    };
+    found.ok().flatten()
+}
+
+/// Slot of an exact `bool`: `True` and `False` are singletons, so identity decides.
+#[inline(always)]
+fn bool_index(value: &Bound<'_, PyAny>) -> usize {
+    usize::from(value.is(PyBool::new(value.py(), true)))
+}
+
 #[derive(Clone, Debug)]
 pub struct EnumTypeInfo {
     pub items_repr: String,
@@ -400,7 +444,7 @@ impl LiteralTypeInfo {
             };
 
             dump_map.set_item(&py_value, value.clone().unbind())?;
-            load_map.set_item(&value, &py_value)?;
+            insert_load_member(&load_map, &value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
 
