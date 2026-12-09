@@ -526,16 +526,16 @@ assert ser.load(val) == Foo(val='bar')
 
 **Note:** `CustomEncoder` has no effect to validation and JSON Schema generation.
 
-An exception raised by a custom `serialize`/`deserialize` function becomes an `ErrorItem` whose message is prefixed
-with the exception's class name (e.g. `"ValueError: ..."`). Raise `serpyco_rs.ValidationError('text')` to get `text`
-as the message. A `SchemaValidationError` (e.g. from a nested `Serializer.load`) keeps its errors, reported under
+An exception raised by a custom `serialize`/`deserialize` function becomes an `ErrorItem`. A `ValueError` (including
+`serpyco_rs.ValidationError`) gives its text as the message; other exceptions are prefixed with their class name
+(e.g. `"TypeError: ..."`). A `SchemaValidationError` (e.g. from a nested `Serializer.load`) keeps its errors, reported under
 the field's path.
 
 ### post_load
 
 `post_load(func)` runs `func` on a value after it is loaded as usual (type check and constraints included).
 Raise from `func` to reject the value: the exception becomes a `SchemaValidationError` at that value's path, with
-the message built as for custom functions above (`ValidationError('text')` gives just `text`).
+the message built as for custom functions above (a `ValueError` gives just its text).
 
 ```python
 from dataclasses import dataclass
@@ -556,7 +556,7 @@ ser = Serializer(Order)
 ser.load({'tags': ['a', 'b']})
 >> Order(tags=['a', 'b'])
 ser.load({'tags': ['a', 'a']})
->> SchemaValidationError(errors=[ErrorItem(message='ValueError: items must be unique', instance_path='tags')])
+>> SchemaValidationError(errors=[ErrorItem(message='items must be unique', instance_path='tags')])
 ```
 
 The return value of `func` replaces the loaded value, so `func` can also normalise it.

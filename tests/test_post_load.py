@@ -50,7 +50,7 @@ def test_post_load__return_value_replaces_loaded_value(codec):
 @parametrize_codec_or_dict
 def test_post_load__raise_rejects_at_top_level(codec):
     assert _load_errors(Annotated[int, post_load(_reject)], 1, codec) == [
-        ErrorItem(message='ValueError: rejected', instance_path='')
+        ErrorItem(message='rejected', instance_path='')
     ]
 
 
@@ -60,7 +60,7 @@ def test_post_load__raise_rejects_at_field_path(codec):
     class Foo:
         name: Annotated[str, post_load(_reject)]
 
-    assert _load_errors(Foo, {'name': 'a'}, codec) == [ErrorItem(message='ValueError: rejected', instance_path='name')]
+    assert _load_errors(Foo, {'name': 'a'}, codec) == [ErrorItem(message='rejected', instance_path='name')]
 
 
 @parametrize_codec_or_dict
@@ -92,9 +92,7 @@ def test_post_load__optional_is_called_with_none():
 
 
 def test_post_load__string_annotation_keeps_hook():
-    assert _load_errors(Annotated['int', post_load(_reject)], 1) == [
-        ErrorItem(message='ValueError: rejected', instance_path='')
-    ]
+    assert _load_errors(Annotated['int', post_load(_reject)], 1) == [ErrorItem(message='rejected', instance_path='')]
 
 
 _Plus3 = Annotated[int, post_load(lambda v: v + 3)]
@@ -135,5 +133,5 @@ class _Limit:
 
 def test_post_load__unhashable_callable_inside_optional():
     assert _load_errors(Optional[Annotated[int, post_load(_Limit(max=5))]], 6) == [
-        ErrorItem(message='ValueError: too big', instance_path='')
+        ErrorItem(message='too big', instance_path='')
     ]

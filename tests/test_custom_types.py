@@ -67,9 +67,7 @@ def test_custom_type__validation_error():
     with pytest.raises(SchemaValidationError) as exc_info:
         serializer.load({'ip': 'invalid'})
 
-    assert exc_info.value.errors == [
-        ErrorItem(message="AddressValueError: Expected 4 octets in 'invalid'", instance_path='ip')
-    ]
+    assert exc_info.value.errors == [ErrorItem(message="Expected 4 octets in 'invalid'", instance_path='ip')]
     assert isinstance(exc_info.value.__cause__, AddressValueError)
 
 
