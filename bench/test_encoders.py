@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Optional, Union
+from typing import Annotated, Literal, Optional, Union
 
 from serpyco_rs import Serializer
 from serpyco_rs.metadata import MaxLength, MinLength, Pattern, post_load
@@ -235,6 +235,13 @@ def test_load_enum(bench_or_check_refcount):
     serializer = Serializer(FooEunm)
     bench_or_check_refcount.group = 'enum'
     data = 'foo'
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_list_literal(bench_or_check_refcount):
+    serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]])
+    bench_or_check_refcount.group = 'literal'
+    data = ['foo', 'bar', 1, 2, True] * 200
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
