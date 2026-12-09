@@ -135,8 +135,7 @@ where
     }
 }
 
-// Variants are named after the annotation they implement (MinLength/MaxLength), and a
-// bare `Str`/`List`/`Dict` would be ambiguous once other constraint kinds are added.
+// The shared `Length` suffix mirrors the MinLength/MaxLength annotations.
 #[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone)]
 pub enum Constraint {
