@@ -516,6 +516,7 @@ pub fn get_encoder(
 fn str_constraints(type_info: &StringTypeInfo) -> Vec<Constraint> {
     Constraint::str_length(type_info.min_length, type_info.max_length)
         .into_iter()
+        .chain(type_info.pattern.clone().map(Constraint::Pattern))
         .collect()
 }
 

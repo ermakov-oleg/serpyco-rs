@@ -80,6 +80,7 @@ from .metadata import (
     NoneAsDefaultForOptional,
     NoneFormat,
     OmitNone,
+    Pattern,
     _Flatten,
 )
 
@@ -161,6 +162,11 @@ class _TypeResolver:
                 return self._resolve_with_meta(t)
 
             type_info = self._resolve_type(t, ref=ref)
+            if metadata.get(Pattern) and not isinstance(type_info, StringType):
+                raise RuntimeError(
+                    f'Pattern applies only to `str`, got {t!r}. '
+                    f'For optionals annotate the string: Annotated[str, Pattern(...)] | None'
+                )
             if isinstance(type_info, ContainerBaseType):
                 type_info.set_usages(context.get_usage_count(ref))
             context.cache_type(ref, type_info)
@@ -349,10 +355,12 @@ class _TypeResolver:
         if t is str:
             min_length_meta = annotations.get(MinLength)
             max_length_meta = annotations.get(MaxLength)
+            pattern_meta = annotations.get(Pattern)
 
             return StringType(
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                pattern=re.compile(pattern_meta.pattern) if pattern_meta else None,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )

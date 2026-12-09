@@ -195,6 +195,7 @@ Currently available:
 * Discriminator
 * Min / Max
 * MinLength / MaxLength
+* Pattern
 * CustomEncoder
 * NoneAsDefaultForOptional (ForceDefaultForOptional)
 * Flatten
@@ -359,6 +360,23 @@ ser.load("hello")  # OK (exactly 5 characters)
 
 ser.load("1234")
 >> SchemaValidationError: [ErrorItem(message='"1234" is shorter than 5 characters', instance_path='')]
+```
+
+### Pattern
+`Pattern` restricts a loaded `str` to values matching a regular expression. It uses `re.search` (unanchored, like JSON Schema `pattern`), so add `^` / `$` to match the whole string. An invalid regex raises `re.error` when the `Serializer` is created.
+
+`Pattern` is accepted only on `str`: for optionals write `Annotated[str, Pattern(...)] | None`.
+
+```python
+from typing import Annotated
+from serpyco_rs import Serializer
+from serpyco_rs.metadata import Pattern
+
+ser = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+ser.load("abc")  # OK
+
+ser.load("abc1")
+>> SchemaValidationError: [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')]
 ```
 
 ### NoneAsDefaultForOptional

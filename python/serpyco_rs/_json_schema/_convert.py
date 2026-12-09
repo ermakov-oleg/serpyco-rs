@@ -66,6 +66,7 @@ def _(arg: _type_info.StringType, doc: str | None = None, *, config: Config) -> 
     return StringType(
         minLength=arg.min_length,
         maxLength=arg.max_length,
+        pattern=arg.pattern.pattern if arg.pattern else None,
         description=doc,
         config=config,
         json_schema_extensions=arg.json_schema_extensions,

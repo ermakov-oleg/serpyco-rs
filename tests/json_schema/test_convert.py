@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 from serpyco_rs import JsonSchemaBuilder, Serializer
-from serpyco_rs.metadata import Alias, CamelCase, Discriminator, Max, MaxLength, Min, MinLength, OmitNone
+from serpyco_rs.metadata import Alias, CamelCase, Discriminator, Max, MaxLength, Min, MinLength, OmitNone, Pattern
 from typing_extensions import Never
 
 
@@ -534,6 +534,15 @@ def test_dict_length():
         'additionalProperties': {'type': 'integer', 'format': 'int64'},
         'minProperties': 1,
         'maxProperties': 10,
+    }
+
+
+def test_string_pattern():
+    serializer = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    assert serializer.get_json_schema() == {
+        '$schema': 'https://json-schema.org/draft/2020-12/schema',
+        'type': 'string',
+        'pattern': '^[a-z]+$',
     }
 
 

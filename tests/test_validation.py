@@ -1,3 +1,4 @@
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -8,7 +9,7 @@ from typing import Annotated, Any, Literal, TypedDict, Union
 import pytest
 from serpyco_rs import SchemaValidationError, Serializer
 from serpyco_rs._impl import ErrorItem
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength
+from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength, Pattern
 
 
 def _check_errors(s: Serializer, value: Any, expected_errors: list[ErrorItem]):
@@ -73,6 +74,63 @@ def test_string_validation__inclusive_boundary():
     s = Serializer(Annotated[str, MinLength(6), MaxLength(8)])
     assert s.load('abcdef') == 'abcdef'
     assert s.load('abcdefgh') == 'abcdefgh'
+
+
+def test_string_pattern__match():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    assert s.load('abc') == 'abc'
+
+
+def test_string_pattern__mismatch():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    _check_errors(s, 'abc1', [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__is_unanchored_search():
+    s = Serializer(Annotated[str, Pattern('[0-9]')])
+    assert s.load('abc1def') == 'abc1def'
+
+
+def test_string_pattern__combined_with_length():
+    s = Serializer(Annotated[str, MinLength(2), Pattern('^[a-z]+$')])
+    _check_errors(s, 'a', [ErrorItem(message='"a" is shorter than 2 characters', instance_path='')])
+    _check_errors(s, 'a1', [ErrorItem(message='"a1" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__field_path():
+    @dataclass
+    class Foo:
+        name: Annotated[str, Pattern('^[a-z]+$')]
+
+    s = Serializer(Foo)
+    _check_errors(s, {'name': 'A'}, [ErrorItem(message='"A" does not match "^[a-z]+$"', instance_path='name')])
+
+
+def test_string_pattern__dict_key():
+    s = Serializer(dict[Annotated[str, Pattern('^[a-z]+$')], int])
+    assert s.load({'ab': 1}) == {'ab': 1}
+    _check_errors(s, {'A1': 1}, [ErrorItem(message='"A1" does not match "^[a-z]+$"', instance_path='A1')])
+
+
+def test_string_pattern__invalid_regex():
+    with pytest.raises(re.error):
+        Serializer(Annotated[str, Pattern('(')])
+
+
+def test_string_pattern__on_non_str():
+    with pytest.raises(RuntimeError, match='Pattern applies only to `str`'):
+        Serializer(Annotated[int, Pattern('^1$')])
+
+
+def test_string_pattern__on_optional_str():
+    with pytest.raises(RuntimeError, match='Pattern applies only to `str`'):
+        Serializer(Annotated[str | None, Pattern('^a$')])
+
+
+def test_string_pattern__optional_with_annotated_str():
+    s = Serializer(Annotated[str, Pattern('^a$')] | None)
+    assert s.load(None) is None
+    assert s.load('a') == 'a'
 
 
 def test_string_validation__invalid_type():
