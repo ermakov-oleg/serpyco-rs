@@ -236,6 +236,15 @@ def test_load_dict_simple_types(bench_or_check_refcount, codec):
 
 
 @parametrize_codec
+def test_load_dict_constrained(bench_or_check_refcount, codec):
+    serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)], codec=codec)
+    bench_or_check_refcount.group = 'dict (codec)'
+    data = {str(i): i for i in range(1000)}
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
 def test_dump_uuid(bench_or_check_refcount, codec):
     serializer = Serializer(uuid.UUID, codec=codec)
     bench_or_check_refcount.group = 'uuid (codec)'
