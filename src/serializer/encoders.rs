@@ -175,6 +175,7 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
         self.inner.accepts_kind(kind)
     }
 
+    // `load_query_params` loads through this view, so a wrapped container's constraints are skipped.
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         self.inner.as_container_encoder()
     }
@@ -895,7 +896,7 @@ pub struct DictionaryEncoder {
     pub(crate) key_encoder: Box<TEncoder>,
     pub(crate) value_encoder: Box<TEncoder>,
     pub(crate) omit_none: bool,
-    /// Plain `str` key (no length bounds/custom encoder): the streaming load path
+    /// Plain `str` key (no constraints/custom encoder): the streaming load path
     /// uses the parsed key directly instead of re-validating via `key_encoder`.
     /// Measured: removing this costs ~3% Ir loading a 3-key `dict[str, int]` (500k iterations); see PR #272.
     pub(crate) key_is_plain_str: bool,

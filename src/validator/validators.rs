@@ -135,15 +135,12 @@ where
     }
 }
 
-/// A value-level check run by `Checked<E>` around a base encoder.
 #[derive(Debug, Clone)]
 pub enum Constraint {
-    /// `str` length in characters.
     StrLength {
         min: Option<usize>,
         max: Option<usize>,
     },
-    /// `list` length in items.
     ListLength {
         min: Option<usize>,
         max: Option<usize>,

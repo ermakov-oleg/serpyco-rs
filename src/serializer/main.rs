@@ -344,9 +344,7 @@ pub fn get_encoder(
                 ArrayEncoder {
                     encoder: items_encoder,
                 },
-                Constraint::list_length(type_info.min_length, type_info.max_length)
-                    .into_iter()
-                    .collect(),
+                Constraint::list_length(type_info.min_length, type_info.max_length),
             );
 
             encoder_state.register(py, encoder, base_type, python_object_id)?
@@ -518,16 +516,20 @@ fn str_constraints(type_info: &StringTypeInfo) -> Vec<Constraint> {
 
 /// Wraps in `Checked` only when there is something to check, so an unconstrained type
 /// keeps the bare encoder and pays nothing.
-fn with_constraints<E>(encoder: E, constraints: Vec<Constraint>) -> Box<TEncoder>
+fn with_constraints<E>(
+    encoder: E,
+    constraints: impl IntoIterator<Item = Constraint>,
+) -> Box<TEncoder>
 where
     E: Encoder + Clone + Send + Sync + 'static,
 {
+    let constraints: Box<[Constraint]> = constraints.into_iter().collect();
     if constraints.is_empty() {
         Box::new(encoder)
     } else {
         Box::new(Checked {
             inner: encoder,
-            constraints: constraints.into_boxed_slice(),
+            constraints,
         })
     }
 }
