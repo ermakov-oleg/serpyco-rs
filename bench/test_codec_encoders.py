@@ -9,7 +9,7 @@ import pytest
 from typing_extensions import TypedDict
 
 from serpyco_rs import JSON, MSGPACK, Codec, Serializer
-from serpyco_rs.metadata import MaxLength, MinLength, Pattern
+from serpyco_rs.metadata import MaxLength, MinLength, Pattern, post_load
 
 from .utils import repeat
 
@@ -142,6 +142,15 @@ def test_load_list_str_constrained(bench_or_check_refcount, codec):
 @parametrize_codec
 def test_load_list_str_pattern(bench_or_check_refcount, codec):
     serializer = Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [f'string-number-{i}' for i in range(1000)]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_str_post_load(bench_or_check_refcount, codec):
+    serializer = Serializer(list[Annotated[str, post_load(str.strip)]], codec=codec)
     bench_or_check_refcount.group = 'list_str (codec)'
     data = [f'string-number-{i}' for i in range(1000)]
     raw = serializer.dump(data)
