@@ -14,7 +14,7 @@ use std::fmt::Debug;
 #[derive(Debug)]
 pub(crate) struct ValidationError {
     #[pyo3(get)]
-    message: String,
+    pub(crate) message: String,
 }
 
 #[pymethods]
@@ -102,6 +102,31 @@ impl SchemaValidationError {
         }
         result.push_str("    ]\n)");
         result
+    }
+}
+
+impl SchemaValidationError {
+    /// `errors` re-rooted under `prefix`; `None` when empty so the caller keeps its own item.
+    pub(crate) fn rerooted_errors(&self, py: Python<'_>, prefix: &str) -> Option<Vec<ErrorItem>> {
+        let errors = self.errors.bind(py);
+        if errors.is_empty() {
+            return None;
+        }
+        let join = |inner: &str| match (prefix.is_empty(), inner.is_empty()) {
+            (true, _) => inner.to_owned(),
+            (_, true) => prefix.to_owned(),
+            _ => format!("{prefix}/{inner}"),
+        };
+        let items =
+            errors.iter().map(
+                |item| match item.cast::<ErrorItem>().map(|i| i.try_borrow()) {
+                    Ok(Ok(inner)) => {
+                        ErrorItem::new(inner.message.clone(), join(&inner.instance_path))
+                    }
+                    _ => ErrorItem::new(item.to_string(), prefix.to_owned()),
+                },
+            );
+        Some(items.collect())
     }
 }
 
