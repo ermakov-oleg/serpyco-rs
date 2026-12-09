@@ -1,11 +1,13 @@
 import sys
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
 import pytest
 from serpyco_rs import SchemaValidationError, Serializer
 from serpyco_rs.metadata import Discriminator
+
+T = TypeVar('T')
 
 
 @dataclass
@@ -86,6 +88,56 @@ def test_tagged_union__unsupported_types():
 
     assert exc_info.type is RuntimeError
     assert 'Unions supported only for dataclasses or attrs.' in exc_info.value.args[0]
+
+
+def test_tagged_union__duplicate_literal_value():
+    @dataclass
+    class First:
+        type: Literal['x']
+        a: int
+
+    @dataclass
+    class Second:
+        type: Literal['x']
+        b: int
+
+    with pytest.raises(RuntimeError) as exc_info:
+        Serializer(Annotated[Union[First, Second], Discriminator('type')])
+
+    assert exc_info.value.args[0] == (
+        f'Types {First} and {Second} have the same discriminator value "x" for field "type"'
+    )
+
+
+def test_tagged_union__duplicate_enum_and_str_value():
+    class Kind(str, Enum):
+        X = 'x'
+
+    @dataclass
+    class First:
+        type: Literal[Kind.X]
+        a: int
+
+    @dataclass
+    class Second:
+        type: Literal['x']
+        b: int
+
+    with pytest.raises(RuntimeError, match='same discriminator value "x"'):
+        Serializer(Annotated[Union[First, Second], Discriminator('type')])
+
+
+def test_tagged_union__duplicate_value_in_generic_parametrizations():
+    @dataclass
+    class Box(Generic[T]):
+        type: Literal['box']
+        value: T
+
+    with pytest.raises(RuntimeError) as exc_info:
+        Serializer(Annotated[Union[Box[int], Box[str]], Discriminator('type')])
+
+    assert 'Box[int]' in exc_info.value.args[0]
+    assert 'Box[str]' in exc_info.value.args[0]
 
 
 @dataclass
