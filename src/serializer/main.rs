@@ -11,13 +11,16 @@ use pyo3::types::{
 use pyo3::{intern, PyAny, PyResult};
 
 use crate::format::{EncodedKey, Parser, Writer};
-use crate::python::{get_object_type, BaseTypeInfo, EntityFieldInfo, StrLoadMap, Type};
+use crate::python::{
+    get_object_type, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo, Type,
+};
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
-    BooleanEncoder, BytesEncoder, CustomTypeEncoder, DiscriminatorKey, FloatEncoder, IntEncoder,
-    LiteralEncoder, NeverEncoder, NoneEncoder, QueryFields, StringEncoder, TypedDictEncoder,
-    UnionEncoder,
+    BooleanEncoder, BytesEncoder, Checked, CustomTypeEncoder, DiscriminatorKey, Encoder,
+    FloatEncoder, IntEncoder, LiteralEncoder, NeverEncoder, NoneEncoder, QueryFields,
+    StringEncoder, TypedDictEncoder, UnionEncoder,
 };
+use crate::validator::validators::Constraint;
 use crate::validator::{Context, InstancePath};
 
 use super::encoders::{
@@ -243,8 +246,8 @@ pub fn get_encoder(
             wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
         }
         Type::String(type_info, base_type) => {
-            let encoder = StringEncoder { type_info };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            let encoder = with_constraints(StringEncoder, str_constraints(&type_info));
+            wrap_with_custom_encoder(py, base_type, encoder)?
         }
         Type::Float(type_info, base_type) => {
             let encoder = FloatEncoder { type_info };
@@ -318,9 +321,7 @@ pub fn get_encoder(
             let key_is_plain_str = matches!(
                 &key_type,
                 Type::String(string_info, base)
-                    if string_info.min_length.is_none()
-                        && string_info.max_length.is_none()
-                        && base.custom_encoder.is_none()
+                    if str_constraints(string_info).is_empty() && base.custom_encoder.is_none()
             );
 
             let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
@@ -339,13 +340,14 @@ pub fn get_encoder(
             let item_type = get_object_type(type_info.item_type.bind(py))?;
             let items_encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = ArrayEncoder {
-                encoder: items_encoder,
-                min_length: type_info.min_length,
-                max_length: type_info.max_length,
-            };
+            let encoder = with_constraints(
+                ArrayEncoder {
+                    encoder: items_encoder,
+                },
+                Constraint::list_length(type_info.min_length, type_info.max_length),
+            );
 
-            encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
+            encoder_state.register(py, encoder, base_type, python_object_id)?
         }
         Type::Tuple(type_info, base_type, python_object_id) => {
             let mut encoders = vec![];
@@ -506,6 +508,32 @@ pub fn get_encoder(
     Ok(encoder)
 }
 
+fn str_constraints(type_info: &StringTypeInfo) -> Vec<Constraint> {
+    Constraint::str_length(type_info.min_length, type_info.max_length)
+        .into_iter()
+        .collect()
+}
+
+/// Wraps in `Checked` only when there is something to check, so an unconstrained type
+/// keeps the bare encoder and pays nothing.
+fn with_constraints<E>(
+    encoder: E,
+    constraints: impl IntoIterator<Item = Constraint>,
+) -> Box<TEncoder>
+where
+    E: Encoder + Clone + Send + Sync + 'static,
+{
+    let constraints: Box<[Constraint]> = constraints.into_iter().collect();
+    if constraints.is_empty() {
+        Box::new(encoder)
+    } else {
+        Box::new(Checked {
+            inner: encoder,
+            constraints,
+        })
+    }
+}
+
 fn wrap_with_custom_encoder(
     py: Python<'_>,
     base_type: BaseTypeInfo,
@@ -649,12 +677,22 @@ impl EncoderState {
         python_object_id: usize,
     ) -> PyResult<Box<TEncoder>>
     where
-        T: Clone + crate::serializer::encoders::Encoder + Send + Sync + 'static,
+        T: Clone + Encoder + Send + Sync + 'static,
     {
-        let shared: Arc<TEncoder> = Arc::new(encoder.clone());
+        self.register(py, Box::new(encoder), base_type, python_object_id)
+    }
+
+    pub fn register(
+        &mut self,
+        py: Python<'_>,
+        encoder: Box<TEncoder>,
+        base_type: BaseTypeInfo,
+        python_object_id: usize,
+    ) -> PyResult<Box<TEncoder>> {
+        let shared: Arc<TEncoder> = Arc::from(encoder.clone());
         // Encoder graph is built linearly during `Serializer::new`; this slot
         // is filled exactly once. Ignore the duplicate-init error from `set`.
         let _ = self.state.entry(python_object_id).or_default().set(shared);
-        wrap_with_custom_encoder(py, base_type, Box::new(encoder))
+        wrap_with_custom_encoder(py, base_type, encoder)
     }
 }
