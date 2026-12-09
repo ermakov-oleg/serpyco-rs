@@ -5,7 +5,7 @@ use crate::validator::InstancePath;
 use pyo3::exceptions::PyOverflowError;
 use pyo3::prelude::{PyAnyMethods, PyDictMethods, PyListMethods};
 use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString};
-use pyo3::{Bound, FromPyObject, PyAny, PyErr};
+use pyo3::{intern, Bound, FromPyObject, Py, PyAny, PyErr};
 use std::cmp::Ordering;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -135,8 +135,6 @@ where
     }
 }
 
-// The shared `Length` suffix mirrors the MinLength/MaxLength annotations.
-#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone)]
 pub enum Constraint {
     StrLength {
@@ -151,6 +149,8 @@ pub enum Constraint {
         min: Option<usize>,
         max: Option<usize>,
     },
+    /// A compiled `re.Pattern`, matched with `search` (unanchored, like JSON Schema).
+    Pattern(Py<PyAny>),
 }
 
 impl Constraint {
@@ -194,6 +194,11 @@ impl Constraint {
                     if out_of_bounds(val.len(), *min, *max) {
                         return Err(dict_length_err(val, *min, *max, instance_path));
                     }
+                }
+            }
+            Constraint::Pattern(pattern) => {
+                if let Ok(val) = value.cast::<PyString>() {
+                    check_pattern(val, pattern, instance_path)?;
                 }
             }
         }
@@ -259,6 +264,42 @@ fn dict_length_err(
         ),
     };
     SchemaError::new(message, instance_path).into()
+}
+
+// Out of line: a Python call dwarfs the call overhead, and it keeps the inlined
+// `check` small for the length-only constraints.
+#[inline(never)]
+fn check_pattern(
+    val: &Bound<'_, PyString>,
+    pattern: &Py<PyAny>,
+    instance_path: &InstancePath,
+) -> Result<(), SerdeError> {
+    let py = val.py();
+    let pattern = pattern.bind(py);
+    if pattern
+        .call_method1(intern!(py, "search"), (val,))?
+        .is_none()
+    {
+        return Err(pattern_err(val, pattern, instance_path));
+    }
+    Ok(())
+}
+
+#[cold]
+#[inline(never)]
+fn pattern_err(
+    val: &Bound<'_, PyString>,
+    pattern: &Bound<'_, PyAny>,
+    instance_path: &InstancePath,
+) -> SerdeError {
+    match pattern.getattr(intern!(val.py(), "pattern")) {
+        Ok(source) => SchemaError::new(
+            format!(r#""{val}" does not match "{source}""#),
+            instance_path,
+        )
+        .into(),
+        Err(err) => err.into(),
+    }
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on

@@ -15,7 +15,7 @@ import serpyco_rs
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength
+from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
 from tests._codecs import dump_any, load_any, parametrize_codec
 
@@ -1579,3 +1579,26 @@ def test_load_codec_dict_length_instance_path(codec):
     with pytest.raises(SchemaValidationError) as e:
         s.load(dump_any(codec, {'values': {'a': 1, 'b': 2}}))
     assert e.value.errors == [ErrorItem(message="{'a': 1, 'b': 2} has more than 1 properties", instance_path='values')]
+
+
+@parametrize_codec
+def test_load_codec_string_pattern_match(codec):
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')], codec=codec)
+    assert s.load(dump_any(codec, 'abc')) == 'abc'
+
+
+@parametrize_codec
+def test_load_codec_string_pattern_mismatch(codec):
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')], codec=codec)
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, 'abc1'))
+    assert e.value.errors == [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')]
+
+
+@parametrize_codec
+def test_load_codec_dict_key_pattern(codec):
+    s = Serializer(dict[Annotated[str, Pattern('^[a-z]+$')], int], codec=codec)
+    assert s.load(dump_any(codec, {'ab': 1})) == {'ab': 1}
+    with pytest.raises(SchemaValidationError) as e:
+        s.load(dump_any(codec, {'ab': 1, 'A1': 2}))
+    assert e.value.errors[0].message == '"A1" does not match "^[a-z]+$"'

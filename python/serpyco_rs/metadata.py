@@ -43,6 +43,13 @@ class MaxLength:
 
 
 @dataclass(frozen=True)
+class Pattern:
+    """Regex a ``str`` must match via ``re.search`` (unanchored). Use with ``Annotated[str, Pattern('^[a-z]+$')]``."""
+
+    pattern: str
+
+
+@dataclass(frozen=True)
 class Discriminator:
     """Tag field used to dispatch a tagged ``Union`` during deserialization.
 

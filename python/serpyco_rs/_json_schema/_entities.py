@@ -61,6 +61,7 @@ class StringType(Schema):
     type: str = 'string'  # pyright: ignore[reportIncompatibleVariableOverride]
     minLength: int | None = None
     maxLength: int | None = None
+    pattern: str | None = None
     format: str | None = None
 
     def dump(self, definitions: dict[str, Any]) -> dict[str, Any]:
@@ -68,6 +69,7 @@ class StringType(Schema):
         data = {
             'minLength': self.minLength,
             'maxLength': self.maxLength,
+            'pattern': self.pattern,
             'format': self.format,
             **data,
         }

@@ -115,10 +115,11 @@ fn extract_f64_number_type(type_info: &Bound<'_, PyAny>) -> PyResult<FloatTypeIn
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct StringTypeInfo {
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub pattern: Option<Py<PyAny>>,
 }
 
 impl StringTypeInfo {
@@ -126,6 +127,7 @@ impl StringTypeInfo {
         Ok(Self {
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            pattern: py_none_to_option(type_info.getattr("pattern")?),
         })
     }
 }
