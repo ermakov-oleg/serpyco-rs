@@ -17,10 +17,10 @@ use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyType};
 
+use crate::error_path::{ErrorPath, PathSeg};
 use crate::errors::{ErrorItem, SchemaValidationError, ValidationError};
 use crate::python::fmt_py;
-use crate::validator::errors::into_path;
-use crate::validator::InstancePath;
+use crate::validator::validators::StrPattern;
 
 #[derive(Debug)]
 pub(crate) enum SerdeError {
@@ -67,6 +67,37 @@ impl Expected {
     }
 }
 
+/// A bound or the value checked against it, captured without formatting.
+#[derive(Debug)]
+pub(crate) enum Num {
+    I64(i64),
+    F64(f64),
+    /// A Python `int` outside the bound type, rendered via `str()`.
+    Int(Py<PyAny>),
+}
+
+impl From<i64> for Num {
+    fn from(v: i64) -> Self {
+        Num::I64(v)
+    }
+}
+
+impl From<f64> for Num {
+    fn from(v: f64) -> Self {
+        Num::F64(v)
+    }
+}
+
+impl Num {
+    fn render(&self, py: Python<'_>) -> String {
+        match self {
+            Num::I64(v) => v.to_string(),
+            Num::F64(v) => v.to_string(),
+            Num::Int(v) => v.bind(py).to_string(),
+        }
+    }
+}
+
 /// Deferred error text: a union discards every message but the one from the member
 /// it finally accepts, and rendering costs a Python `str()` call — so parts are
 /// captured here and formatted only if the error reaches the FFI boundary.
@@ -97,6 +128,66 @@ pub(crate) enum Message {
     MissingDictKey {
         name: Py<PyString>,
     },
+    BelowMin {
+        value: Num,
+        min: Num,
+    },
+    AboveMax {
+        value: Num,
+        max: Num,
+    },
+    StrTooShort {
+        value: Py<PyString>,
+        min: usize,
+    },
+    StrTooLong {
+        value: Py<PyString>,
+        max: usize,
+    },
+    /// List length and fixed-tuple arity share this text.
+    TooFewItems {
+        value: Py<PyAny>,
+        min: usize,
+    },
+    TooManyItems {
+        value: Py<PyAny>,
+        max: usize,
+    },
+    TooFewProperties {
+        value: Py<PyAny>,
+        min: usize,
+    },
+    TooManyProperties {
+        value: Py<PyAny>,
+        max: usize,
+    },
+    PatternMismatch {
+        value: Py<PyString>,
+        pattern: Arc<StrPattern>,
+    },
+    /// `keys` is the encoder's pre-rendered list of known tags.
+    UnknownDiscriminator {
+        key: Box<str>,
+        keys: Arc<str>,
+    },
+    UnknownDiscriminatorObj {
+        key: Py<PyAny>,
+        keys: Arc<str>,
+    },
+    /// Codec-path mismatch: `raw` is the value's wire text, decoded lossily on render.
+    WireNotOfType {
+        raw: Box<[u8]>,
+        expected: &'static str,
+    },
+    /// [`Message::WireNotOfType`] for a runtime-built expectation (a union's repr).
+    WireNotOfTypeShared {
+        raw: Box<[u8]>,
+        expected: Arc<str>,
+    },
+    WireNotOneOf {
+        raw: Box<[u8]>,
+        items: Arc<str>,
+    },
 }
 
 impl Message {
@@ -123,6 +214,57 @@ impl Message {
                 "data dictionary is missing required parameter {}",
                 name.bind(py)
             ),
+            Message::BelowMin { value, min } => format!(
+                "{} is less than the minimum of {}",
+                value.render(py),
+                min.render(py)
+            ),
+            Message::AboveMax { value, max } => format!(
+                "{} is greater than the maximum of {}",
+                value.render(py),
+                max.render(py)
+            ),
+            Message::StrTooShort { value, min } => {
+                format!(r#""{}" is shorter than {min} characters"#, value.bind(py))
+            }
+            Message::StrTooLong { value, max } => {
+                format!(r#""{}" is longer than {max} characters"#, value.bind(py))
+            }
+            Message::TooFewItems { value, min } => {
+                format!(r#"{} has less than {min} items"#, value.bind(py))
+            }
+            Message::TooManyItems { value, max } => {
+                format!(r#"{} has more than {max} items"#, value.bind(py))
+            }
+            Message::TooFewProperties { value, min } => {
+                format!(r#"{} has less than {min} properties"#, value.bind(py))
+            }
+            Message::TooManyProperties { value, max } => {
+                format!(r#"{} has more than {max} properties"#, value.bind(py))
+            }
+            Message::PatternMismatch { value, pattern } => format!(
+                r#""{}" does not match "{}""#,
+                value.bind(py),
+                pattern.source()
+            ),
+            Message::UnknownDiscriminator { key, keys } => {
+                format!(r#""{key}" is not one of [{keys}] discriminator values"#)
+            }
+            Message::UnknownDiscriminatorObj { key, keys } => format!(
+                r#""{}" is not one of [{keys}] discriminator values"#,
+                key.bind(py)
+            ),
+            Message::WireNotOfType { raw, expected } => format!(
+                r#"{} is not of type "{expected}""#,
+                String::from_utf8_lossy(&raw)
+            ),
+            Message::WireNotOfTypeShared { raw, expected } => format!(
+                r#"{} is not of type "{expected}""#,
+                String::from_utf8_lossy(&raw)
+            ),
+            Message::WireNotOneOf { raw, items } => {
+                format!("{} is not one of {items}", String::from_utf8_lossy(&raw))
+            }
         }
     }
 }
@@ -130,55 +272,44 @@ impl Message {
 #[derive(Debug)]
 pub(crate) struct SchemaError {
     pub(crate) message: Message,
-    /// `None` for the (common) root path — keeps `SerdeError` small enough that
-    /// every `SerdeResult` stays cheap to return.
-    pub(crate) path: Option<Box<str>>,
+    pub(crate) path: ErrorPath,
     pub(crate) cause: Option<PyErr>,
 }
 
-/// Root paths are empty; store them as `None` instead of an empty `String`.
-fn path_of(path: &InstancePath) -> Option<Box<str>> {
-    let rendered = into_path(path);
-    (!rendered.is_empty()).then(|| rendered.into_boxed_str())
-}
-
 impl SchemaError {
-    pub(crate) fn new(message: String, path: &InstancePath) -> Self {
-        Self {
-            message: Message::Text(message),
-            path: path_of(path),
-            cause: None,
-        }
-    }
-
     /// Build from an unrendered [`Message`] — the constructor used on paths a
     /// union probes, where the error is usually thrown away.
-    pub(crate) fn deferred(message: Message, path: &InstancePath) -> Self {
+    pub(crate) fn deferred(message: Message) -> Self {
         Self {
             message,
-            path: path_of(path),
+            path: ErrorPath::Empty,
             cause: None,
         }
     }
 
     /// [`deferred`](Self::deferred) that also chains `cause`: a union discards it
     /// with the error, but anything reaching Python carries the original.
-    pub(crate) fn deferred_with_cause(message: Message, path: &InstancePath, cause: PyErr) -> Self {
+    pub(crate) fn deferred_with_cause(message: Message, cause: PyErr) -> Self {
         Self {
             message,
-            path: path_of(path),
+            path: ErrorPath::Empty,
             cause: Some(cause),
         }
     }
 
-    pub(crate) fn with_cause(message: String, path: &InstancePath, cause: PyErr) -> Self {
+    pub(crate) fn with_cause(message: String, cause: PyErr) -> Self {
         Self {
             message: Message::Text(message),
-            path: path_of(path),
+            path: ErrorPath::Empty,
             cause: Some(cause),
         }
     }
 }
+
+// Master layout: 40-byte Message + 16-byte path + cause; `PyErr` size varies with the Python version.
+const _: () =
+    assert!(std::mem::size_of::<SerdeError>() <= 56 + std::mem::size_of::<Option<PyErr>>());
+const _: () = assert!(std::mem::size_of::<Message>() <= 40);
 
 impl From<PyErr> for SerdeError {
     #[inline]
@@ -195,12 +326,30 @@ impl From<SchemaError> for SerdeError {
 }
 
 impl SerdeError {
+    /// Attach an index segment while unwinding (innermost first); no-op for `Py`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn push_index(&mut self, index: usize) {
+        if let SerdeError::Schema(s) = self {
+            s.path.push(PathSeg::Index(index));
+        }
+    }
+
+    /// Attach a key segment while unwinding (innermost first); no-op for `Py`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn push_key(&mut self, key: &Bound<'_, PyAny>) {
+        if let SerdeError::Schema(s) = self {
+            s.path.push(PathSeg::Key(key.clone().unbind()));
+        }
+    }
+
     /// Single conversion point to a Python error — invoked at the FFI boundary.
     pub(crate) fn into_py_err(self) -> PyErr {
         match self {
             SerdeError::Py(err) => err,
             SerdeError::Schema(s) => Python::attach(|py| {
-                let path = s.path.map(String::from).unwrap_or_default();
+                let path = s.path.render(py);
                 let nested = s.cause.as_ref().and_then(|cause| {
                     let nested = cause.value(py).cast::<SchemaValidationError>().ok()?;
                     nested.try_borrow().ok()?.rerooted_errors(py, &path)
@@ -225,7 +374,7 @@ impl SerdeError {
     /// A `ValueError` (the library's `ValidationError` included) keeps its text; other
     /// exceptions get an `"ExcType: "` prefix. A `SchemaValidationError` cause has its items
     /// re-rooted in [`Self::into_py_err`].
-    pub(crate) fn from_user_callback(err: PyErr, path: &InstancePath) -> Self {
+    pub(crate) fn from_user_callback(err: PyErr) -> Self {
         Python::attach(|py| {
             if !err.is_instance_of::<PyException>(py) {
                 return SerdeError::Py(err);
@@ -251,7 +400,7 @@ impl SerdeError {
                     }),
                 Err(_) => err.to_string(),
             };
-            SerdeError::Schema(SchemaError::with_cause(message, path, err))
+            SerdeError::Schema(SchemaError::with_cause(message, err))
         })
     }
 }

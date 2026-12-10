@@ -25,7 +25,7 @@ use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
-    wrong_type_at_cursor, wrong_type_err,
+    wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
@@ -41,21 +41,16 @@ use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
     invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause, invalid_type_err,
-    missing_required_property, no_encoder_for_discriminator, sequence_size_err,
-    sequence_size_ordering, str_as_bool, Constraint,
+    missing_required_property, no_encoder_for_discriminator, no_encoder_for_discriminator_obj,
+    sequence_size_err, sequence_size_ordering, str_as_bool, Constraint,
 };
-use crate::validator::{Context, InstancePath};
+use crate::validator::Context;
 
 pub type TEncoder = dyn Encoder + Send + Sync;
 
 pub(crate) trait Encoder: DynClone + Debug {
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>>;
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>>;
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>>;
 
     /// Default: bridges through `dump` + `write_any`. Override only where a
     /// direct per-field streaming path is faster; the bridge error is already
@@ -75,11 +70,10 @@ pub(crate) trait Encoder: DynClone + Debug {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let value = parse_any(py, parser, ctx)?;
-        self.load(&value, instance_path, ctx)
+        self.load(&value, ctx)
     }
 
     /// Must stay conservative: returning `false` for a kind the encoder would
@@ -121,9 +115,9 @@ pub struct Checked<E> {
 
 impl<E> Checked<E> {
     #[inline(always)]
-    fn check(&self, value: &Bound<'_, PyAny>, instance_path: &InstancePath) -> SerdeResult<()> {
+    fn check(&self, value: &Bound<'_, PyAny>) -> SerdeResult<()> {
         for constraint in self.constraints.iter() {
-            constraint.check(value, instance_path)?;
+            constraint.check(value)?;
         }
         Ok(())
     }
@@ -137,14 +131,9 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
 
     /// Input checked before `inner` runs: a list length error fails fast, before any item is loaded.
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        self.check(value, instance_path)?;
-        self.inner.load(value, instance_path, ctx)
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.check(value)?;
+        self.inner.load(value, ctx)
     }
 
     #[inline]
@@ -164,11 +153,10 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        let value = self.inner.load_format(py, parser, instance_path, ctx)?;
-        self.check(&value, instance_path)?;
+        let value = self.inner.load_format(py, parser, ctx)?;
+        self.check(&value)?;
         Ok(value)
     }
 
@@ -197,12 +185,7 @@ impl Encoder for NoopEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        _instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 }
@@ -217,16 +200,11 @@ impl Encoder for NoneEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if value.is_none() {
             return Ok(value.clone());
         }
-        invalid_type!("None", value, instance_path)
+        invalid_type!("None", value)
     }
 
     #[inline]
@@ -248,14 +226,13 @@ impl Encoder for NoneEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Null {
             parser.take_null_known()?;
             return Ok(py.None().into_bound(py));
         }
-        Err(wrong_type_at_cursor(parser, "None", instance_path))
+        Err(wrong_type_at_cursor(parser, "None"))
     }
 
     #[inline]
@@ -274,13 +251,8 @@ impl Encoder for NeverEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        invalid_type!("Never (no value allowed)", value, instance_path)
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        invalid_type!("Never (no value allowed)", value)
     }
 
     #[inline]
@@ -298,14 +270,9 @@ impl Encoder for NeverEncoder {
         &self,
         _py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        Err(wrong_type_at_cursor(
-            parser,
-            "Never (no value allowed)",
-            instance_path,
-        ))
+        Err(wrong_type_at_cursor(parser, "Never (no value allowed)"))
     }
 
     #[inline]
@@ -337,25 +304,20 @@ impl Encoder for IntEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast_exact::<PyInt>() {
-            check_int_bounds(val, &self.type_info, instance_path)?;
+            check_int_bounds(val, &self.type_info)?;
             return Ok(value.clone());
         }
         if ctx.try_cast_from_string {
             if let Ok(val) = value.cast::<PyString>() {
                 if let Ok(val) = val.to_str()?.parse::<i64>() {
-                    check_bounds!(val, self.type_info, instance_path)?;
+                    check_bounds!(val, self.type_info)?;
                     return Ok(val.into_bound_py_any(value.py())?);
                 }
             }
         }
-        invalid_type!("integer", value, instance_path)
+        invalid_type!("integer", value)
     }
 
     #[inline]
@@ -381,19 +343,18 @@ impl Encoder for IntEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
-            match parser.take_int_known() {
-                Ok(ParsedInt::I64(v)) => {
-                    check_bounds!(v, self.type_info, instance_path)?;
-                    return Ok(v.into_bound_py_any(py)?);
-                }
-                other => return self.load_format_cold(py, parser, instance_path, ctx, Some(other)),
-            }
+            // Keep this `let`: it removed a measured stack reload in inlined per-item loops (PGO).
+            let v = match parser.take_int_known() {
+                Ok(ParsedInt::I64(v)) => v,
+                other => return self.load_format_cold(py, parser, ctx, Some(other)),
+            };
+            check_bounds!(v, self.type_info)?;
+            return Ok(v.into_bound_py_any(py)?);
         }
-        self.load_format_cold(py, parser, instance_path, ctx, None)
+        self.load_format_cold(py, parser, ctx, None)
     }
 
     #[inline]
@@ -410,7 +371,6 @@ impl IntEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
         num: Option<Result<ParsedInt, SerdeError>>,
     ) -> SerdeResult<Bound<'py, PyAny>> {
@@ -422,7 +382,7 @@ impl IntEncoder {
                 }
                 // Bounded: defer to `load` for the standard bounds check.
                 let materialized = big.into_bound_py_any(py)?;
-                self.load(&materialized, instance_path, ctx)
+                self.load(&materialized, ctx)
             }
             Some(Err(_)) => {
                 // jiter rejects a float-shaped token without advancing the cursor; re-read
@@ -432,10 +392,10 @@ impl IntEncoder {
                 // (`1e3` vs `1000.0`), diverging from the dict path — reviewer-
                 // waived, crit round 2 task 10; do not "fix" back.
                 let raw = parser.take_number_str_known()?;
-                Err(wrong_type_err("integer", raw, instance_path))
+                Err(wrong_type_err("integer", raw))
             }
             Some(Ok(ParsedInt::I64(_))) => unreachable!("handled on the hot path"),
-            None => Err(wrong_type_at_cursor(parser, "integer", instance_path)),
+            None => Err(wrong_type_at_cursor(parser, "integer")),
         }
     }
 }
@@ -451,29 +411,24 @@ impl Encoder for FloatEncoder {
         Ok(value.clone())
     }
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyInt>() {
-            check_int_bounds(val, &self.type_info, instance_path)?;
+            check_int_bounds(val, &self.type_info)?;
             return Ok(value.clone());
         }
         if let Ok(val) = value.cast::<PyFloat>() {
-            check_bounds!(val.extract()?, self.type_info, instance_path)?;
+            check_bounds!(val.extract()?, self.type_info)?;
             return Ok(value.clone());
         }
         if ctx.try_cast_from_string {
             if let Ok(val) = value.cast::<PyString>() {
                 if let Ok(val) = val.to_str()?.parse::<f64>() {
-                    check_bounds!(val, self.type_info, instance_path)?;
+                    check_bounds!(val, self.type_info)?;
                     return Ok(val.into_bound_py_any(value.py())?);
                 }
             }
         }
-        invalid_type!("number", value, instance_path)
+        invalid_type!("number", value)
     }
 
     #[inline]
@@ -507,25 +462,24 @@ impl Encoder for FloatEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
             match parser.take_number_known()? {
                 ParsedNumber::Int(ParsedInt::I64(v)) => {
                     let materialized = v.into_bound_py_any(py)?;
-                    return self.load(&materialized, instance_path, ctx);
+                    return self.load(&materialized, ctx);
                 }
                 ParsedNumber::F64(v) => {
-                    check_bounds!(v, self.type_info, instance_path)?;
+                    check_bounds!(v, self.type_info)?;
                     return Ok(PyFloat::new(py, v).into_any());
                 }
                 ParsedNumber::Int(ParsedInt::Big(big)) => {
-                    return self.load_format_cold(py, parser, instance_path, ctx, Some(big));
+                    return self.load_format_cold(py, parser, ctx, Some(big));
                 }
             }
         }
-        self.load_format_cold(py, parser, instance_path, ctx, None)
+        self.load_format_cold(py, parser, ctx, None)
     }
 
     #[inline]
@@ -542,16 +496,15 @@ impl FloatEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
         big: Option<BigInt>,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         match big {
             Some(big) => {
                 let materialized = big.into_bound_py_any(py)?;
-                self.load(&materialized, instance_path, ctx)
+                self.load(&materialized, ctx)
             }
-            None => Err(wrong_type_at_cursor(parser, "number", instance_path)),
+            None => Err(wrong_type_at_cursor(parser, "number")),
         }
     }
 }
@@ -569,22 +522,17 @@ impl Encoder for DecimalEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let valid = if let Ok(val) = value.cast::<PyFloat>() {
-            check_bounds!(val.value(), self.type_info, instance_path)?;
+            check_bounds!(val.value(), self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyInt>() {
-            check_int_bounds(val, &self.type_info, instance_path)?;
+            check_int_bounds(val, &self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyString>() {
             match val.to_str()?.parse::<f64>() {
                 Ok(val_f64) => {
-                    check_bounds!(val_f64, self.type_info, instance_path)?;
+                    check_bounds!(val_f64, self.type_info)?;
                     true
                 }
                 Err(_) => false,
@@ -596,7 +544,7 @@ impl Encoder for DecimalEncoder {
             let str_value = value.str()?;
             Ok(self.decimal_cls.bind(value.py()).call1((str_value,))?)
         } else {
-            invalid_type!("decimal", value, instance_path)
+            invalid_type!("decimal", value)
         }
     }
 
@@ -617,7 +565,6 @@ impl Encoder for DecimalEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         match parser.peek()? {
@@ -625,7 +572,7 @@ impl Encoder for DecimalEncoder {
                 let raw = parser.take_number_str_known()?;
                 match raw.parse::<f64>() {
                     Ok(v) => {
-                        check_bounds!(v, self.type_info, instance_path)?;
+                        check_bounds!(v, self.type_info)?;
                         Ok(self.decimal_cls.bind(py).call1((PyString::new(py, raw),))?)
                     }
                     // Unreachable: jiter only yields valid JSON numbers.
@@ -636,17 +583,17 @@ impl Encoder for DecimalEncoder {
                 let s = parser.take_str_known()?;
                 match s.parse::<f64>() {
                     Ok(v) => {
-                        check_bounds!(v, self.type_info, instance_path)?;
+                        check_bounds!(v, self.type_info)?;
                         Ok(self.decimal_cls.bind(py).call1((PyString::new(py, s),))?)
                     }
                     Err(_) => {
                         // Not a decimal-shaped string -> same error as `load`.
                         let materialized = PyString::new(py, s).into_any();
-                        self.load(&materialized, instance_path, ctx)
+                        self.load(&materialized, ctx)
                     }
                 }
             }
-            _ => Err(wrong_type_at_cursor(parser, "decimal", instance_path)),
+            _ => Err(wrong_type_at_cursor(parser, "decimal")),
         }
     }
 
@@ -666,16 +613,11 @@ impl Encoder for StringEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if value.cast::<PyString>().is_ok() {
             Ok(value.clone())
         } else {
-            invalid_type!("string", value, instance_path)
+            invalid_type!("string", value)
         }
     }
 
@@ -698,13 +640,12 @@ impl Encoder for StringEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
             return Ok(parser.take_pystring_known(py)?.into_any());
         }
-        Err(wrong_type_at_cursor(parser, "string", instance_path))
+        Err(wrong_type_at_cursor(parser, "string"))
     }
 
     #[inline]
@@ -723,12 +664,7 @@ impl Encoder for BooleanEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(_val) = value.cast::<PyBool>() {
             return Ok(value.clone());
         }
@@ -740,7 +676,7 @@ impl Encoder for BooleanEncoder {
             }
         }
 
-        invalid_type!("boolean", value, instance_path)
+        invalid_type!("boolean", value)
     }
 
     #[inline(always)]
@@ -762,14 +698,13 @@ impl Encoder for BooleanEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Bool {
             let b = parser.take_bool_known()?;
             return Ok(PyBool::new(py, b).to_owned().into_any());
         }
-        Err(wrong_type_at_cursor(parser, "boolean", instance_path))
+        Err(wrong_type_at_cursor(parser, "boolean"))
     }
 
     #[inline]
@@ -788,16 +723,11 @@ impl Encoder for BytesEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(_val) = value.cast::<PyBytes>() {
             Ok(value.clone())
         } else {
-            invalid_type!("bytes", value, instance_path)
+            invalid_type!("bytes", value)
         }
     }
 
@@ -820,13 +750,12 @@ impl Encoder for BytesEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Bytes {
             return Ok(PyBytes::new(py, parser.take_bytes_known()?).into_any());
         }
-        Err(wrong_type_at_cursor(parser, "bytes", instance_path))
+        Err(wrong_type_at_cursor(parser, "bytes"))
     }
 
     #[inline]
@@ -900,11 +829,10 @@ fn write_scalar_item(
 fn load_enum_scalar<'py>(
     py: Python<'py>,
     parser: &mut Parser<'_>,
-    instance_path: &InstancePath,
     ctx: &Context,
-    enum_items: &str,
+    enum_items: &Arc<str>,
     str_load_map: &StrLoadMap,
-    load: impl Fn(&Bound<'py, PyAny>, &InstancePath, &Context) -> SerdeResult<Bound<'py, PyAny>>,
+    load: impl Fn(&Bound<'py, PyAny>, &Context) -> SerdeResult<Bound<'py, PyAny>>,
 ) -> SerdeResult<Bound<'py, PyAny>> {
     match parser.peek()? {
         Kind::Str => {
@@ -916,7 +844,7 @@ fn load_enum_scalar<'py>(
                 return Ok(member.bind(py).clone());
             }
             let key = create_py_string(py, text)?.into_any();
-            load(&key, instance_path, ctx)
+            load(&key, ctx)
         }
         Kind::Num => {
             let key = match parser.take_number_known()? {
@@ -924,15 +852,15 @@ fn load_enum_scalar<'py>(
                 ParsedNumber::Int(ParsedInt::Big(big)) => big.into_bound_py_any(py)?,
                 ParsedNumber::F64(v) => PyFloat::new(py, v).into_any(),
             };
-            load(&key, instance_path, ctx)
+            load(&key, ctx)
         }
         Kind::Bool => {
             let key = PyBool::new(py, parser.take_bool_known()?)
                 .to_owned()
                 .into_any();
-            load(&key, instance_path, ctx)
+            load(&key, ctx)
         }
-        _ => Err(wrong_enum_at_cursor(parser, enum_items, instance_path)),
+        _ => Err(wrong_enum_at_cursor(parser, enum_items)),
     }
 }
 
@@ -967,24 +895,25 @@ impl Encoder for DictionaryEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
         if let Ok(val) = value.cast::<PyDict>() {
             let result_dict = create_py_dict_known_size(val.py(), val.len())?;
             for (k, v) in val.iter() {
-                let instance_path = instance_path.push(&k);
-                let key = self.key_encoder.load(&k, &instance_path, ctx)?;
-                let value = self.value_encoder.load(&v, &instance_path, ctx)?;
+                // Both errors sit under the input key, not the validated one.
+                let key = self.key_encoder.load(&k, ctx).map_err(|mut e| {
+                    e.push_key(&k);
+                    e
+                })?;
+                let value = self.value_encoder.load(&v, ctx).map_err(|mut e| {
+                    e.push_key(&k);
+                    e
+                })?;
                 py_dict_set_item(&result_dict, key.as_ptr(), value)?;
             }
             Ok(result_dict.into_any())
         } else {
-            invalid_type_dump!("dict", value)
+            Err(invalid_type_dump_err("dict", value))
         }
     }
 
@@ -1031,12 +960,11 @@ impl Encoder for DictionaryEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
         if parser.peek()? != Kind::Map {
-            return Err(wrong_type_at_cursor(parser, "dict", instance_path));
+            return Err(wrong_type_at_cursor(parser, "dict"));
         }
         with_child!(&self.value_encoder, e => dict_load_format_entries(
             e,
@@ -1044,7 +972,6 @@ impl Encoder for DictionaryEncoder {
             self.key_is_plain_str,
             py,
             parser,
-            instance_path,
             ctx,
         ))
     }
@@ -1074,11 +1001,10 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     key_is_plain_str: bool,
     py: Python<'py>,
     parser: &mut Parser<'_>,
-    instance_path: &InstancePath,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
     // Materializing the key ends its borrow of the parser buffer and then
-    // serves both instance_path and the insert.
+    // serves both the error path and the insert.
     let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
     let result_dict = match len_hint {
         Some(len) => create_py_dict_known_size(py, len)?,
@@ -1087,16 +1013,24 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     while let Some(k) = key_opt {
         let py_key = create_py_string(py, k)?;
         let key_any = py_key.as_any();
-        let item_path = instance_path.push(key_any);
         // `validated_key` keeps a non-plain key alive past the insert.
         let validated_key;
+        // Attach closures only borrow `py_key`: it backs `key_ptr` until the insert.
         let key_ptr = if key_is_plain_str {
             key_any.as_ptr()
         } else {
-            validated_key = key_encoder.load(key_any, &item_path, ctx)?;
+            validated_key = key_encoder.load(key_any, ctx).map_err(|mut e| {
+                e.push_key(key_any);
+                e
+            })?;
             validated_key.as_ptr()
         };
-        let py_value = value_encoder.load_format(py, parser, &item_path, ctx)?;
+        let py_value = value_encoder
+            .load_format(py, parser, ctx)
+            .map_err(|mut e| {
+                e.push_key(key_any);
+                e
+            })?;
         py_dict_set_item(&result_dict, key_ptr, py_value)?;
         key_opt = parser.next_key()?;
     }
@@ -1125,13 +1059,14 @@ fn array_load_items<'a, E: Encoder + ?Sized>(
     list: &Bound<'a, PyList>,
     result: &Bound<'a, PyList>,
     size: usize,
-    instance_path: &InstancePath,
     ctx: &Context,
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        let instance_path = instance_path.push(index);
-        let val = e.load(&item, &instance_path, ctx)?;
+        let val = e.load(&item, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?;
         py_list_set_item(result, index, val);
     }
     Ok(())
@@ -1158,7 +1093,6 @@ fn array_load_format_items<'py, E: Encoder + ?Sized>(
     items: &mut Vec<Bound<'py, PyAny>>,
     py: Python<'py>,
     parser: &mut Parser<'_>,
-    instance_path: &InstancePath,
     ctx: &Context,
 ) -> SerdeResult<()> {
     // One allocation instead of the regrowth ladder; empty arrays never
@@ -1166,8 +1100,11 @@ fn array_load_format_items<'py, E: Encoder + ?Sized>(
     // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
     items.reserve(parser.container_len_hint().unwrap_or(8));
     loop {
-        let item_path = instance_path.push(items.len());
-        items.push(e.load_format(py, parser, &item_path, ctx)?);
+        let index = items.len();
+        items.push(e.load_format(py, parser, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?);
         if !parser.next_array_item()? {
             break;
         }
@@ -1197,12 +1134,7 @@ impl Encoder for ArrayEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
         if let Ok(val) = value.cast::<PyList>() {
             let size = val.len();
@@ -1213,12 +1145,11 @@ impl Encoder for ArrayEncoder {
                 val,
                 &result,
                 size,
-                instance_path,
                 ctx,
             ))?;
             Ok(result.into_any())
         } else {
-            invalid_type!("list", value, instance_path)
+            invalid_type!("list", value)
         }
     }
 
@@ -1244,12 +1175,11 @@ impl Encoder for ArrayEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
         if parser.peek()? != Kind::Array {
-            return Err(wrong_type_at_cursor(parser, "list", instance_path));
+            return Err(wrong_type_at_cursor(parser, "list"));
         }
         // Measured: `PyList::empty` + `append` instead of this Vec costs ~7% Ir on a 1000-element `list[int]` load; see PR #272.
         let mut items: Vec<Bound<'py, PyAny>> = Vec::new();
@@ -1259,7 +1189,6 @@ impl Encoder for ArrayEncoder {
                 &mut items,
                 py,
                 parser,
-                instance_path,
                 ctx,
             ))?;
         }
@@ -1382,12 +1311,11 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
     enc: &S,
     py: Python<'py>,
     parser: &mut Parser<'_>,
-    instance_path: &InstancePath,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
     let _guard = ctx.enter_depth()?;
     if parser.peek()? != Kind::Map {
-        return Err(wrong_type_at_cursor(parser, S::TYPE_NAME, instance_path));
+        return Err(wrong_type_at_cursor(parser, S::TYPE_NAME));
     }
     let target = enc.create(py)?;
     let fields = enc.fields();
@@ -1399,8 +1327,13 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
             match enc.format_routing().get(k) {
                 Some(&idx) => {
                     let field = &fields[idx];
-                    let field_path = instance_path.push(field.dict_key.bind(py).as_any());
-                    let val = field.encoder.load_format(py, parser, &field_path, ctx)?;
+                    let val = field
+                        .encoder
+                        .load_format(py, parser, ctx)
+                        .map_err(|mut e| {
+                            e.push_key(field.dict_key.bind(py).as_any());
+                            e
+                        })?;
                     enc.set(&target, field, val)?;
                     seen.mark(idx);
                 }
@@ -1415,9 +1348,9 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
         }
         for (idx, field) in fields.iter().enumerate() {
             let val = if field.is_flattened {
-                field.load_value(&unknowns, instance_path, ctx, enc.used_keys())?
+                field.load_value(&unknowns, ctx, enc.used_keys())?
             } else if !seen.contains(idx) {
-                field.get_default(py, instance_path)?
+                field.get_default(py)?
             } else {
                 continue; // already set from the stream
             };
@@ -1436,8 +1369,13 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
                 Route::End => break,
                 Route::Field(idx) => {
                     let field = &fields[idx];
-                    let field_path = instance_path.push(field.dict_key.bind(py).as_any());
-                    let val = field.encoder.load_format(py, parser, &field_path, ctx)?;
+                    let val = field
+                        .encoder
+                        .load_format(py, parser, ctx)
+                        .map_err(|mut e| {
+                            e.push_key(field.dict_key.bind(py).as_any());
+                            e
+                        })?;
                     enc.set(&target, field, val)?;
                     seen.mark(idx);
                     expect = idx + 1;
@@ -1448,7 +1386,7 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
         }
         for (idx, field) in fields.iter().enumerate() {
             if !seen.contains(idx) {
-                let val = field.get_default(py, instance_path)?;
+                let val = field.get_default(py)?;
                 enc.set(&target, field, val)?;
             }
         }
@@ -1493,16 +1431,15 @@ fn dump_object_streaming<S: StreamingObject>(
 fn load_dict_path<'a, S: StreamingObject + 'a>(
     enc: &S,
     value: &Bound<'a, PyAny>,
-    instance_path: &InstancePath,
     ctx: &Context,
 ) -> SerdeResult<Bound<'a, PyAny>> {
     let _guard = ctx.enter_depth()?;
     let Ok(dict) = value.cast::<PyDict>() else {
-        return Err(invalid_type_err(S::TYPE_NAME, value, instance_path));
+        return Err(invalid_type_err(S::TYPE_NAME, value));
     };
     let target = enc.create(value.py())?;
     for field in enc.fields() {
-        let val = field.load_value(dict, instance_path, ctx, enc.used_keys())?;
+        let val = field.load_value(dict, ctx, enc.used_keys())?;
         enc.set(&target, field, val)?;
     }
     Ok(S::finish(target))
@@ -1548,43 +1485,36 @@ pub struct Field {
 }
 
 impl Field {
-    pub(crate) fn get_default<'a>(
-        &self,
-        py: Python<'a>,
-        instance_path: &InstancePath,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    pub(crate) fn get_default<'a>(&self, py: Python<'a>) -> SerdeResult<Bound<'a, PyAny>> {
         match (&self.default, &self.default_factory) {
             (Some(val), _) => Ok(val.bind(py).clone()),
             (_, Some(factory)) => Ok(factory.bind(py).call0()?),
-            (None, _) => Err(missing_required_property(
-                self.dict_key.bind(py),
-                instance_path,
-            )),
+            (None, _) => Err(missing_required_property(self.dict_key.bind(py))),
         }
     }
 
+    // Forced: PGO left this out of line in the per-field dict-path loop, a measured Ir regression.
+    #[inline(always)]
     pub(crate) fn load_value<'a>(
         &self,
         val: &Bound<'a, PyDict>,
-        instance_path: &InstancePath,
         ctx: &Context,
         used_keys: &Py<PySet>,
     ) -> SerdeResult<Bound<'a, PyAny>> {
         if self.is_flattened {
             if self.is_dict_flatten {
                 let remaining_dict = create_remaining_dict(val, used_keys)?;
-                self.encoder.load(&remaining_dict, instance_path, ctx)
+                self.encoder.load(&remaining_dict, ctx)
             } else {
-                self.encoder.load(val, instance_path, ctx)
+                self.encoder.load(val, ctx)
             }
         } else {
             match val.get_item(&self.dict_key)? {
-                Some(field_val) => {
-                    let field_instance_path =
-                        instance_path.push(self.dict_key.bind(val.py()).as_any());
-                    self.encoder.load(&field_val, &field_instance_path, ctx)
-                }
-                None => self.get_default(val.py(), instance_path),
+                Some(field_val) => self.encoder.load(&field_val, ctx).map_err(|mut e| {
+                    e.push_key(self.dict_key.bind(val.py()).as_any());
+                    e
+                }),
+                None => self.get_default(val.py()),
             }
         }
     }
@@ -1731,13 +1661,8 @@ impl Encoder for EntityEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        load_dict_path(self, value, instance_path, ctx)
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        load_dict_path(self, value, ctx)
     }
 
     fn dump_format(
@@ -1753,10 +1678,9 @@ impl Encoder for EntityEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        load_object_streaming(self, py, parser, instance_path, ctx)
+        load_object_streaming(self, py, parser, ctx)
     }
 
     #[inline]
@@ -1883,12 +1807,9 @@ pub struct TypedDictEncoder {
 /// aborting the dump. Shared by the dict path (`dump`) and the streaming one (`fetch`).
 #[cold]
 fn missing_dict_key_err(py: Python<'_>, field: &Field) -> SerdeError {
-    SchemaError::deferred(
-        Message::MissingDictKey {
-            name: field.name.clone_ref(py),
-        },
-        &InstancePath::new(),
-    )
+    SchemaError::deferred(Message::MissingDictKey {
+        name: field.name.clone_ref(py),
+    })
     .into()
 }
 
@@ -1927,13 +1848,8 @@ impl Encoder for TypedDictEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        load_dict_path(self, value, instance_path, ctx)
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        load_dict_path(self, value, ctx)
     }
 
     fn dump_format(
@@ -1949,10 +1865,9 @@ impl Encoder for TypedDictEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        load_object_streaming(self, py, parser, instance_path, ctx)
+        load_object_streaming(self, py, parser, ctx)
     }
 
     #[inline]
@@ -2061,12 +1976,7 @@ impl Encoder for UUIDEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
             if Uuid::parse_str(val.to_str()?).is_ok() {
                 if let Ok(result) = self.uuid_cls.bind(value.py()).call1((val,)) {
@@ -2074,7 +1984,7 @@ impl Encoder for UUIDEncoder {
                 }
             }
         }
-        invalid_type!("uuid", value, instance_path)
+        invalid_type!("uuid", value)
     }
 
     #[inline]
@@ -2092,7 +2002,6 @@ impl Encoder for UUIDEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
@@ -2102,9 +2011,9 @@ impl Encoder for UUIDEncoder {
                     return Ok(result);
                 }
             }
-            return Err(wrong_type_err("uuid", s, instance_path));
+            return Err(wrong_type_err("uuid", s));
         }
-        Err(wrong_type_at_cursor(parser, "uuid", instance_path))
+        Err(wrong_type_at_cursor(parser, "uuid"))
     }
 
     #[inline]
@@ -2128,25 +2037,20 @@ impl Encoder for EnumEncoder {
         if let Some(py_item) = self.dump_map.get(&id) {
             return Ok(py_item.bind(value.py()).clone());
         }
-        invalid_enum_item!(&self.enum_items, value, &InstancePath::new())
+        invalid_enum_item!(&self.enum_items, value)
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         match get_load_member(self.load_map.bind(value.py()), value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
                 if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
                     return Ok(val);
                 }
-                invalid_enum_item!(&self.enum_items, value, instance_path)
+                invalid_enum_item!(&self.enum_items, value)
             }
-            None => invalid_enum_item!(&self.enum_items, value, instance_path),
+            None => invalid_enum_item!(&self.enum_items, value),
         }
     }
 
@@ -2161,24 +2065,22 @@ impl Encoder for EnumEncoder {
         if let Some(py_item) = self.dump_map.get(&id) {
             return write_scalar_item(py_item.bind(value.py()), writer, ctx);
         }
-        invalid_enum_item!(&self.enum_items, value, &InstancePath::new())
+        invalid_enum_item!(&self.enum_items, value)
     }
 
     fn load_format<'py>(
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         load_enum_scalar(
             py,
             parser,
-            instance_path,
             ctx,
             &self.enum_items,
             &self.str_load_map,
-            |v, p, c| self.load(v, p, c),
+            |v, c| self.load(v, c),
         )
     }
 
@@ -2202,25 +2104,20 @@ impl Encoder for LiteralEncoder {
         if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
             return Ok(py_item);
         }
-        invalid_enum_item!(&self.enum_items, value, &InstancePath::new())
+        invalid_enum_item!(&self.enum_items, value)
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         match get_load_member(self.load_map.bind(value.py()), value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
                 if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
                     return Ok(val);
                 }
-                invalid_enum_item!(&self.enum_items, value, instance_path)
+                invalid_enum_item!(&self.enum_items, value)
             }
-            None => invalid_enum_item!(&self.enum_items, value, instance_path),
+            None => invalid_enum_item!(&self.enum_items, value),
         }
     }
 
@@ -2234,24 +2131,22 @@ impl Encoder for LiteralEncoder {
         if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
             return write_scalar_item(&py_item, writer, ctx);
         }
-        invalid_enum_item!(&self.enum_items, value, &InstancePath::new())
+        invalid_enum_item!(&self.enum_items, value)
     }
 
     fn load_format<'py>(
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         load_enum_scalar(
             py,
             parser,
-            instance_path,
             ctx,
             &self.enum_items,
             &self.str_load_map,
-            |v, p, c| self.load(v, p, c),
+            |v, c| self.load(v, c),
         )
     }
 
@@ -2277,16 +2172,11 @@ impl Encoder for OptionalEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if value.is_none() {
             Ok(value.clone())
         } else {
-            self.encoder.load(value, instance_path, ctx)
+            self.encoder.load(value, ctx)
         }
     }
 
@@ -2310,14 +2200,13 @@ impl Encoder for OptionalEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Null {
             parser.take_null_known()?;
             Ok(py.None().into_bound(py))
         } else {
-            self.encoder.load_format(py, parser, instance_path, ctx)
+            self.encoder.load_format(py, parser, ctx)
         }
     }
 
@@ -2341,7 +2230,7 @@ impl Encoder for TupleEncoder {
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
-            check_sequence_size(seq, seq_len, self.encoders.len(), None)?;
+            check_sequence_size(seq, seq_len, self.encoders.len())?;
             let result = create_py_list(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
@@ -2356,29 +2245,26 @@ impl Encoder for TupleEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         // Check sequence is not str
         if let Ok(seq) = value.cast::<PySequence>() {
             if value.is_instance_of::<PyString>() {
-                invalid_type!("sequence", value, instance_path);
+                invalid_type!("sequence", value);
             }
             let seq_len = seq.len()?;
-            check_sequence_size(seq, seq_len, self.encoders.len(), Some(instance_path))?;
+            check_sequence_size(seq, seq_len, self.encoders.len())?;
             let result = create_py_tuple(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                let instance_path = instance_path.push(index);
-                let val = encoder.load(&item, &instance_path, ctx)?;
+                let val = encoder.load(&item, ctx).map_err(|mut e| {
+                    e.push_index(index);
+                    e
+                })?;
                 py_tuple_set_item(&result, index, val);
             }
             Ok(result.into_any())
         } else {
-            invalid_type!("sequence", value, instance_path)
+            invalid_type!("sequence", value)
         }
     }
 
@@ -2392,7 +2278,7 @@ impl Encoder for TupleEncoder {
         let _guard = ctx.enter_depth()?;
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
-            check_sequence_size(seq, seq_len, self.encoders.len(), None)?;
+            check_sequence_size(seq, seq_len, self.encoders.len())?;
             writer.begin_array(Some(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
@@ -2410,12 +2296,11 @@ impl Encoder for TupleEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
         if parser.peek()? != Kind::Array {
-            return Err(wrong_type_at_cursor(parser, "sequence", instance_path));
+            return Err(wrong_type_at_cursor(parser, "sequence"));
         }
         // The schema fixes the arity, so size the buffer exactly once.
         let mut items: Vec<Bound<'py, PyAny>> = Vec::with_capacity(self.encoders.len());
@@ -2423,8 +2308,12 @@ impl Encoder for TupleEncoder {
             loop {
                 let idx = items.len();
                 if idx < self.encoders.len() {
-                    let item_path = instance_path.push(idx);
-                    items.push(self.encoders[idx].load_format(py, parser, &item_path, ctx)?);
+                    items.push(self.encoders[idx].load_format(py, parser, ctx).map_err(
+                        |mut e| {
+                            e.push_index(idx);
+                            e
+                        },
+                    )?);
                 } else {
                     // Extra items: consume generically so the final count triggers
                     // the same "has more than N items" error as check_sequence_size.
@@ -2443,12 +2332,7 @@ impl Encoder for TupleEncoder {
             // instead of duplicating that formatting here.
             let list = PyList::new(py, items)?;
             let seq = list.cast::<PySequence>().map_err(PyErr::from)?;
-            return Err(sequence_size_err(
-                seq,
-                list.len(),
-                self.encoders.len(),
-                Some(instance_path),
-            ));
+            return Err(sequence_size_err(seq, list.len(), self.encoders.len()));
         }
         // Common case: sizes match, so build the tuple directly from the
         // Vec, moving each already-owned reference straight in — no
@@ -2490,24 +2374,15 @@ impl Encoder for UnionEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         for encoder in &self.encoders {
-            match encoder.load(value, instance_path, ctx) {
+            match encoder.load(value, ctx) {
                 Ok(v) => return Ok(v),
                 Err(SerdeError::Schema(_)) => continue,
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
         }
-        Err(invalid_type_err(
-            Arc::clone(&self.repr),
-            value,
-            instance_path,
-        ))
+        Err(invalid_type_err(Arc::clone(&self.repr), value))
     }
 
     // Probe each member's *validating* dump_format; the first that succeeds is
@@ -2537,7 +2412,6 @@ impl Encoder for UnionEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         // A kind that narrows the union to one member is read straight off the
@@ -2559,7 +2433,7 @@ impl Encoder for UnionEncoder {
             // Nothing else could have matched this kind, so the member's own error
             // surfaces — more specific than the union's, and a deliberate divergence
             // from the dict path, which reports "nothing matched" at the root.
-            return encoder.load_format(py, parser, instance_path, ctx);
+            return encoder.load_format(py, parser, ctx);
         }
 
         // `take_raw_value` already advanced the main cursor, so a member that
@@ -2570,14 +2444,14 @@ impl Encoder for UnionEncoder {
                 continue;
             }
             let mut sub = parser.sub_parser(span);
-            match encoder.load_format(py, &mut sub, instance_path, ctx) {
+            match encoder.load_format(py, &mut sub, ctx) {
                 Ok(v) => return Ok(v),
                 Err(SerdeError::Schema(_)) => continue,
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
         }
         let raw = parser.value_repr(span)?;
-        Err(wrong_type_err(&self.repr, &raw, instance_path))
+        Err(wrong_type_shared_err(&self.repr, raw))
     }
 
     #[inline]
@@ -2623,7 +2497,11 @@ pub struct DiscriminatedUnionEncoder {
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
-    pub(crate) keys: Vec<DiscriminatorKey>,
+    /// Exact `str` copy of `load_discriminator_rs` for the unknown-tag path segment: a `str`
+    /// subclass name must not render through its own `__str__` there.
+    pub(crate) load_discriminator_seg: Py<PyString>,
+    /// Known tags, pre-rendered for the unknown-tag error text.
+    pub(crate) keys: Arc<str>,
 }
 
 impl Encoder for DiscriminatedUnionEncoder {
@@ -2634,50 +2512,44 @@ impl Encoder for DiscriminatedUnionEncoder {
             Err(_) => {
                 return Err(missing_required_property(
                     self.dump_discriminator.bind(value.py()),
-                    &InstancePath::new(),
                 ));
             }
         };
 
         let key = DiscriminatorKey::try_from(&key)
-            .map_err(|_| no_encoder_for_discriminator(&key, &self.keys, &InstancePath::new()))?;
+            .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
 
-        let encoder = self.encoders.get(&key).ok_or_else(|| {
-            let instance_path = InstancePath::new();
-            no_encoder_for_discriminator(&key, &self.keys, &instance_path)
-        })?;
-        encoder.dump(value, ctx)
+        match self.encoders.get(&key) {
+            Some(encoder) => encoder.dump(value, ctx),
+            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
+        }
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyDict>() {
             let key = match val.get_item(&self.load_discriminator) {
                 Ok(Some(k)) => k,
                 _ => {
                     return Err(missing_required_property(
                         self.load_discriminator.bind(val.py()),
-                        instance_path,
                     ));
                 }
             };
 
-            let key = DiscriminatorKey::try_from(&key).map_err(|_| {
-                no_encoder_for_discriminator(&key.to_string(), &self.keys, instance_path)
-            })?;
+            let key = DiscriminatorKey::try_from(&key)
+                .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
 
-            let encoder = self.encoders.get(&key).ok_or_else(|| {
-                let instance_path = instance_path.push(self.load_discriminator_rs.as_str());
-                no_encoder_for_discriminator(&key, &self.keys, &instance_path)
-            })?;
-            encoder.load(value, instance_path, ctx)
+            match self.encoders.get(&key) {
+                Some(encoder) => encoder.load(value, ctx),
+                None => {
+                    let mut e = no_encoder_for_discriminator(key.0, &self.keys);
+                    e.push_key(self.load_discriminator_seg.bind(val.py()).as_any());
+                    Err(e)
+                }
+            }
         } else {
-            invalid_type!("dict", value, instance_path)
+            invalid_type!("dict", value)
         }
     }
 
@@ -2687,11 +2559,10 @@ impl Encoder for DiscriminatedUnionEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? != Kind::Map {
-            return Err(wrong_type_at_cursor(parser, "dict", instance_path));
+            return Err(wrong_type_at_cursor(parser, "dict"));
         }
         let span = parser.take_raw_value()?;
         // Scan a throwaway sub-parser for the discriminator, regardless of key order.
@@ -2717,21 +2588,18 @@ impl Encoder for DiscriminatedUnionEncoder {
             // Missing/non-string discriminator: re-run the object path for the exact error.
             let mut sub = parser.sub_parser(span);
             let value = parse_any(py, &mut sub, ctx)?;
-            return self.load(&value, instance_path, ctx);
+            return self.load(&value, ctx);
         };
         // Select by tag; unknown tag -> same Schema error as the object path.
         match self.encoders.get(tag.as_str()) {
             Some(encoder) => {
                 let mut sub = parser.sub_parser(span);
-                encoder.load_format(py, &mut sub, instance_path, ctx)
+                encoder.load_format(py, &mut sub, ctx)
             }
             None => {
-                let instance_path = instance_path.push(self.load_discriminator_rs.as_str());
-                Err(no_encoder_for_discriminator(
-                    &tag,
-                    &self.keys,
-                    &instance_path,
-                ))
+                let mut e = no_encoder_for_discriminator(tag, &self.keys);
+                e.push_key(self.load_discriminator_seg.bind(py).as_any());
+                Err(e)
             }
         }
     }
@@ -2756,18 +2624,13 @@ impl Encoder for TimeEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
             if let Ok(result) = parse_time(value.py(), val.to_str()?) {
                 return Ok(result.into_any());
             }
         }
-        invalid_type!("time", value, instance_path)
+        invalid_type!("time", value)
     }
 
     #[inline]
@@ -2789,7 +2652,6 @@ impl Encoder for TimeEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
@@ -2797,9 +2659,9 @@ impl Encoder for TimeEncoder {
             if let Ok(result) = parse_time(py, s) {
                 return Ok(result.into_any());
             }
-            return Err(wrong_type_err("time", s, instance_path));
+            return Err(wrong_type_err("time", s));
         }
-        Err(wrong_type_at_cursor(parser, "time", instance_path))
+        Err(wrong_type_at_cursor(parser, "time"))
     }
 
     #[inline]
@@ -2824,18 +2686,13 @@ impl Encoder for DateTimeEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
             if let Ok(result) = parse_datetime(value.py(), val.to_str()?) {
                 return Ok(result.into_any());
             }
         }
-        invalid_type!("datetime", value, instance_path)
+        invalid_type!("datetime", value)
     }
 
     #[inline]
@@ -2857,7 +2714,6 @@ impl Encoder for DateTimeEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
@@ -2865,9 +2721,9 @@ impl Encoder for DateTimeEncoder {
             if let Ok(result) = parse_datetime(py, s) {
                 return Ok(result.into_any());
             }
-            return Err(wrong_type_err("datetime", s, instance_path));
+            return Err(wrong_type_err("datetime", s));
         }
-        Err(wrong_type_at_cursor(parser, "datetime", instance_path))
+        Err(wrong_type_at_cursor(parser, "datetime"))
     }
 
     #[inline]
@@ -2890,18 +2746,13 @@ impl Encoder for DateEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
             if let Ok(result) = parse_date(value.py(), val.to_str()?) {
                 return Ok(result.into_any());
             }
         }
-        invalid_type!("date", value, instance_path)
+        invalid_type!("date", value)
     }
 
     #[inline]
@@ -2923,7 +2774,6 @@ impl Encoder for DateEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         _ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Str {
@@ -2931,9 +2781,9 @@ impl Encoder for DateEncoder {
             if let Ok(result) = parse_date(py, s) {
                 return Ok(result.into_any());
             }
-            return Err(wrong_type_err("date", s, instance_path));
+            return Err(wrong_type_err("date", s));
         }
-        Err(wrong_type_at_cursor(parser, "date", instance_path))
+        Err(wrong_type_at_cursor(parser, "date"))
     }
 
     #[inline]
@@ -2964,15 +2814,10 @@ impl Encoder for LazyEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
         match self.inner.get() {
-            Some(encoder) => encoder.load(value, instance_path, ctx),
+            Some(encoder) => encoder.load(value, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
             ))),
@@ -3000,12 +2845,11 @@ impl Encoder for LazyEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
         match self.inner.get() {
-            Some(encoder) => encoder.load_format(py, parser, instance_path, ctx),
+            Some(encoder) => encoder.load_format(py, parser, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
             ))),
@@ -3027,24 +2871,19 @@ impl Encoder for CustomEncoder {
             Some(ref dump) => dump
                 .bind(value.py())
                 .call1((value,))
-                .map_err(|err| SerdeError::from_user_callback(err, &InstancePath::new())),
+                .map_err(SerdeError::from_user_callback),
             None => self.inner.dump(value, ctx),
         }
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         match self.load {
             Some(ref load) => load
                 .bind(value.py())
                 .call1((value,))
-                .map_err(|err| SerdeError::from_user_callback(err, instance_path)),
-            None => self.inner.load(value, instance_path, ctx),
+                .map_err(SerdeError::from_user_callback),
+            None => self.inner.load(value, ctx),
         }
     }
 
@@ -3069,15 +2908,14 @@ impl Encoder for CustomEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         match self.load {
             Some(_) => {
                 let value = parse_any(py, parser, ctx)?;
-                self.load(&value, instance_path, ctx)
+                self.load(&value, ctx)
             }
-            None => self.inner.load_format(py, parser, instance_path, ctx),
+            None => self.inner.load_format(py, parser, ctx),
         }
     }
 
@@ -3095,15 +2933,11 @@ pub struct PostLoadEncoder {
 
 impl PostLoadEncoder {
     #[inline(always)]
-    fn apply<'py>(
-        &self,
-        value: &Bound<'py, PyAny>,
-        instance_path: &InstancePath,
-    ) -> SerdeResult<Bound<'py, PyAny>> {
+    fn apply<'py>(&self, value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyAny>> {
         self.func
             .bind(value.py())
             .call1((value,))
-            .map_err(|err| SerdeError::from_user_callback(err, instance_path))
+            .map_err(SerdeError::from_user_callback)
     }
 }
 
@@ -3114,14 +2948,9 @@ impl Encoder for PostLoadEncoder {
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        let value = self.inner.load(value, instance_path, ctx)?;
-        self.apply(&value, instance_path)
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let value = self.inner.load(value, ctx)?;
+        self.apply(&value)
     }
 
     #[inline]
@@ -3139,11 +2968,10 @@ impl Encoder for PostLoadEncoder {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        let value = self.inner.load_format(py, parser, instance_path, ctx)?;
-        self.apply(&value, instance_path)
+        let value = self.inner.load_format(py, parser, ctx)?;
+        self.apply(&value)
     }
 
     #[inline]
@@ -3173,19 +3001,14 @@ impl Encoder for CustomTypeEncoder {
         self.dump
             .bind(value.py())
             .call1((value,))
-            .map_err(|err| SerdeError::from_user_callback(err, &InstancePath::new()))
+            .map_err(SerdeError::from_user_callback)
     }
 
     #[inline]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        _ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         self.load
             .bind(value.py())
             .call1((value,))
-            .map_err(|err| SerdeError::from_user_callback(err, instance_path))
+            .map_err(SerdeError::from_user_callback)
     }
 }

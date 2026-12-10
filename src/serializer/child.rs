@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use crate::format::{Kind, Parser, Writer};
 use crate::python::{FloatTypeInfo, IntegerTypeInfo};
 use crate::serde_error::SerdeResult;
-use crate::validator::{Context, InstancePath};
+use crate::validator::Context;
 
 use super::encoders::{
     BooleanEncoder, ContainerEncoder, Encoder, FloatEncoder, IntEncoder, StringEncoder, TEncoder,
@@ -95,13 +95,8 @@ impl Encoder for Child {
     }
 
     #[inline(always)]
-    fn load<'a>(
-        &self,
-        value: &Bound<'a, PyAny>,
-        instance_path: &InstancePath,
-        ctx: &Context,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
-        with_child!(self, e => e.load(value, instance_path, ctx))
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        with_child!(self, e => e.load(value, ctx))
     }
 
     #[inline(always)]
@@ -119,10 +114,9 @@ impl Encoder for Child {
         &self,
         py: Python<'py>,
         parser: &mut Parser<'_>,
-        instance_path: &InstancePath,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        with_child!(self, e => e.load_format(py, parser, instance_path, ctx))
+        with_child!(self, e => e.load_format(py, parser, ctx))
     }
 
     fn accepts_kind(&self, kind: Kind) -> bool {
