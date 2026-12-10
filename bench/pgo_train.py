@@ -24,7 +24,7 @@ BENCHES = [
 ]
 
 if __name__ == '__main__':
-    jobs = int(os.environ.get('PGO_TRAIN_JOBS') or os.cpu_count() or 1)
+    jobs = max(1, int(os.environ.get('PGO_TRAIN_JOBS') or os.cpu_count() or 1))
     procs = [
         subprocess.Popen(
             [
@@ -45,4 +45,5 @@ if __name__ == '__main__':
         for i in range(jobs)
     ]
     codes = [p.wait() for p in procs]  # wait for all shards, no short-circuit
-    sys.exit(1 if any(codes) else 0)
+    # exit code 5 = empty shard (no tests collected), harmless
+    sys.exit(1 if any(c not in (0, 5) for c in codes) else 0)

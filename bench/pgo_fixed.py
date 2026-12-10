@@ -42,6 +42,8 @@ def benchmark():
     return FixedBenchmark()
 
 
+# trylast: slice the list left after `-k` deselection, not before it.
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items):
     shard = os.environ.get('PGO_SHARD')
     if shard:
