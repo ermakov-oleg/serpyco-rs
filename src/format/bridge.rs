@@ -6,42 +6,34 @@ use crate::errors::{ToPyErr, ValidationError};
 use crate::format::{Kind, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::{create_py_dict_known_size, create_py_string};
 use crate::serde_error::{SchemaError, SerdeError, SerdeResult};
-use crate::validator::{Context, InstancePath};
+use crate::validator::Context;
 
 /// Schema type-mismatch straight from the stream. The rendered value differs from
 /// the dict path (raw JSON vs Python repr); `expected` and instance_path match.
-pub(crate) fn wrong_type_err(expected: &str, raw: &str, path: &InstancePath) -> SerdeError {
-    SchemaError::new(format!(r#"{raw} is not of type "{expected}""#), path).into()
+pub(crate) fn wrong_type_err(expected: &str, raw: &str) -> SerdeError {
+    SchemaError::new(format!(r#"{raw} is not of type "{expected}""#)).into()
 }
 
 /// Same shape as the dict-path enum error (`… is not one of <items>`).
-pub(crate) fn wrong_enum_err(items: &str, raw: &str, path: &InstancePath) -> SerdeError {
-    SchemaError::new(format!("{raw} is not one of {items}"), path).into()
+pub(crate) fn wrong_enum_err(items: &str, raw: &str) -> SerdeError {
+    SchemaError::new(format!("{raw} is not one of {items}")).into()
 }
 
 /// [`wrong_type_err`] for the value at the cursor. A parser/decode error while
 /// taking that value takes priority over the schema mismatch it would otherwise render.
 #[inline]
-pub(crate) fn wrong_type_at_cursor(
-    parser: &mut Parser<'_>,
-    expected: &str,
-    path: &InstancePath,
-) -> SerdeError {
+pub(crate) fn wrong_type_at_cursor(parser: &mut Parser<'_>, expected: &str) -> SerdeError {
     match parser.take_value_repr() {
-        Ok(raw) => wrong_type_err(expected, &raw, path),
+        Ok(raw) => wrong_type_err(expected, &raw),
         Err(e) => e,
     }
 }
 
 /// Enum-variant of [`wrong_type_at_cursor`] (`… is not one of <items>`).
 #[inline]
-pub(crate) fn wrong_enum_at_cursor(
-    parser: &mut Parser<'_>,
-    items: &str,
-    path: &InstancePath,
-) -> SerdeError {
+pub(crate) fn wrong_enum_at_cursor(parser: &mut Parser<'_>, items: &str) -> SerdeError {
     match parser.take_value_repr() {
-        Ok(raw) => wrong_enum_err(items, &raw, path),
+        Ok(raw) => wrong_enum_err(items, &raw),
         Err(e) => e,
     }
 }

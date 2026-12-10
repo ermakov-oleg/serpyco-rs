@@ -1,7 +1,6 @@
 use std::cell::Cell;
 
 use pyo3::exceptions::PyRecursionError;
-use pyo3::{Bound, PyAny};
 
 use crate::serde_error::{SerdeError, SerdeResult};
 
@@ -51,66 +50,5 @@ impl Drop for DepthGuard<'_> {
     #[inline]
     fn drop(&mut self) {
         self.ctx.depth.set(self.ctx.depth.get() - 1);
-    }
-}
-
-#[derive(Clone, Debug)]
-pub enum PathChunk<'a> {
-    /// Property name within a JSON object.
-    Property(Box<str>),
-    /// Index within a JSON array.
-    Index(usize),
-    /// Python value
-    PropertyValue(&'a Bound<'a, PyAny>),
-}
-
-#[derive(Debug, Clone)]
-pub struct InstancePath<'a> {
-    pub(crate) chunk: Option<PathChunk<'a>>,
-    pub(crate) parent: Option<&'a InstancePath<'a>>,
-}
-
-impl<'a> InstancePath<'a> {
-    pub(crate) const fn new() -> Self {
-        InstancePath {
-            chunk: None,
-            parent: None,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn push(&'a self, chunk: impl Into<PathChunk<'a>>) -> Self {
-        InstancePath {
-            chunk: Some(chunk.into()),
-            parent: Some(self),
-        }
-    }
-}
-
-impl From<String> for PathChunk<'_> {
-    #[inline]
-    fn from(value: String) -> Self {
-        PathChunk::Property(value.into_boxed_str())
-    }
-}
-
-impl From<&str> for PathChunk<'_> {
-    #[inline]
-    fn from(value: &str) -> Self {
-        PathChunk::Property(value.into())
-    }
-}
-
-impl From<usize> for PathChunk<'_> {
-    #[inline]
-    fn from(value: usize) -> Self {
-        PathChunk::Index(value)
-    }
-}
-
-impl<'a> From<&'a Bound<'a, PyAny>> for PathChunk<'a> {
-    #[inline]
-    fn from(value: &'a Bound<'a, PyAny>) -> Self {
-        PathChunk::PropertyValue(value)
     }
 }

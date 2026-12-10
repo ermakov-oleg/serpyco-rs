@@ -21,7 +21,7 @@ use crate::serializer::encoders::{
     UnionEncoder,
 };
 use crate::validator::validators::Constraint;
-use crate::validator::{Context, InstancePath};
+use crate::validator::Context;
 
 use super::child::Child;
 use super::encoders::{
@@ -87,10 +87,9 @@ impl Serializer {
 
     #[inline]
     pub fn load<'py>(&'py self, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let instance_path = InstancePath::new();
         let ctx = Context::new(false, self.max_recursion_depth);
         self.encoder
-            .load(value, &instance_path, &ctx)
+            .load(value, &ctx)
             .map_err(SerdeError::into_py_err)
     }
 
@@ -121,12 +120,8 @@ impl Serializer {
     ) -> PyResult<Bound<'py, PyAny>> {
         let buf = InputBuffer::extract(data)?;
         let mut parser = Parser::new(format, buf.as_slice())?;
-        let instance_path = InstancePath::new();
         let ctx = Context::new(false, self.max_recursion_depth);
-        match self
-            .encoder
-            .load_format(py, &mut parser, &instance_path, &ctx)
-        {
+        match self.encoder.load_format(py, &mut parser, &ctx) {
             Ok(value) => {
                 parser.finish().map_err(SerdeError::into_py_err)?;
                 Ok(value)
@@ -142,7 +137,6 @@ impl Serializer {
         &'py self,
         data: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let instance_path = InstancePath::new();
         let ctx = Context::new(true, self.max_recursion_depth);
         let py = data.py();
 
@@ -192,7 +186,7 @@ impl Serializer {
         // Through the root, not the container view: a `Checked` root forwards the view to
         // its inner encoder, so loading via the view would skip the root's constraints.
         self.encoder
-            .load(&new_data, &instance_path, &ctx)
+            .load(&new_data, &ctx)
             .map_err(SerdeError::into_py_err)
     }
 }

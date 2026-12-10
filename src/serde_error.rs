@@ -20,7 +20,6 @@ use pyo3::types::{PyString, PyType};
 use crate::error_path::{ErrorPath, PathSeg};
 use crate::errors::{ErrorItem, SchemaValidationError, ValidationError};
 use crate::python::fmt_py;
-use crate::validator::InstancePath;
 
 #[derive(Debug)]
 pub(crate) enum SerdeError {
@@ -135,38 +134,38 @@ pub(crate) struct SchemaError {
 }
 
 impl SchemaError {
-    pub(crate) fn new(message: String, path: &InstancePath) -> Self {
+    pub(crate) fn new(message: String) -> Self {
         Self {
             message: Message::Text(message),
-            path: ErrorPath::from_instance_path(path),
+            path: ErrorPath::Empty,
             cause: None,
         }
     }
 
     /// Build from an unrendered [`Message`] — the constructor used on paths a
     /// union probes, where the error is usually thrown away.
-    pub(crate) fn deferred(message: Message, path: &InstancePath) -> Self {
+    pub(crate) fn deferred(message: Message) -> Self {
         Self {
             message,
-            path: ErrorPath::from_instance_path(path),
+            path: ErrorPath::Empty,
             cause: None,
         }
     }
 
     /// [`deferred`](Self::deferred) that also chains `cause`: a union discards it
     /// with the error, but anything reaching Python carries the original.
-    pub(crate) fn deferred_with_cause(message: Message, path: &InstancePath, cause: PyErr) -> Self {
+    pub(crate) fn deferred_with_cause(message: Message, cause: PyErr) -> Self {
         Self {
             message,
-            path: ErrorPath::from_instance_path(path),
+            path: ErrorPath::Empty,
             cause: Some(cause),
         }
     }
 
-    pub(crate) fn with_cause(message: String, path: &InstancePath, cause: PyErr) -> Self {
+    pub(crate) fn with_cause(message: String, cause: PyErr) -> Self {
         Self {
             message: Message::Text(message),
-            path: ErrorPath::from_instance_path(path),
+            path: ErrorPath::Empty,
             cause: Some(cause),
         }
     }
@@ -190,7 +189,6 @@ impl From<SchemaError> for SerdeError {
 
 impl SerdeError {
     /// Attach an index segment while unwinding (innermost first); no-op for `Py`.
-    #[allow(dead_code)] // used by encoders in a later task
     #[cold]
     #[inline(never)]
     pub(crate) fn push_index(&mut self, index: usize) {
@@ -200,7 +198,6 @@ impl SerdeError {
     }
 
     /// Attach a key segment while unwinding (innermost first); no-op for `Py`.
-    #[allow(dead_code)] // used by encoders in a later task
     #[cold]
     #[inline(never)]
     pub(crate) fn push_key(&mut self, key: &Bound<'_, PyAny>) {
@@ -239,7 +236,7 @@ impl SerdeError {
     /// A `ValueError` (the library's `ValidationError` included) keeps its text; other
     /// exceptions get an `"ExcType: "` prefix. A `SchemaValidationError` cause has its items
     /// re-rooted in [`Self::into_py_err`].
-    pub(crate) fn from_user_callback(err: PyErr, path: &InstancePath) -> Self {
+    pub(crate) fn from_user_callback(err: PyErr) -> Self {
         Python::attach(|py| {
             if !err.is_instance_of::<PyException>(py) {
                 return SerdeError::Py(err);
@@ -265,7 +262,7 @@ impl SerdeError {
                     }),
                 Err(_) => err.to_string(),
             };
-            SerdeError::Schema(SchemaError::with_cause(message, path, err))
+            SerdeError::Schema(SchemaError::with_cause(message, err))
         })
     }
 }
