@@ -173,11 +173,12 @@ def test_post_load_value_error(codec):
     assert str(exc.__cause__) == 'boom'
 
 
-# The union's own message embeds the input rendered by the format (Python repr for dict/msgpack, compact JSON).
+# The union's own message embeds the input rendered by the format (Python repr for dict/msgpack, compact JSON);
+# the union's repr differs across Python versions.
 UNION_MESSAGE = {
-    None: '{\'items\': [1]} is not of type "tests.test_error_paths.A | tests.test_error_paths.B"',
-    'json': '{"items":[1]} is not of type "tests.test_error_paths.A | tests.test_error_paths.B"',
-    'msgpack': '{\'items\': [1]} is not of type "tests.test_error_paths.A | tests.test_error_paths.B"',
+    None: f'{{\'items\': [1]}} is not of type "{Union[A, B]!r}"',
+    'json': f'{{"items":[1]}} is not of type "{Union[A, B]!r}"',
+    'msgpack': f'{{\'items\': [1]}} is not of type "{Union[A, B]!r}"',
 }
 
 
