@@ -1,25 +1,22 @@
 use crate::error_path::ErrorPath;
 use crate::python::NumberTypeInfo;
-use crate::serde_error::{Expected, Message, SchemaError, SerdeError};
+use crate::serde_error::{Expected, Message, Num, SchemaError, SerdeError};
 
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::{PyAnyMethods, PyDictMethods, PyListMethods};
 use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString, PyStringMethods};
 use pyo3::{Bound, FromPyObject, PyAny, PyErr, PyResult};
 use std::cmp::Ordering;
-use std::fmt::Display;
 use std::sync::Arc;
 
 pub fn check_lower_bound<T>(val: T, min: Option<T>, inclusive: bool) -> Result<(), SerdeError>
 where
-    T: PartialOrd + Display,
+    T: PartialOrd + Into<Num>,
 {
     if let Some(min) = min {
         let violates = if inclusive { val < min } else { val <= min };
         if violates {
-            return Err(
-                SchemaError::new(format!("{val} is less than the minimum of {min}")).into(),
-            );
+            return Err(below_min_err(val.into(), min.into()));
         }
     }
     Ok(())
@@ -27,17 +24,25 @@ where
 
 pub fn check_upper_bound<T>(val: T, max: Option<T>, inclusive: bool) -> Result<(), SerdeError>
 where
-    T: PartialOrd + Display,
+    T: PartialOrd + Into<Num>,
 {
     if let Some(max) = max {
         let violates = if inclusive { val > max } else { val >= max };
         if violates {
-            return Err(
-                SchemaError::new(format!("{val} is greater than the maximum of {max}")).into(),
-            );
+            return Err(above_max_err(val.into(), max.into()));
         }
     }
     Ok(())
+}
+
+#[cold]
+fn below_min_err(value: Num, min: Num) -> SerdeError {
+    SchemaError::deferred(Message::BelowMin { value, min }).into()
+}
+
+#[cold]
+fn above_max_err(value: Num, max: Num) -> SerdeError {
+    SchemaError::deferred(Message::AboveMax { value, max }).into()
 }
 
 pub fn _check_bounds<T>(
@@ -48,7 +53,7 @@ pub fn _check_bounds<T>(
     inclusive_max: bool,
 ) -> Result<(), SerdeError>
 where
-    T: PartialOrd + Display + Copy,
+    T: PartialOrd + Into<Num> + Copy,
 {
     if min.is_none() && max.is_none() {
         return Ok(());
@@ -78,7 +83,7 @@ pub fn check_int_bounds<T>(
     type_info: &NumberTypeInfo<T>,
 ) -> Result<(), SerdeError>
 where
-    T: PartialOrd + Display + Copy + for<'a, 'py> FromPyObject<'a, 'py>,
+    T: PartialOrd + Into<Num> + Copy + for<'a, 'py> FromPyObject<'a, 'py>,
 {
     if type_info.min.is_none() && type_info.max.is_none() {
         return Ok(());
@@ -99,19 +104,16 @@ fn int_overflow_bounds<T>(
     type_info: &NumberTypeInfo<T>,
 ) -> Result<(), SerdeError>
 where
-    T: Display + Copy,
+    T: Into<Num> + Copy,
 {
     if !err.is_instance_of::<PyOverflowError>(val.py()) {
         return Err(err.into());
     }
     let negative = val.lt(0)?;
+    let value = || Num::Int(val.clone().into_any().unbind());
     match (negative, type_info.min, type_info.max) {
-        (false, _, Some(max)) => {
-            Err(SchemaError::new(format!("{val} is greater than the maximum of {max}")).into())
-        }
-        (true, Some(min), _) => {
-            Err(SchemaError::new(format!("{val} is less than the minimum of {min}")).into())
-        }
+        (false, _, Some(max)) => Err(above_max_err(value(), max.into())),
+        (true, Some(min), _) => Err(below_min_err(value(), min.into())),
         _ => Ok(()),
     }
 }
@@ -192,39 +194,43 @@ fn out_of_bounds(len: usize, min: Option<usize>, max: Option<usize>) -> bool {
 #[cold]
 #[inline(never)]
 fn str_length_err(val: &Bound<'_, PyString>, min: Option<usize>, max: Option<usize>) -> SerdeError {
+    let value = val.clone().unbind();
     let message = match min {
-        Some(min) if val.len().is_ok_and(|len| len < min) => {
-            format!(r#""{val}" is shorter than {min} characters"#)
-        }
-        _ => format!(
-            r#""{val}" is longer than {} characters"#,
-            max.unwrap_or_default()
-        ),
+        Some(min) if val.len().is_ok_and(|len| len < min) => Message::StrTooShort { value, min },
+        _ => Message::StrTooLong {
+            value,
+            max: max.unwrap_or_default(),
+        },
     };
-    SchemaError::new(message).into()
+    SchemaError::deferred(message).into()
 }
 
 #[cold]
 #[inline(never)]
 fn list_length_err(val: &Bound<'_, PyList>, min: Option<usize>, max: Option<usize>) -> SerdeError {
+    let value = val.clone().into_any().unbind();
     let message = match min {
-        Some(min) if val.len() < min => format!(r#"{val} has less than {min} items"#),
-        _ => format!(r#"{val} has more than {} items"#, max.unwrap_or_default()),
+        Some(min) if val.len() < min => Message::TooFewItems { value, min },
+        _ => Message::TooManyItems {
+            value,
+            max: max.unwrap_or_default(),
+        },
     };
-    SchemaError::new(message).into()
+    SchemaError::deferred(message).into()
 }
 
 #[cold]
 #[inline(never)]
 fn dict_length_err(val: &Bound<'_, PyDict>, min: Option<usize>, max: Option<usize>) -> SerdeError {
+    let value = val.clone().into_any().unbind();
     let message = match min {
-        Some(min) if val.len() < min => format!(r#"{val} has less than {min} properties"#),
-        _ => format!(
-            r#"{val} has more than {} properties"#,
-            max.unwrap_or_default()
-        ),
+        Some(min) if val.len() < min => Message::TooFewProperties { value, min },
+        _ => Message::TooManyProperties {
+            value,
+            max: max.unwrap_or_default(),
+        },
     };
-    SchemaError::new(message).into()
+    SchemaError::deferred(message).into()
 }
 
 /// A `Pattern` regex in the ECMA-262 dialect that JSON Schema `pattern` uses, so a value
@@ -245,12 +251,16 @@ impl StrPattern {
             ))),
         }
     }
+
+    pub(crate) fn source(&self) -> &str {
+        &self.source
+    }
 }
 
 // Out of line: matching dwarfs the call overhead, and it keeps the inlined `check`
 // small for the length-only constraints.
 #[inline(never)]
-fn check_pattern(val: &Bound<'_, PyString>, pattern: &StrPattern) -> Result<(), SerdeError> {
+fn check_pattern(val: &Bound<'_, PyString>, pattern: &Arc<StrPattern>) -> Result<(), SerdeError> {
     // A lone surrogate has no UTF-8 form and is matched as U+FFFD; a valid str is borrowed.
     if pattern.regex.find(&val.to_string_lossy()).is_none() {
         return Err(pattern_err(val, pattern));
@@ -260,8 +270,12 @@ fn check_pattern(val: &Bound<'_, PyString>, pattern: &StrPattern) -> Result<(), 
 
 #[cold]
 #[inline(never)]
-fn pattern_err(val: &Bound<'_, PyString>, pattern: &StrPattern) -> SerdeError {
-    SchemaError::new(format!(r#""{val}" does not match "{}""#, pattern.source)).into()
+fn pattern_err(val: &Bound<'_, PyString>, pattern: &Arc<StrPattern>) -> SerdeError {
+    SchemaError::deferred(Message::PatternMismatch {
+        value: val.clone().unbind(),
+        pattern: Arc::clone(pattern),
+    })
+    .into()
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on
@@ -304,27 +318,41 @@ pub fn check_sequence_size(
 /// arity check, which used to reach this only via `check_sequence_size` + `unreachable!()`.
 #[cold]
 pub fn sequence_size_err(val: &Bound<'_, PySequence>, seq_len: usize, size: usize) -> SerdeError {
-    if seq_len < size {
-        SchemaError::new(format!(r#"{val} has less than {size} items"#)).into()
+    let value = val.clone().into_any().unbind();
+    let message = if seq_len < size {
+        Message::TooFewItems { value, min: size }
     } else {
-        SchemaError::new(format!(r#"{val} has more than {size} items"#)).into()
-    }
+        Message::TooManyItems { value, max: size }
+    };
+    SchemaError::deferred(message).into()
 }
 
-pub fn no_encoder_for_discriminator<K, D>(key: &K, discriminators: &[D]) -> SerdeError
-where
-    K: Display,
-    D: Display,
-{
-    let items = discriminators
+/// `keys`: the encoder's tag list as rendered by [`discriminator_keys_repr`].
+pub fn no_encoder_for_discriminator(key: impl Into<Box<str>>, keys: &Arc<str>) -> SerdeError {
+    SchemaError::deferred(Message::UnknownDiscriminator {
+        key: key.into(),
+        keys: Arc::clone(keys),
+    })
+    .into()
+}
+
+/// [`no_encoder_for_discriminator`] for a tag that is still a Python object: its `str()`
+/// runs only if the error is rendered.
+pub fn no_encoder_for_discriminator_obj(key: &Bound<'_, PyAny>, keys: &Arc<str>) -> SerdeError {
+    SchemaError::deferred(Message::UnknownDiscriminatorObj {
+        key: key.clone().unbind(),
+        keys: Arc::clone(keys),
+    })
+    .into()
+}
+
+pub fn discriminator_keys_repr<D: std::fmt::Display>(discriminators: &[D]) -> Arc<str> {
+    discriminators
         .iter()
         .map(|s| format!(r#""{s}""#))
         .collect::<Vec<_>>()
-        .join(", ");
-    SchemaError::new(format!(
-        r#""{key}" is not one of [{items}] discriminator values"#
-    ))
-    .into()
+        .join(", ")
+        .into()
 }
 
 // Deferred (see `Message`): a union probes members and discards most `Schema` errors unrendered.

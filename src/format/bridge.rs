@@ -5,35 +5,52 @@ use pyo3::IntoPyObjectExt;
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::{Kind, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::{create_py_dict_known_size, create_py_string};
-use crate::serde_error::{SchemaError, SerdeError, SerdeResult};
+use std::sync::Arc;
+
+use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::Context;
 
 /// Schema type-mismatch straight from the stream. The rendered value differs from
 /// the dict path (raw JSON vs Python repr); `expected` and instance_path match.
-pub(crate) fn wrong_type_err(expected: &str, raw: &str) -> SerdeError {
-    SchemaError::new(format!(r#"{raw} is not of type "{expected}""#)).into()
+pub(crate) fn wrong_type_err(expected: &'static str, raw: &str) -> SerdeError {
+    // Owned copy: `raw` borrows the parser buffer, which the error outlives.
+    wire_not_of_type(expected, raw.as_bytes().into())
 }
 
-/// Same shape as the dict-path enum error (`… is not one of <items>`).
-pub(crate) fn wrong_enum_err(items: &str, raw: &str) -> SerdeError {
-    SchemaError::new(format!("{raw} is not one of {items}")).into()
+/// [`wrong_type_err`] for a value already captured by `Parser::value_repr`, against a
+/// runtime-built expectation (a union's repr).
+pub(crate) fn wrong_type_shared_err(expected: &Arc<str>, raw: Box<[u8]>) -> SerdeError {
+    SchemaError::deferred(Message::WireNotOfTypeShared {
+        raw,
+        expected: Arc::clone(expected),
+    })
+    .into()
+}
+
+fn wire_not_of_type(expected: &'static str, raw: Box<[u8]>) -> SerdeError {
+    SchemaError::deferred(Message::WireNotOfType { raw, expected }).into()
 }
 
 /// [`wrong_type_err`] for the value at the cursor. A parser/decode error while
 /// taking that value takes priority over the schema mismatch it would otherwise render.
 #[inline]
-pub(crate) fn wrong_type_at_cursor(parser: &mut Parser<'_>, expected: &str) -> SerdeError {
+pub(crate) fn wrong_type_at_cursor(parser: &mut Parser<'_>, expected: &'static str) -> SerdeError {
     match parser.take_value_repr() {
-        Ok(raw) => wrong_type_err(expected, &raw),
+        Ok(raw) => wire_not_of_type(expected, raw),
         Err(e) => e,
     }
 }
 
-/// Enum-variant of [`wrong_type_at_cursor`] (`… is not one of <items>`).
+/// Enum-variant of [`wrong_type_at_cursor`]: same shape as the dict-path enum
+/// error (`… is not one of <items>`).
 #[inline]
-pub(crate) fn wrong_enum_at_cursor(parser: &mut Parser<'_>, items: &str) -> SerdeError {
+pub(crate) fn wrong_enum_at_cursor(parser: &mut Parser<'_>, items: &Arc<str>) -> SerdeError {
     match parser.take_value_repr() {
-        Ok(raw) => wrong_enum_err(items, &raw),
+        Ok(raw) => SchemaError::deferred(Message::WireNotOneOf {
+            raw,
+            items: Arc::clone(items),
+        })
+        .into(),
         Err(e) => e,
     }
 }

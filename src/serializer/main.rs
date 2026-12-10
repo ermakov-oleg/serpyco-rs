@@ -20,7 +20,7 @@ use crate::serializer::encoders::{
     LiteralEncoder, NeverEncoder, NoneEncoder, QueryFields, StringEncoder, TypedDictEncoder,
     UnionEncoder,
 };
-use crate::validator::validators::Constraint;
+use crate::validator::validators::{discriminator_keys_repr, Constraint};
 use crate::validator::Context;
 
 use super::child::Child;
@@ -430,7 +430,7 @@ pub fn get_encoder(
                 load_discriminator: load_discriminator.clone().unbind(),
                 load_discriminator_seg: PyString::new(py, &load_discriminator_rs).unbind(),
                 load_discriminator_rs,
-                keys,
+                keys: discriminator_keys_repr(&keys),
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?

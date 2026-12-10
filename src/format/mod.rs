@@ -41,15 +41,17 @@ pub(crate) enum ParsedInt {
 /// whole payload.
 pub(crate) const VALUE_REPR_LIMIT: usize = 2048;
 
-/// `String::from_utf8_lossy` capped at [`VALUE_REPR_LIMIT`] (an ellipsis marks
-/// the cut; a UTF-8 sequence split by the cut lossily degrades — error text only).
-pub(crate) fn lossy_repr_truncated(data: &[u8]) -> String {
+/// Raw bytes capped at [`VALUE_REPR_LIMIT`] (an ellipsis marks the cut), left
+/// undecoded: the message decodes them lossily, and only if it is rendered.
+pub(crate) fn raw_truncated(data: &[u8]) -> Box<[u8]> {
     if data.len() <= VALUE_REPR_LIMIT {
-        String::from_utf8_lossy(data).into_owned()
+        data.into()
     } else {
-        let mut out = String::from_utf8_lossy(&data[..VALUE_REPR_LIMIT]).into_owned();
-        out.push('…');
-        out
+        // `…` starts with a lead byte, so a UTF-8 sequence split by the cut still
+        // decodes to the one U+FFFD it got when the cut was decoded on its own.
+        [&data[..VALUE_REPR_LIMIT], "…".as_bytes()]
+            .concat()
+            .into_boxed_slice()
     }
 }
 
@@ -481,23 +483,28 @@ impl<'j> Parser<'j> {
         }
     }
 
-    /// Consume one value and render it for a schema error. JSON keeps its raw
+    /// Consume one value and capture it for a schema error. JSON keeps its raw
     /// wire text; MessagePack reconstructs the equivalent Python-style value.
-    /// Both renderings are capped at [`VALUE_REPR_LIMIT`].
+    /// Both are capped at [`VALUE_REPR_LIMIT`].
     #[inline]
-    pub(crate) fn take_value_repr(&mut self) -> Result<String, SerdeError> {
+    pub(crate) fn take_value_repr(&mut self) -> Result<Box<[u8]>, SerdeError> {
         match self {
-            Parser::Json(p) => Ok(lossy_repr_truncated(p.take_raw_value()?)),
-            Parser::Msgpack(p) => p.take_value_repr(),
+            Parser::Json(p) => Ok(raw_truncated(p.take_raw_value()?)),
+            // Rendered here, not on demand: rendering validates more than skipping,
+            // and its parse error must keep winning over the mismatch.
+            Parser::Msgpack(p) => Ok(p.take_value_repr()?.into_bytes().into_boxed_slice()),
         }
     }
 
-    /// Render an already captured value span without affecting this parser.
+    /// Capture an already taken value span without affecting this parser.
     #[inline]
-    pub(crate) fn value_repr(&self, data: &'j [u8]) -> Result<String, SerdeError> {
+    pub(crate) fn value_repr(&self, data: &'j [u8]) -> Result<Box<[u8]>, SerdeError> {
         match self {
-            Parser::Json(_) => Ok(lossy_repr_truncated(data)),
-            Parser::Msgpack(_) => MsgpackParser::new(data).take_value_repr(),
+            Parser::Json(_) => Ok(raw_truncated(data)),
+            Parser::Msgpack(_) => Ok(MsgpackParser::new(data)
+                .take_value_repr()?
+                .into_bytes()
+                .into_boxed_slice()),
         }
     }
 

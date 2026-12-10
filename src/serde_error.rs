@@ -20,6 +20,7 @@ use pyo3::types::{PyString, PyType};
 use crate::error_path::{ErrorPath, PathSeg};
 use crate::errors::{ErrorItem, SchemaValidationError, ValidationError};
 use crate::python::fmt_py;
+use crate::validator::validators::StrPattern;
 
 #[derive(Debug)]
 pub(crate) enum SerdeError {
@@ -66,6 +67,37 @@ impl Expected {
     }
 }
 
+/// A bound or the value checked against it, captured without formatting.
+#[derive(Debug)]
+pub(crate) enum Num {
+    I64(i64),
+    F64(f64),
+    /// A Python `int` outside the bound type, rendered via `str()`.
+    Int(Py<PyAny>),
+}
+
+impl From<i64> for Num {
+    fn from(v: i64) -> Self {
+        Num::I64(v)
+    }
+}
+
+impl From<f64> for Num {
+    fn from(v: f64) -> Self {
+        Num::F64(v)
+    }
+}
+
+impl Num {
+    fn render(&self, py: Python<'_>) -> String {
+        match self {
+            Num::I64(v) => v.to_string(),
+            Num::F64(v) => v.to_string(),
+            Num::Int(v) => v.bind(py).to_string(),
+        }
+    }
+}
+
 /// Deferred error text: a union discards every message but the one from the member
 /// it finally accepts, and rendering costs a Python `str()` call — so parts are
 /// captured here and formatted only if the error reaches the FFI boundary.
@@ -96,6 +128,66 @@ pub(crate) enum Message {
     MissingDictKey {
         name: Py<PyString>,
     },
+    BelowMin {
+        value: Num,
+        min: Num,
+    },
+    AboveMax {
+        value: Num,
+        max: Num,
+    },
+    StrTooShort {
+        value: Py<PyString>,
+        min: usize,
+    },
+    StrTooLong {
+        value: Py<PyString>,
+        max: usize,
+    },
+    /// List length and fixed-tuple arity share this text.
+    TooFewItems {
+        value: Py<PyAny>,
+        min: usize,
+    },
+    TooManyItems {
+        value: Py<PyAny>,
+        max: usize,
+    },
+    TooFewProperties {
+        value: Py<PyAny>,
+        min: usize,
+    },
+    TooManyProperties {
+        value: Py<PyAny>,
+        max: usize,
+    },
+    PatternMismatch {
+        value: Py<PyString>,
+        pattern: Arc<StrPattern>,
+    },
+    /// `keys` is the encoder's pre-rendered list of known tags.
+    UnknownDiscriminator {
+        key: Box<str>,
+        keys: Arc<str>,
+    },
+    UnknownDiscriminatorObj {
+        key: Py<PyAny>,
+        keys: Arc<str>,
+    },
+    /// Codec-path mismatch: `raw` is the value's wire text, decoded lossily on render.
+    WireNotOfType {
+        raw: Box<[u8]>,
+        expected: &'static str,
+    },
+    /// [`Message::WireNotOfType`] for a runtime-built expectation (a union's repr).
+    WireNotOfTypeShared {
+        raw: Box<[u8]>,
+        expected: Arc<str>,
+    },
+    WireNotOneOf {
+        raw: Box<[u8]>,
+        items: Arc<str>,
+    },
 }
 
 impl Message {
@@ -122,6 +214,57 @@ impl Message {
                 "data dictionary is missing required parameter {}",
                 name.bind(py)
             ),
+            Message::BelowMin { value, min } => format!(
+                "{} is less than the minimum of {}",
+                value.render(py),
+                min.render(py)
+            ),
+            Message::AboveMax { value, max } => format!(
+                "{} is greater than the maximum of {}",
+                value.render(py),
+                max.render(py)
+            ),
+            Message::StrTooShort { value, min } => {
+                format!(r#""{}" is shorter than {min} characters"#, value.bind(py))
+            }
+            Message::StrTooLong { value, max } => {
+                format!(r#""{}" is longer than {max} characters"#, value.bind(py))
+            }
+            Message::TooFewItems { value, min } => {
+                format!(r#"{} has less than {min} items"#, value.bind(py))
+            }
+            Message::TooManyItems { value, max } => {
+                format!(r#"{} has more than {max} items"#, value.bind(py))
+            }
+            Message::TooFewProperties { value, min } => {
+                format!(r#"{} has less than {min} properties"#, value.bind(py))
+            }
+            Message::TooManyProperties { value, max } => {
+                format!(r#"{} has more than {max} properties"#, value.bind(py))
+            }
+            Message::PatternMismatch { value, pattern } => format!(
+                r#""{}" does not match "{}""#,
+                value.bind(py),
+                pattern.source()
+            ),
+            Message::UnknownDiscriminator { key, keys } => {
+                format!(r#""{key}" is not one of [{keys}] discriminator values"#)
+            }
+            Message::UnknownDiscriminatorObj { key, keys } => format!(
+                r#""{}" is not one of [{keys}] discriminator values"#,
+                key.bind(py)
+            ),
+            Message::WireNotOfType { raw, expected } => format!(
+                r#"{} is not of type "{expected}""#,
+                String::from_utf8_lossy(&raw)
+            ),
+            Message::WireNotOfTypeShared { raw, expected } => format!(
+                r#"{} is not of type "{expected}""#,
+                String::from_utf8_lossy(&raw)
+            ),
+            Message::WireNotOneOf { raw, items } => {
+                format!("{} is not one of {items}", String::from_utf8_lossy(&raw))
+            }
         }
     }
 }
@@ -134,14 +277,6 @@ pub(crate) struct SchemaError {
 }
 
 impl SchemaError {
-    pub(crate) fn new(message: String) -> Self {
-        Self {
-            message: Message::Text(message),
-            path: ErrorPath::Empty,
-            cause: None,
-        }
-    }
-
     /// Build from an unrendered [`Message`] — the constructor used on paths a
     /// union probes, where the error is usually thrown away.
     pub(crate) fn deferred(message: Message) -> Self {
@@ -172,6 +307,7 @@ impl SchemaError {
 }
 
 const _: () = assert!(std::mem::size_of::<SerdeError>() <= 120);
+const _: () = assert!(std::mem::size_of::<Message>() <= 40);
 
 impl From<PyErr> for SerdeError {
     #[inline]

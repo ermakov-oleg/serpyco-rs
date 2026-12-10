@@ -25,7 +25,7 @@ use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
-    wrong_type_at_cursor, wrong_type_err,
+    wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
@@ -41,8 +41,8 @@ use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
     invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause, invalid_type_err,
-    missing_required_property, no_encoder_for_discriminator, sequence_size_err,
-    sequence_size_ordering, str_as_bool, Constraint,
+    missing_required_property, no_encoder_for_discriminator, no_encoder_for_discriminator_obj,
+    sequence_size_err, sequence_size_ordering, str_as_bool, Constraint,
 };
 use crate::validator::Context;
 
@@ -830,7 +830,7 @@ fn load_enum_scalar<'py>(
     py: Python<'py>,
     parser: &mut Parser<'_>,
     ctx: &Context,
-    enum_items: &str,
+    enum_items: &Arc<str>,
     str_load_map: &StrLoadMap,
     load: impl Fn(&Bound<'py, PyAny>, &Context) -> SerdeResult<Bound<'py, PyAny>>,
 ) -> SerdeResult<Bound<'py, PyAny>> {
@@ -2449,7 +2449,7 @@ impl Encoder for UnionEncoder {
             }
         }
         let raw = parser.value_repr(span)?;
-        Err(wrong_type_err(&self.repr, &raw))
+        Err(wrong_type_shared_err(&self.repr, raw))
     }
 
     #[inline]
@@ -2498,7 +2498,8 @@ pub struct DiscriminatedUnionEncoder {
     /// Exact `str` copy of `load_discriminator_rs` for the unknown-tag path segment: a `str`
     /// subclass name must not render through its own `__str__` there.
     pub(crate) load_discriminator_seg: Py<PyString>,
-    pub(crate) keys: Vec<DiscriminatorKey>,
+    /// Known tags, pre-rendered for the unknown-tag error text.
+    pub(crate) keys: Arc<str>,
 }
 
 impl Encoder for DiscriminatedUnionEncoder {
@@ -2514,13 +2515,12 @@ impl Encoder for DiscriminatedUnionEncoder {
         };
 
         let key = DiscriminatorKey::try_from(&key)
-            .map_err(|_| no_encoder_for_discriminator(&key, &self.keys))?;
+            .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
 
-        let encoder = self
-            .encoders
-            .get(&key)
-            .ok_or_else(|| no_encoder_for_discriminator(&key, &self.keys))?;
-        encoder.dump(value, ctx)
+        match self.encoders.get(&key) {
+            Some(encoder) => encoder.dump(value, ctx),
+            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
+        }
     }
 
     #[inline]
@@ -2536,14 +2536,16 @@ impl Encoder for DiscriminatedUnionEncoder {
             };
 
             let key = DiscriminatorKey::try_from(&key)
-                .map_err(|_| no_encoder_for_discriminator(&key.to_string(), &self.keys))?;
+                .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
 
-            let encoder = self.encoders.get(&key).ok_or_else(|| {
-                let mut e = no_encoder_for_discriminator(&key, &self.keys);
-                e.push_key(self.load_discriminator_seg.bind(val.py()).as_any());
-                e
-            })?;
-            encoder.load(value, ctx)
+            match self.encoders.get(&key) {
+                Some(encoder) => encoder.load(value, ctx),
+                None => {
+                    let mut e = no_encoder_for_discriminator(key.0, &self.keys);
+                    e.push_key(self.load_discriminator_seg.bind(val.py()).as_any());
+                    Err(e)
+                }
+            }
         } else {
             invalid_type!("dict", value)
         }
@@ -2593,7 +2595,7 @@ impl Encoder for DiscriminatedUnionEncoder {
                 encoder.load_format(py, &mut sub, ctx)
             }
             None => {
-                let mut e = no_encoder_for_discriminator(&tag, &self.keys);
+                let mut e = no_encoder_for_discriminator(tag, &self.keys);
                 e.push_key(self.load_discriminator_seg.bind(py).as_any());
                 Err(e)
             }
