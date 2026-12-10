@@ -1493,6 +1493,9 @@ impl Field {
         }
     }
 
+    // PGO stopped inlining this into the per-field dict-path loop once it lost its
+    // `InstancePath` argument (+2.7% Ir on flatten TypedDict loads).
+    #[inline(always)]
     pub(crate) fn load_value<'a>(
         &self,
         val: &Bound<'a, PyDict>,
