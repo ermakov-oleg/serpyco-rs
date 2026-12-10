@@ -1,5 +1,4 @@
 import dataclasses
-import re
 from collections.abc import Callable, Mapping, Sequence
 from enum import Enum, IntEnum
 from typing import Any, Generic, TypeVar
@@ -78,7 +77,7 @@ class DecimalType(BaseType):
 class StringType(BaseType):
     min_length: int | None = None
     max_length: int | None = None
-    pattern: re.Pattern[str] | None = None
+    pattern: str | None = None
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)

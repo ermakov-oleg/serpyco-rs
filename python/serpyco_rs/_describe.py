@@ -382,7 +382,7 @@ class _TypeResolver:
             return StringType(
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
-                pattern=re.compile(pattern_meta.pattern) if pattern_meta else None,
+                pattern=pattern_meta.pattern if pattern_meta else None,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )

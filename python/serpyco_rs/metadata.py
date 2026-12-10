@@ -44,7 +44,10 @@ class MaxLength:
 
 @dataclass(frozen=True)
 class Pattern:
-    """Regex a ``str`` must match via ``re.search`` (unanchored). Use with ``Annotated[str, Pattern('^[a-z]+$')]``."""
+    """ECMA-262 regex a ``str`` must match (unanchored, as JSON Schema ``pattern``).
+
+    Use with ``Annotated[str, Pattern('^[a-z]+$')]``.
+    """
 
     pattern: str
 

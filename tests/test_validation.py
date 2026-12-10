@@ -1,4 +1,3 @@
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -112,9 +111,32 @@ def test_string_pattern__dict_key():
     _check_errors(s, {'A1': 1}, [ErrorItem(message='"A1" does not match "^[a-z]+$"', instance_path='A1')])
 
 
-def test_string_pattern__invalid_regex():
-    with pytest.raises(re.error):
-        Serializer(Annotated[str, Pattern('(')])
+@pytest.mark.parametrize('pattern', ['(', r'^[a-z]+\Z'])
+def test_string_pattern__invalid_regex(pattern):
+    with pytest.raises(ValueError, match='Invalid Pattern'):
+        Serializer(Annotated[str, Pattern(pattern)])
+
+
+def test_string_pattern__dollar_rejects_trailing_newline():
+    s = Serializer(Annotated[str, Pattern('^[a-z]+$')])
+    _check_errors(s, 'abc\n', [ErrorItem(message='"abc\n" does not match "^[a-z]+$"', instance_path='')])
+
+
+def test_string_pattern__lookahead():
+    s = Serializer(Annotated[str, Pattern(r'^(?=.*\d)[a-z\d]+$')])
+    assert s.load('abc1') == 'abc1'
+    with pytest.raises(SchemaValidationError):
+        s.load('abc')
+
+
+def test_string_pattern__unicode_property():
+    s = Serializer(Annotated[str, Pattern(r'^\p{L}+$')])
+    assert s.load('привет') == 'привет'
+
+
+def test_string_pattern__lone_surrogate():
+    s = Serializer(Annotated[str, Pattern('^a')])
+    assert s.load('a\ud800') == 'a\ud800'
 
 
 def test_string_pattern__on_non_str():

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use nohash_hasher::IntMap;
 use pyo3::exceptions::PyRuntimeError;
@@ -9,6 +10,7 @@ use pyo3::{intern, Bound, Py, PyAny, PyResult, Python};
 use rustc_hash::FxHashMap;
 
 use crate::python::fmt_py;
+use crate::validator::validators::StrPattern;
 
 /// Declarative registry of all supported type-info variants.
 ///
@@ -119,7 +121,7 @@ fn extract_f64_number_type(type_info: &Bound<'_, PyAny>) -> PyResult<FloatTypeIn
 pub struct StringTypeInfo {
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
-    pub pattern: Option<Py<PyAny>>,
+    pub pattern: Option<Arc<StrPattern>>,
 }
 
 impl StringTypeInfo {
@@ -127,7 +129,11 @@ impl StringTypeInfo {
         Ok(Self {
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
-            pattern: py_none_to_option(type_info.getattr("pattern")?),
+            pattern: type_info
+                .getattr("pattern")?
+                .extract::<Option<String>>()?
+                .map(|source| StrPattern::new(source).map(Arc::new))
+                .transpose()?,
         })
     }
 }
