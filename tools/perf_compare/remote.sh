@@ -5,10 +5,11 @@
 # Run tools/perf_compare/compare.py on an x86 Linux host over ssh and print its report.
 # Usage: remote.sh [--host USER@HOST] [--base SRC] [--head SRC] [--bench-ref REF] [--python VER] [compare.py options...]
 # SRC: git:<rev> (resolved locally, pushed to the host) | pypi:<version> | ci:<gh-run-id> | wheel:<host-dir>
+# --dry-run: resolve specs and print the compare.py command; no host access.
 # Defaults: host $PERF_HOST, base git:origin/master, head = snapshot of the working tree.
 set -euo pipefail
 
-HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.13
+HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.13 DRY=0
 extra=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -17,6 +18,12 @@ while [ $# -gt 0 ]; do
         --head) HEAD_SPEC="${2:?}"; shift 2 ;;
         --bench-ref) BENCH_REF="${2:?}"; shift 2 ;;
         --python) PYVER="${2:?}"; shift 2 ;;
+        --dry-run) DRY=1; shift ;;
+        --workdir | --repo)
+            case "${2:?}" in
+                '~'* | "$HOME"/*) echo "error: $1 is expanded locally; use an absolute host path" >&2; exit 2 ;;
+            esac
+            extra+=("$1" "$2"); shift 2 ;;
         *) extra+=("$1"); shift ;;
     esac
 done
@@ -32,6 +39,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # ssh with retries on connection failure (255) only; remote command failures are returned as-is.
 host_ssh() {
+    [ "$DRY" != 1 ] || return 1
     local rc=0
     for _ in 1 2 3; do
         ssh "${SSH_OPTS[@]}" "$HOST" "$@" && return 0 || rc=$?
@@ -59,19 +67,20 @@ snapshot() {
 }
 
 push_sha() { # sha name
+    if [ "$DRY" = 1 ]; then echo "(dry-run) push $1 -> refs/perf/$2" >&2; return 0; fi
     git push -fq "ssh://$HOST/~/serpyco-rs" "$1:refs/perf/$2" >&2
 }
 
-# Prints the SRC to hand to compare.py; sets LAST_SHA to the commit it stands for (empty if none).
+# Sets RESOLVED (SRC for compare.py) and LAST_SHA (commit it stands for, empty if none). Not run in a subshell.
 resolve() { # name spec
     local name="$1" spec="$2" rev sha
-    LAST_SHA=''
+    LAST_SHA='' RESOLVED=''
     case "$spec" in
         git:*)
             rev="${spec#git:}"
             sha="$(git rev-parse --verify "$rev^{commit}")" || { echo "error: cannot resolve $spec locally" >&2; exit 2; }
             echo "$name: $spec -> ${sha:0:10}" >&2
-            push_sha "$sha" "$name"; LAST_SHA="$sha"; echo "git:$sha" ;;
+            push_sha "$sha" "$name"; LAST_SHA="$sha"; RESOLVED="git:$sha" ;;
         ci:*)
             local id="${spec#ci:}" dest="$TMP/ci-$name"
             mkdir -p "$dest"
@@ -80,14 +89,17 @@ resolve() { # name spec
             git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" >&2
             echo "$name: $spec -> wheel from CI run, commit ${sha:0:10}" >&2
             push_sha "$sha" "$name"; LAST_SHA="$sha"
-            host_ssh "rm -rf ~/perfcmp/ci/$id && mkdir -p ~/perfcmp/ci/$id && tar --warning=no-unknown-keyword -C ~/perfcmp/ci/$id -xf -" \
+            [ "$DRY" = 1 ] || host_ssh "rm -rf ~/perfcmp/ci/$id && mkdir -p ~/perfcmp/ci/$id && tar --warning=no-unknown-keyword -C ~/perfcmp/ci/$id -xf -" \
                 < <(COPYFILE_DISABLE=1 tar -C "$dest" -cf - .)
-            echo "wheel:$(host_ssh 'echo $HOME')/perfcmp/ci/$id" ;;
-        pypi:* | wheel:*) echo "$name: $spec" >&2; echo "$spec" ;;
+            RESOLVED="wheel:$(host_ssh 'echo $HOME' || echo '$HOME')/perfcmp/ci/$id" ;;
+        pypi:* | wheel:*) echo "$name: $spec" >&2; RESOLVED="$spec" ;;
         *) echo "error: bad spec '$spec'" >&2; exit 2 ;;
     esac
 }
 
+if [ "$DRY" != 1 ]; then
+    host_ssh true || { echo "error: cannot reach $HOST over ssh" >&2; exit 1; }
+fi
 if host_ssh "tmux has-session -t $SESSION" 2>/dev/null; then
     echo "error: a run is already active on $HOST." >&2
     echo "  attach: ssh -t $HOST tmux attach -t $SESSION" >&2
@@ -95,33 +107,35 @@ if host_ssh "tmux has-session -t $SESSION" 2>/dev/null; then
     exit 1
 fi
 
-echo "shipping tool to $HOST" >&2
-host_ssh "mkdir -p ~/perfcmp && rm -rf ~/perfcmp/tool.new && mkdir ~/perfcmp/tool.new && tar --warning=no-unknown-keyword -C ~/perfcmp/tool.new -xf -" \
-    < <(COPYFILE_DISABLE=1 tar -C tools/perf_compare --exclude __pycache__ --exclude tests -cf - .)
-host_ssh "rm -rf ~/perfcmp/tool && mv ~/perfcmp/tool.new ~/perfcmp/tool"
+if [ "$DRY" != 1 ]; then
+    echo "shipping tool to $HOST" >&2
+    host_ssh "mkdir -p ~/perfcmp && rm -rf ~/perfcmp/tool.new && mkdir ~/perfcmp/tool.new && tar --warning=no-unknown-keyword -C ~/perfcmp/tool.new -xf -" \
+        < <(COPYFILE_DISABLE=1 tar -C tools/perf_compare --exclude __pycache__ --exclude tests -cf - .)
+    host_ssh "rm -rf ~/perfcmp/tool && mv ~/perfcmp/tool.new ~/perfcmp/tool"
 
-want="$(shasum -a 256 tools/perf_compare/prepare_host.sh | cut -d' ' -f1)"
-have="$(host_ssh 'cat ~/.cache/perf_compare/prepared 2>/dev/null' || true)"
-if [ "$want" != "$have" ] || ! host_ssh "export PATH=\$HOME/.local/bin:\$PATH; uv python find $PYVER" >/dev/null 2>&1; then
-    echo "preparing host (log: ~/perfcmp/logs/prepare.log on host)" >&2
-    host_ssh 'mkdir -p ~/perfcmp/logs'
-    if ! host_ssh "bash ~/perfcmp/tool/prepare_host.sh --python $PYVER >~/perfcmp/logs/prepare.log 2>&1"; then
-        echo "error: host preparation failed; log tail:" >&2
-        host_ssh 'tail -n 30 ~/perfcmp/logs/prepare.log' >&2 || true
-        exit 1
+    want="$(shasum -a 256 tools/perf_compare/prepare_host.sh | cut -d' ' -f1)"
+    have="$(host_ssh 'cat ~/.cache/perf_compare/prepared 2>/dev/null' || true)"
+    if [ "$want" != "$have" ] || ! host_ssh "export PATH=\$HOME/.local/bin:\$PATH; uv python find $PYVER" >/dev/null 2>&1; then
+        echo "preparing host (log: ~/perfcmp/logs/prepare.log on host)" >&2
+        host_ssh 'mkdir -p ~/perfcmp/logs'
+        if ! host_ssh "bash ~/perfcmp/tool/prepare_host.sh --python $PYVER >~/perfcmp/logs/prepare.log 2>&1"; then
+            echo "error: host preparation failed; log tail:" >&2
+            host_ssh 'tail -n 30 ~/perfcmp/logs/prepare.log' >&2 || true
+            exit 1
+        fi
     fi
+
+    host_ssh 'git -C ~/serpyco-rs rev-parse --git-dir >/dev/null 2>&1 || git init -q ~/serpyco-rs'
 fi
 
-host_ssh 'git -C ~/serpyco-rs rev-parse --git-dir >/dev/null 2>&1 || git init -q ~/serpyco-rs'
-
-base_spec="$(resolve base "$BASE")"
+resolve base "$BASE"; base_spec="$RESOLVED"
 if [ -z "$HEAD_SPEC" ]; then
     snap="$(snapshot)"
     echo "head: working tree -> ${snap:0:10} (on HEAD $(git rev-parse --short HEAD))" >&2
     push_sha "$snap" head
     head_spec="git:$snap"; head_sha="$snap"
 else
-    head_spec="$(resolve head "$HEAD_SPEC")"; head_sha="$LAST_SHA"
+    resolve head "$HEAD_SPEC"; head_spec="$RESOLVED"; head_sha="$LAST_SHA"
 fi
 if [ -z "$BENCH_REF" ] && [ -n "$head_sha" ]; then
     BENCH_REF="$head_sha"
@@ -134,6 +148,11 @@ RUN_ID="$(date +%Y%m%d-%H%M%S)-${head_sha:0:7}"
 args=(--base "$base_spec" --head "$head_spec" --run-id "$RUN_ID" --python "$PYVER")
 [ -z "$BENCH_REF" ] || args+=(--bench-ref "$BENCH_REF")
 args+=("${extra[@]}")
+
+if [ "$DRY" = 1 ]; then
+    printf 'python3 ~/perfcmp/tool/compare.py'; printf ' %q' "${args[@]}"; echo
+    exit 0
+fi
 
 # The command goes through a script file so tmux/ssh quoting layers cannot mangle it.
 {
@@ -168,10 +187,13 @@ while :; do
     esac
 done
 
-if [ "$code" -ne 0 ]; then
-    echo "run failed (exit $code); log tail:" >&2
-    host_ssh "tail -n 30 ~/perfcmp/logs/$RUN_ID/launcher.out" >&2 || true
-else
-    host_ssh "cat ~/perfcmp/runs/$RUN_ID/report.txt"
-fi
+report="\$HOME/perfcmp/runs/$RUN_ID/report.txt"
+case "$code" in
+    0) host_ssh "cat $report" ;;
+    *)
+        [[ "$code" =~ ^[0-9]+$ ]] || code=1
+        echo "run failed (exit $code); log tail:" >&2
+        host_ssh "tail -n 30 ~/perfcmp/logs/$RUN_ID/launcher.out" >&2 || true
+        host_ssh "cat $report 2>/dev/null" || true ;;
+esac
 exit "$code"

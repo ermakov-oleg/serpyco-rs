@@ -3,7 +3,10 @@
 # Usage: prepare_host.sh [--python VER]...   (default: 3.13)
 set -euo pipefail
 
-CODSPEED_RUNNER_VERSION=5.8.1 # keep in sync with CodSpeedHQ/action in .github/workflows/CI.yml
+# Runner version and installer hash as pinned by CodSpeedHQ/action v5.8.1 (.codspeed-runner-version,
+# .codspeed-runner-installer-hashes.json); bump together with the action in .github/workflows/CI.yml.
+CODSPEED_RUNNER_VERSION=5.8.1
+CODSPEED_INSTALLER_SHA256=4dab0fad4ebb64d6c04effe0b15ac3dae3128ef5e80726016d14183daebbf75e
 
 pythons=()
 while [ $# -gt 0 ]; do
@@ -41,7 +44,11 @@ done
 
 echo "== codspeed runner $CODSPEED_RUNNER_VERSION"
 if [ "$(codspeed --version 2>/dev/null || true)" != "codspeed-runner $CODSPEED_RUNNER_VERSION" ]; then
-    curl -fsSL "https://github.com/CodSpeedHQ/runner/releases/download/v$CODSPEED_RUNNER_VERSION/codspeed-runner-installer.sh" | bash
+    installer="$(mktemp)"
+    curl -fsSL --retry 3 -o "$installer" "https://codspeed.io/v$CODSPEED_RUNNER_VERSION/install.sh"
+    echo "$CODSPEED_INSTALLER_SHA256  $installer" | sha256sum -c --quiet -
+    bash "$installer" --quiet
+    rm -f "$installer"
 fi
 # Installs CodSpeed's valgrind fork, replacing the system valgrind.
 codspeed setup -m simulation

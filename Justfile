@@ -153,6 +153,7 @@ clean:
     find . -name '*.so' -delete
     find . -name '__pycache__' -type d -exec rm -rf {} +
 
-# Compare two serpyco-rs builds on a remote x86 host (set PERF_HOST=user@host); see CLAUDE.md
+# Compare two serpyco-rs builds on a remote x86 host (set PERF_HOST=user@host); see tools/perf_compare/README.md
+[positional-arguments]
 perf-compare *args:
-    tools/perf_compare/remote.sh {{args}}
+    tools/perf_compare/remote.sh "$@"
