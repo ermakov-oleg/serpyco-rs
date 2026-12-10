@@ -20,6 +20,7 @@ use pyo3::{intern, Bound, Py, PyAny, PyResult};
 use pyo3::{prelude::*, IntoPyObjectExt};
 use uuid::Uuid;
 
+use super::child::Child;
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
@@ -329,12 +330,12 @@ pub struct IntEncoder {
 }
 
 impl Encoder for IntEncoder {
-    #[inline]
+    #[inline(always)]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline]
+    #[inline(always)]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -412,7 +413,7 @@ impl Encoder for IntEncoder {
         Err(wrong_type_at_cursor(parser, "integer", instance_path))
     }
 
-    #[inline]
+    #[inline(always)]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
     }
@@ -424,11 +425,11 @@ pub struct FloatEncoder {
 }
 
 impl Encoder for FloatEncoder {
-    #[inline]
+    #[inline(always)]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
-    #[inline]
+    #[inline(always)]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -505,7 +506,7 @@ impl Encoder for FloatEncoder {
         Err(wrong_type_at_cursor(parser, "number", instance_path))
     }
 
-    #[inline]
+    #[inline(always)]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
     }
@@ -615,12 +616,12 @@ impl Encoder for DecimalEncoder {
 pub struct StringEncoder;
 
 impl Encoder for StringEncoder {
-    #[inline]
+    #[inline(always)]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline]
+    #[inline(always)]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -634,7 +635,7 @@ impl Encoder for StringEncoder {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -648,7 +649,7 @@ impl Encoder for StringEncoder {
         invalid_type_dump!("string", value)
     }
 
-    #[inline]
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -662,7 +663,7 @@ impl Encoder for StringEncoder {
         Err(wrong_type_at_cursor(parser, "string", instance_path))
     }
 
-    #[inline]
+    #[inline(always)]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Str)
     }
@@ -672,12 +673,12 @@ impl Encoder for StringEncoder {
 pub struct BooleanEncoder {}
 
 impl Encoder for BooleanEncoder {
-    #[inline]
+    #[inline(always)]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline]
+    #[inline(always)]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -698,7 +699,7 @@ impl Encoder for BooleanEncoder {
         invalid_type!("boolean", value, instance_path)
     }
 
-    #[inline]
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -712,7 +713,7 @@ impl Encoder for BooleanEncoder {
         invalid_type_dump!("boolean", value)
     }
 
-    #[inline]
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -727,7 +728,7 @@ impl Encoder for BooleanEncoder {
         Err(wrong_type_at_cursor(parser, "boolean", instance_path))
     }
 
-    #[inline]
+    #[inline(always)]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bool)
     }
@@ -806,7 +807,7 @@ fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()>
 fn dump_field_unless_null(
     writer: &mut Writer,
     key: &EncodedKey,
-    encoder: &TEncoder,
+    encoder: &Child,
     value: &Bound<'_, PyAny>,
     ctx: &Context,
 ) -> SerdeResult<()> {
@@ -893,8 +894,8 @@ fn load_enum_scalar<'py>(
 
 #[derive(Debug, Clone)]
 pub struct DictionaryEncoder {
-    pub(crate) key_encoder: Box<TEncoder>,
-    pub(crate) value_encoder: Box<TEncoder>,
+    pub(crate) key_encoder: Child,
+    pub(crate) value_encoder: Child,
     pub(crate) omit_none: bool,
     /// Plain `str` key (no constraints/custom encoder): the streaming load path
     /// uses the parsed key directly instead of re-validating via `key_encoder`.
@@ -1039,7 +1040,7 @@ impl ContainerEncoder for DictionaryEncoder {
 
 #[derive(Debug, Clone)]
 pub struct ArrayEncoder {
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
 }
 
 impl Encoder for ArrayEncoder {
@@ -1349,7 +1350,7 @@ fn dump_object_streaming<S: StreamingObject>(
         // Mirror the dict-path write condition: only optional fields under
         // omit_none need the dumped value first.
         if !field.required && enc.omit_none() {
-            dump_field_unless_null(writer, &field.dump_key, &*field.encoder, &field_val, ctx)?;
+            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)?;
         } else {
             writer.map_key_encoded(&field.dump_key);
             field.encoder.dump_format(&field_val, writer, ctx)?;
@@ -1406,7 +1407,7 @@ pub struct Field {
     pub(crate) dict_key_rs: String,
     /// `dict_key_rs` pre-rendered for the streaming dump path (escaped once).
     pub(crate) dump_key: EncodedKey,
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
     pub(crate) required: bool,
     pub(crate) default: Option<Py<PyAny>>,
     pub(crate) default_factory: Option<Py<PyAny>>,
@@ -2134,7 +2135,7 @@ impl Encoder for LiteralEncoder {
 
 #[derive(Debug, Clone)]
 pub struct OptionalEncoder {
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
 }
 
 impl Encoder for OptionalEncoder {
@@ -2204,7 +2205,7 @@ impl Encoder for OptionalEncoder {
 
 #[derive(Debug, Clone)]
 pub struct TupleEncoder {
-    pub(crate) encoders: Vec<Box<TEncoder>>,
+    pub(crate) encoders: Vec<Child>,
 }
 
 impl Encoder for TupleEncoder {
@@ -2343,7 +2344,7 @@ impl Encoder for TupleEncoder {
 
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
-    pub(crate) encoders: Vec<Box<TEncoder>>,
+    pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
 }
 
@@ -2414,7 +2415,7 @@ impl Encoder for UnionEncoder {
         // A kind that narrows the union to one member is read straight off the
         // cursor — no span capture, no re-parse. Untagged unions usually mix kinds.
         let kind = parser.peek()?;
-        let mut only: Option<&Box<TEncoder>> = None;
+        let mut only: Option<&Child> = None;
         let mut viable = 0usize;
         for encoder in &self.encoders {
             if encoder.accepts_kind(kind) {
@@ -2490,7 +2491,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: HashMap<DiscriminatorKey, Box<TEncoder>>,
+    pub(crate) encoders: HashMap<DiscriminatorKey, Child>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -2886,7 +2887,7 @@ impl Encoder for LazyEncoder {
 
 #[derive(Debug, Clone)]
 pub struct CustomEncoder {
-    pub(crate) inner: Box<TEncoder>,
+    pub(crate) inner: Child,
     pub(crate) dump: Option<Py<PyAny>>,
     pub(crate) load: Option<Py<PyAny>>,
 }
@@ -2960,7 +2961,7 @@ impl Encoder for CustomEncoder {
 /// User hook run on the value `inner` loaded; its result replaces that value.
 #[derive(Debug, Clone)]
 pub struct PostLoadEncoder {
-    pub(crate) inner: Box<TEncoder>,
+    pub(crate) inner: Child,
     pub(crate) func: Py<PyAny>,
 }
 
