@@ -1068,7 +1068,7 @@ impl ContainerEncoder for DictionaryEncoder {
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
     key_encoder: &Child,
@@ -1104,7 +1104,7 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     Ok(result_dict.into_any())
 }
 
-#[inline(always)]
+#[inline(never)]
 fn array_dump_items<'a, E: Encoder + ?Sized>(
     e: &E,
     list: &Bound<'a, PyList>,
@@ -1120,7 +1120,7 @@ fn array_dump_items<'a, E: Encoder + ?Sized>(
     Ok(())
 }
 
-#[inline(always)]
+#[inline(never)]
 fn array_load_items<'a, E: Encoder + ?Sized>(
     e: &E,
     list: &Bound<'a, PyList>,
@@ -1138,7 +1138,7 @@ fn array_load_items<'a, E: Encoder + ?Sized>(
     Ok(())
 }
 
-#[inline(always)]
+#[inline(never)]
 fn array_dump_format_items<E: Encoder + ?Sized>(
     e: &E,
     list: &Bound<'_, PyList>,
@@ -1153,7 +1153,7 @@ fn array_dump_format_items<E: Encoder + ?Sized>(
     Ok(())
 }
 
-#[inline(always)]
+#[inline(never)]
 fn array_load_format_items<'py, E: Encoder + ?Sized>(
     e: &E,
     items: &mut Vec<Bound<'py, PyAny>>,
