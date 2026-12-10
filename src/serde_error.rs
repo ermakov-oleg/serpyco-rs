@@ -306,7 +306,9 @@ impl SchemaError {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<SerdeError>() <= 120);
+// Master layout: 40-byte Message + 16-byte path + cause; `PyErr` size varies with the Python version.
+const _: () =
+    assert!(std::mem::size_of::<SerdeError>() <= 56 + std::mem::size_of::<Option<PyErr>>());
 const _: () = assert!(std::mem::size_of::<Message>() <= 40);
 
 impl From<PyErr> for SerdeError {
