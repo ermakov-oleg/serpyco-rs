@@ -36,11 +36,13 @@ where
 }
 
 #[cold]
+#[inline(never)]
 fn below_min_err(value: Num, min: Num) -> SerdeError {
     SchemaError::deferred(Message::BelowMin { value, min }).into()
 }
 
 #[cold]
+#[inline(never)]
 fn above_max_err(value: Num, max: Num) -> SerdeError {
     SchemaError::deferred(Message::AboveMax { value, max }).into()
 }
@@ -317,6 +319,7 @@ pub fn check_sequence_size(
 /// already knows (via `sequence_size_ordering`) the sizes differ — e.g. `TupleEncoder`'s
 /// arity check, which used to reach this only via `check_sequence_size` + `unreachable!()`.
 #[cold]
+#[inline(never)]
 pub fn sequence_size_err(val: &Bound<'_, PySequence>, seq_len: usize, size: usize) -> SerdeError {
     let value = val.clone().into_any().unbind();
     let message = if seq_len < size {
@@ -328,6 +331,8 @@ pub fn sequence_size_err(val: &Bound<'_, PySequence>, seq_len: usize, size: usiz
 }
 
 /// `keys`: the encoder's tag list as rendered by [`discriminator_keys_repr`].
+#[cold]
+#[inline(never)]
 pub fn no_encoder_for_discriminator(key: impl Into<Box<str>>, keys: &Arc<str>) -> SerdeError {
     SchemaError::deferred(Message::UnknownDiscriminator {
         key: key.into(),
@@ -338,6 +343,8 @@ pub fn no_encoder_for_discriminator(key: impl Into<Box<str>>, keys: &Arc<str>) -
 
 /// [`no_encoder_for_discriminator`] for a tag that is still a Python object: its `str()`
 /// runs only if the error is rendered.
+#[cold]
+#[inline(never)]
 pub fn no_encoder_for_discriminator_obj(key: &Bound<'_, PyAny>, keys: &Arc<str>) -> SerdeError {
     SchemaError::deferred(Message::UnknownDiscriminatorObj {
         key: key.clone().unbind(),

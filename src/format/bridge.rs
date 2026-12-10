@@ -12,6 +12,8 @@ use crate::validator::Context;
 
 /// Schema type-mismatch straight from the stream. The rendered value differs from
 /// the dict path (raw JSON vs Python repr); `expected` and instance_path match.
+#[cold]
+#[inline(never)]
 pub(crate) fn wrong_type_err(expected: &'static str, raw: &str) -> SerdeError {
     // Owned copy: `raw` borrows the parser buffer, which the error outlives.
     wire_not_of_type(expected, raw.as_bytes().into())
@@ -19,6 +21,8 @@ pub(crate) fn wrong_type_err(expected: &'static str, raw: &str) -> SerdeError {
 
 /// [`wrong_type_err`] for a value already captured by `Parser::value_repr`, against a
 /// runtime-built expectation (a union's repr).
+#[cold]
+#[inline(never)]
 pub(crate) fn wrong_type_shared_err(expected: &Arc<str>, raw: Box<[u8]>) -> SerdeError {
     SchemaError::deferred(Message::WireNotOfTypeShared {
         raw,
@@ -27,6 +31,8 @@ pub(crate) fn wrong_type_shared_err(expected: &Arc<str>, raw: Box<[u8]>) -> Serd
     .into()
 }
 
+#[cold]
+#[inline(never)]
 fn wire_not_of_type(expected: &'static str, raw: Box<[u8]>) -> SerdeError {
     SchemaError::deferred(Message::WireNotOfType { raw, expected }).into()
 }
@@ -46,13 +52,19 @@ pub(crate) fn wrong_type_at_cursor(parser: &mut Parser<'_>, expected: &'static s
 #[inline]
 pub(crate) fn wrong_enum_at_cursor(parser: &mut Parser<'_>, items: &Arc<str>) -> SerdeError {
     match parser.take_value_repr() {
-        Ok(raw) => SchemaError::deferred(Message::WireNotOneOf {
-            raw,
-            items: Arc::clone(items),
-        })
-        .into(),
+        Ok(raw) => wire_not_one_of(items, raw),
         Err(e) => e,
     }
+}
+
+#[cold]
+#[inline(never)]
+fn wire_not_one_of(items: &Arc<str>, raw: Box<[u8]>) -> SerdeError {
+    SchemaError::deferred(Message::WireNotOneOf {
+        raw,
+        items: Arc::clone(items),
+    })
+    .into()
 }
 
 /// `ValidationError("invalid number: …")` — the shared fallback for number text
