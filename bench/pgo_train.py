@@ -2,11 +2,14 @@
 
 A script rather than an inline pytest command: maturin runs the command through
 `cmd /C` on Windows, which mangles the quotes a `-k "..."` expression needs.
+
+Runs a fixed number of iterations per bench (bench/pgo_fixed.py) so the profile is
+reproducible, sharded over PGO_TRAIN_JOBS processes (default: CPU count).
 """
 
+import os
+import subprocess
 import sys
-
-import pytest
 
 
 # The codec (bytes) benches must stay listed: code left out of the profile is
@@ -21,14 +24,25 @@ BENCHES = [
 ]
 
 if __name__ == '__main__':
-    sys.exit(
-        pytest.main(
+    jobs = int(os.environ.get('PGO_TRAIN_JOBS') or os.cpu_count() or 1)
+    procs = [
+        subprocess.Popen(
             [
+                sys.executable,
+                '-m',
+                'pytest',
                 *BENCHES,
                 '-k',
                 'not mashumaro and not msgspec and not orjson and not ormsgpack',
-                '--benchmark-min-time=0.2',
-                '--benchmark-max-time=0.4',
-            ]
+                '-p',
+                'no:benchmark',
+                '-p',
+                'bench.pgo_fixed',
+                '-q',
+            ],
+            env={**os.environ, 'PGO_SHARD': f'{i}/{jobs}'},
         )
-    )
+        for i in range(jobs)
+    ]
+    codes = [p.wait() for p in procs]  # wait for all shards, no short-circuit
+    sys.exit(1 if any(codes) else 0)
