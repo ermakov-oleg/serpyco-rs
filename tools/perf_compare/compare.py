@@ -1,6 +1,7 @@
 """Compare two serpyco-rs builds by callgrind instruction counts under `codspeed run` (simulation)."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -13,7 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from callgrind_out import ProfileError, parse_profile_dirs
+import envkey
+from callgrind_out import parse_profile_dirs
 from report import Header, Side, compare, render
 
 
@@ -46,10 +48,6 @@ def selection_expr(all_: bool, k: str | None) -> str | None:
     return f'({k}) and {default}' if k else default
 
 
-def cache_key(*parts: str) -> str:
-    return hashlib.sha256('\0'.join(parts).encode()).hexdigest()[:16]
-
-
 def cache_paths(workdir: Path, run_id: str, side: str, wheel_id: str, results_key: str, *, no_cache: bool):
     """(wheel dir, results dir); run-unique per side with --no-cache, shared by identity otherwise."""
     if no_cache:
@@ -58,28 +56,42 @@ def cache_paths(workdir: Path, run_id: str, side: str, wheel_id: str, results_ke
     return workdir / 'wheels' / wheel_id, workdir / 'results' / results_key
 
 
-def _merged_env(env: dict[str, str] | None) -> dict[str, str]:
-    merged = {**os.environ, **(env or {})}
-    return {k: v for k, v in merged.items() if v != ''}  # '' unsets an inherited variable
-
-
-def run(cmd: list[str], log: Path, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
-    """The only subprocess entry point: output goes to `log`, a non-zero exit raises StepError."""
+def run(
+    cmd: list[str],
+    log: Path,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    *,
+    inherit: bool = True,
+    stdout: Path | None = None,
+) -> None:
+    """The only subprocess entry point: output to `log` (stdout to `stdout` if given); non-zero raises StepError."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open('a') as f:
         f.write(f'$ {" ".join(cmd)}\n')
         f.flush()
-        proc = subprocess.run(
-            cmd, check=False, stdout=f, stderr=subprocess.STDOUT, cwd=cwd, env={**os.environ, **(env or {})}
-        )
+        out = stdout.open('w') if stdout else f
+        try:
+            proc = subprocess.run(
+                cmd,
+                check=False,
+                stdout=out,
+                stderr=f if stdout else subprocess.STDOUT,
+                cwd=cwd,
+                env=envkey.child_env(env, inherit=inherit),
+            )
+        finally:
+            if stdout:
+                out.close()
     if proc.returncode != 0:
         raise StepError(log)
 
 
 def capture(cmd: list[str], log: Path, **kw) -> str:
-    log.unlink(missing_ok=True)
-    run(cmd, log, **kw)
-    return log.read_text().split('\n', 1)[1]  # drop the `$ cmd` line
+    """Run and return stdout only; stderr goes to the log."""
+    out = log.with_suffix('.out')
+    run(cmd, log, stdout=out, **kw)
+    return out.read_text()
 
 
 class Ctx:
@@ -89,8 +101,9 @@ class Ctx:
         self.repo = Path(args.repo).expanduser().resolve()
         self.run_id = run_id
         self.logs = self.workdir / 'logs' / run_id
-        self.mode = 'non-PGO' if args.fast else 'PGO'
         self.notes: list[str] = []
+        self.codspeed = ''
+        self.measure_venv = self.workdir / 'venv' / 'measure'
 
     def log(self, name: str) -> Path:
         return self.logs / f'{name}.log'
@@ -100,10 +113,22 @@ class Ctx:
         with self.log('compare').open('a') as f:
             f.write(msg + '\n')
 
+    def git(self, name: str, args: list[str]) -> str:
+        return capture(['git', '-C', str(self.repo), *args], self.log(name))
 
-def resolve_rev(ctx: Ctx, rev: str) -> str:
-    out = capture(['git', '-C', str(ctx.repo), 'rev-parse', '--verify', f'{rev}^{{commit}}'], ctx.log('resolve'))
-    return out.strip()
+    def measure_env(self) -> dict[str, str]:
+        return envkey.measure_env(str(self.measure_venv), str(Path(self.codspeed).parent), str(Path.home()))
+
+
+@dataclass
+class SidePlan:
+    side: str
+    src: Source
+    sha: str | None
+    ident: str
+    wheel_id: str
+    key: str
+    pgo: bool
 
 
 def ensure_worktree(ctx: Ctx, name: str, sha: str, log: Path) -> Path:
@@ -116,23 +141,21 @@ def ensure_worktree(ctx: Ctx, name: str, sha: str, log: Path) -> Path:
     return wt
 
 
-def venv_env(venv: Path) -> dict[str, str]:
-    return {'VIRTUAL_ENV': str(venv), 'PATH': f'{venv}/bin:{os.environ["PATH"]}'}
-
-
 def build_wheel(ctx: Ctx, side: str, sha: str, out: Path) -> None:
     log = ctx.log(f'{side}-build')
     wt = ensure_worktree(ctx, f'build-{side}', sha, log)
     venv = wt / '.venv'
     group = 'dev' if ctx.args.fast else 'pgo'
     run(['uv', 'sync', '--locked', '--group', group, '--no-install-project', '--python', ctx.args.python], log, cwd=wt)
-    env = {**venv_env(venv), 'CARGO_TARGET_DIR': str(ctx.workdir / f'target-{ctx.mode}')}
+    mode = 'fast' if ctx.args.fast else 'pgo'
+    env = {
+        'VIRTUAL_ENV': str(venv),
+        'PATH': f'{venv}/bin:{os.environ["PATH"]}',
+        'CARGO_TARGET_DIR': str(ctx.workdir / f'target-{mode}'),
+    }
     cmd = [str(venv / 'bin/maturin'), 'build', '--release', '-i', str(venv / 'bin/python'), '--out', str(out)]
     if not ctx.args.fast:
         cmd.append('--pgo')
-        pgo_fixed = subprocess.run(['git', '-C', str(wt), 'cat-file', '-e', f'{sha}:bench/pgo_fixed.py'], check=False)
-        if pgo_fixed.returncode != 0:
-            ctx.notes.append(f'{side} PGO training is time-based (non-deterministic)')
     run(cmd, log, env=env, cwd=wt)
 
 
@@ -144,7 +167,7 @@ def wheel_fingerprint(wheel_dir: Path) -> str:
 
 
 def atomic_dir(final: Path, fill) -> None:
-    """Populate `<final>.tmp` via fill(tmp), then os.replace it into place."""
+    """Populate `<final>.tmp` via fill(tmp), then rename it into place."""
     tmp = final.with_name(final.name + '.tmp')
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -153,27 +176,12 @@ def atomic_dir(final: Path, fill) -> None:
     tmp.replace(final)
 
 
-def prepare_venv(ctx: Ctx, side: str, src: Source, wheel_dir: Path | None, bench_wt: Path) -> Path:
+def prepare_venv(ctx: Ctx, side: str, src: Source, wheel_dir: Path, bench_wt: Path) -> Path:
+    """One venv path for both sides (sides run sequentially): synced exactly, then the side's serpyco-rs."""
     log = ctx.log(f'{side}-venv')
-    venv = ctx.workdir / 'venv' / side
-    env = {'UV_PROJECT_ENVIRONMENT': str(venv)}
-    env_run = {**env, 'VIRTUAL_ENV': ''}
-    run(
-        [
-            'uv',
-            'sync',
-            '--locked',
-            '--group',
-            'codspeed',
-            '--no-install-project',
-            '--inexact',
-            '--python',
-            ctx.args.python,
-        ],
-        log,
-        env=env_run,
-        cwd=bench_wt,
-    )
+    venv = ctx.measure_venv
+    sync = ['uv', 'sync', '--locked', '--group', 'codspeed', '--no-install-project', '--python', ctx.args.python]
+    run(sync, log, env={'UV_PROJECT_ENVIRONMENT': str(venv), 'VIRTUAL_ENV': ''}, cwd=bench_wt)
     install = ['uv', 'pip', 'install', '--python', str(venv / 'bin/python'), '--reinstall-package', 'serpyco-rs']
     if src.kind == 'pypi':
         install += ['--only-binary', 'serpyco-rs', f'serpyco-rs=={src.value}']
@@ -186,11 +194,15 @@ def prepare_venv(ctx: Ctx, side: str, src: Source, wheel_dir: Path | None, bench
 
 
 def verify_install(ctx: Ctx, side: str, venv: Path, bench_wt: Path) -> dict[str, str]:
-    code = 'import serpyco_rs, importlib.metadata as m; print(m.version("serpyco-rs")); print(serpyco_rs.__file__)'
-    out = capture([str(venv / 'bin/python'), '-c', code], ctx.log(f'{side}-verify'), cwd=bench_wt).split('\n')
-    version, file = out[0].strip(), out[1].strip()
+    code = (
+        'import serpyco_rs, importlib.metadata as m; '
+        'print("PC_VERSION=" + m.version("serpyco-rs")); print("PC_FILE=" + serpyco_rs.__file__)'
+    )
+    log = ctx.log(f'{side}-verify')
+    out = capture([str(venv / 'bin/python'), '-c', code], log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
+    version, file = envkey.parse_marked(out, 'PC_VERSION'), envkey.parse_marked(out, 'PC_FILE')
     if not Path(file).resolve().is_relative_to(venv.resolve()):
-        raise StepError(ctx.log(f'{side}-verify'))
+        raise StepError(log)
     ctx.say(f'[{side}] serpyco_rs {version} from {file}')
     return {'version': version, 'file': file}
 
@@ -200,75 +212,109 @@ def collect_ids(ctx: Ctx, side: str, venv: Path, bench_wt: Path, expr: str | Non
     cmd += ['--collect-only', '-q', '-p', 'no:cacheprovider']
     if expr:
         cmd += ['-k', expr]
-    out = capture(cmd, ctx.log(f'{side}-collect'), env={'PYTHONHASHSEED': '0'}, cwd=bench_wt)
+    log = ctx.log(f'{side}-collect')
+    out = capture(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
     ids = [line.strip() for line in out.splitlines() if '::' in line]
     if not ids:
-        raise StepError(ctx.log(f'{side}-collect'))
+        raise StepError(log)
     return ids
 
 
-def measure(ctx: Ctx, side: str, venv: Path, bench_wt: Path, *, ids: list[str], rep_dir: Path, rep: int) -> None:
-    py = f'{venv}/bin/python'
-    # one pytest process per node id so each benchmark is profiled in isolation
-    script = f'while IFS= read -r id; do {py} -m pytest "$id" --codspeed -q -p no:cacheprovider || exit 1; done < "$0"'
+def measure(ctx: Ctx, side: str, bench_wt: Path, *, ids: list[str], rep_dir: Path, rep: int) -> None:
+    py = f'{ctx.measure_venv}/bin/python'
+    # One pytest process per node id; the sentinel ($1) proves every id passed, whatever codspeed's exit code says.
+    script = (
+        f'while IFS= read -r id; do {py} -m pytest "$id" --codspeed -q -p no:cacheprovider || exit 1; done < "$0" '
+        '&& touch "$1"'
+    )
     shards = [s for s in (ids[i :: ctx.args.jobs] for i in range(ctx.args.jobs)) if s]
 
     def one(j: int) -> None:
         prof = rep_dir / f'prof-{j}'
         prof.mkdir(parents=True)  # codspeed fails with "Cannot create log file" otherwise
-        nodes = rep_dir / f'nodes-{j}.txt'
+        nodes, done = rep_dir / f'nodes-{j}.txt', rep_dir / f'done-{j}'
         nodes.write_text('\n'.join(shards[j]) + '\n')
-        cmd = ['codspeed', 'run', '--mode', 'simulation', '--skip-upload', '--skip-setup']
-        cmd += ['--profile-folder', str(prof), '--', 'bash', '-c', script, str(nodes)]
-        run(cmd, ctx.log(f'{side}-rep{rep}-shard{j}'), env={'PYTHONHASHSEED': '0'}, cwd=bench_wt)
+        cmd = [ctx.codspeed, 'run', '--mode', 'simulation', '--skip-upload', '--skip-setup']
+        cmd += ['--profile-folder', str(prof), '--', 'bash', '-c', script, str(nodes), str(done)]
+        log = ctx.log(f'{side}-rep{rep}-shard{j}')
+        run(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
+        if not done.exists():
+            raise StepError(log)
 
     with ThreadPoolExecutor(len(shards)) as pool:
         for f in [pool.submit(one, j) for j in range(len(shards))]:
             f.result()
 
 
-def run_side(ctx: Ctx, side: str, src: Source, sha: str | None, bench_wt: Path, *, bench_sha: str, expr: str | None):
-    """Returns (per-rep counts, serpyco_rs identity info)."""
+def has_pgo_fixed(ctx: Ctx, side: str, sha: str) -> bool:
+    try:
+        ctx.git(f'{side}-pgo-check', ['cat-file', '-e', f'{sha}:bench/pgo_fixed.py'])
+    except StepError:
+        return False
+    return True
+
+
+def plan_side(
+    ctx: Ctx, side: str, src: Source, sha: str | None, *, fingerprint: str, bench_content: str, expr
+) -> SidePlan:
     a = ctx.args
+    pgo = src.kind == 'git' and not a.fast
     if src.kind == 'git':
-        wheel_id = f'{sha}-{"fast" if a.fast else "pgo"}'
+        wheel_id = f'{sha}-{"fast" if a.fast else "pgo"}-py{a.python}'
         ident = wheel_id
+        if pgo and not has_pgo_fixed(ctx, side, sha):
+            ctx.notes.append(f'{side} PGO training is time-based (non-deterministic)')
     elif src.kind == 'pypi':
         wheel_id = ident = f'pypi-{src.value}'
     else:
         wheel_id = ident = f'wheel-{wheel_fingerprint(Path(src.value).expanduser())}'
-    key = cache_key(ident, a.python, bench_sha, expr or '', str(a.reps))
-    wheel_dir, results = cache_paths(ctx.workdir, ctx.run_id, side, wheel_id, key, no_cache=a.no_cache)
+    key = envkey.results_key(ident, fingerprint, bench_content, expr or '', a.reps)
+    return SidePlan(side, src, sha, ident, wheel_id, key, pgo)
+
+
+def load_results(results: Path) -> list[dict]:
+    return [parse_profile_dirs(sorted(r.glob('prof-*'))) for r in sorted(results.glob('rep*'))]
+
+
+def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr: str | None):
+    """Returns (per-rep counts, serpyco_rs identity info)."""
+    a, side = ctx.args, plan.side
+    wheel_dir, results = cache_paths(ctx.workdir, ctx.run_id, side, plan.wheel_id, plan.key, no_cache=a.no_cache)
 
     if not a.no_cache and (results / 'meta.json').exists():
         ctx.say(f'[{side}] reusing cached results {results} (no rebuild, no re-measure)')
-        info = json.loads((results / 'meta.json').read_text())
-        return [parse_profile_dirs(sorted(r.glob('prof-*'))) for r in sorted(results.glob('rep*'))], info
+        return load_results(results), json.loads((results / 'meta.json').read_text())
 
-    if src.kind == 'git':
+    if plan.src.kind == 'git':
         if (wheel_dir / 'ok').exists() and not a.no_cache:
             ctx.say(f'[{side}] reusing cached wheel {wheel_dir}')
         else:
-            ctx.say(f'[{side}] building wheel for {ident}')
+            ctx.say(f'[{side}] building wheel for {plan.ident}')
             wheel_dir.parent.mkdir(parents=True, exist_ok=True)
-            atomic_dir(wheel_dir, lambda tmp: (build_wheel(ctx, side, sha, tmp), (tmp / 'ok').touch()))
+            atomic_dir(wheel_dir, lambda tmp: (build_wheel(ctx, side, plan.sha, tmp), (tmp / 'ok').touch()))
     ctx.say(f'[{side}] preparing venv')
-    venv = prepare_venv(ctx, side, src, wheel_dir, bench_wt)
+    venv = prepare_venv(ctx, side, plan.src, wheel_dir, bench_wt)
     info = verify_install(ctx, side, venv, bench_wt)
     ids = collect_ids(ctx, side, venv, bench_wt, expr)
     ctx.say(f'[{side}] measuring {len(ids)} benchmarks x {a.reps} reps')
 
     def fill(tmp: Path) -> None:
         for rep in range(a.reps):
-            measure(ctx, side, venv, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep)
-        (tmp / 'meta.json').write_text(json.dumps(info))
+            measure(ctx, side, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep)
+        (tmp / 'meta.json').write_text(json.dumps({**info, 'fingerprint': fingerprint}))
 
     atomic_dir(results, fill)
-    return [parse_profile_dirs(sorted(r.glob('prof-*'))) for r in sorted(results.glob('rep*'))], info
+    return load_results(results), info
 
 
-def describe(src: Source, sha: str | None, ctx: Ctx, info: dict[str, str]) -> str:
-    what = f'git:{sha[:10]}' if sha else f'{src.kind}:{src.value}'
+def describe(plan: SidePlan, fast: bool, info: dict[str, str]) -> str:
+    src = plan.src
+    if src.kind == 'git':
+        what = f'git:{plan.sha[:10]} {"non-PGO" if fast else "PGO"}'
+    elif src.kind == 'pypi':
+        what = f'pypi:{src.value} (published wheel)'
+    else:
+        what = f'wheel:{src.value}'
     return f'{what} (serpyco_rs {info["version"]} from {info["file"]})'
 
 
@@ -281,27 +327,57 @@ def validate(a: argparse.Namespace) -> tuple[Source, Source]:
     return base, head
 
 
+def host_fingerprint(ctx: Ctx) -> str:
+    codspeed_version = capture([ctx.codspeed, '--version'], ctx.log('fingerprint-codspeed')).strip()
+    py = capture(['uv', 'python', 'find', ctx.args.python], ctx.log('fingerprint-python-path')).strip()
+    code = 'import sys; print("PC_PYV=" + sys.version.replace(chr(10), " "))'
+    pyv = envkey.parse_marked(capture([py, '-c', code], ctx.log('fingerprint-python')), 'PC_PYV')
+    return envkey.host_fingerprint(codspeed_version, pyv)
+
+
 def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
     a = ctx.args
-    shas = {}
-    for side, src in (('base', base), ('head', head)):
-        shas[side] = resolve_rev(ctx, src.value) if src.kind == 'git' else None
-    bench_sha = resolve_rev(ctx, a.bench_ref or head.value)
+    found = shutil.which('codspeed')
+    if not found:
+        raise RuntimeError('codspeed not found in PATH')
+    ctx.codspeed = found
+    revs = {'resolve-base': base, 'resolve-head': head}
+    shas = {
+        n: ctx.git(n, ['rev-parse', '--verify', f'{s.value}^{{commit}}']).strip() if s.kind == 'git' else None
+        for n, s in revs.items()
+    }
+    bench_sha = ctx.git('resolve-bench', ['rev-parse', '--verify', f'{a.bench_ref or head.value}^{{commit}}']).strip()
     ctx.say(f'bench suite from {bench_sha[:10]}')
     bench_wt = ensure_worktree(ctx, 'bench', bench_sha, ctx.log('bench-worktree'))
     expr = selection_expr(a.all, a.k)
-    results = {}
-    for side, src in (('base', base), ('head', head)):
-        results[side] = run_side(ctx, side, src, shas[side], bench_wt, bench_sha=bench_sha, expr=expr)
+    fingerprint = host_fingerprint(ctx)
+    bench_content = envkey.bench_content_id(lambda args: ctx.git('bench-content', args), bench_sha)
+    plans = [
+        plan_side(
+            ctx, 'base', base, shas['resolve-base'], fingerprint=fingerprint, bench_content=bench_content, expr=expr
+        ),
+        plan_side(
+            ctx, 'head', head, shas['resolve-head'], fingerprint=fingerprint, bench_content=bench_content, expr=expr
+        ),
+    ]
+    if plans[0].key == plans[1].key:
+        ctx.notes.append(
+            'base and head resolve to the same build and results: head reuses base, so a zero delta is trivial'
+        )
+        ctx.say(f'warning: {ctx.notes[-1]}')
+    results = [run_side(ctx, p, bench_wt, fingerprint=fingerprint, expr=expr) for p in plans]
+    kinds = {p.src.kind for p in plans}
+    if a.fast and kinds != {'git'}:
+        ctx.notes.append('unequal pair: a --fast (non-PGO) build is compared with a published/CI wheel')
     header = Header(
-        base=describe(base, shas['base'], ctx, results['base'][1]),
-        head=describe(head, shas['head'], ctx, results['head'][1]),
-        mode=ctx.mode,  # type: ignore[arg-type]
+        base=describe(plans[0], a.fast, results[0][1]),
+        head=describe(plans[1], a.fast, results[1][1]),
+        mode='non-PGO' if a.fast and kinds == {'git'} else 'PGO',
         python=a.python,
         selection=expr or 'all',
         notes=ctx.notes,
     )
-    cmp = compare(Side('base', results['base'][0]), Side('head', results['head'][0]))
+    cmp = compare(Side('base', results[0][0]), Side('head', results[1][0]))
     return render(cmp, header)
 
 
@@ -317,7 +393,7 @@ def finish(rundir: Path, code: int, text: str | None = None) -> int:
     return code
 
 
-def main(argv: list[str]) -> int:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--base', required=True)
     p.add_argument('--head', required=True)
@@ -332,28 +408,35 @@ def main(argv: list[str]) -> int:
     p.add_argument('--no-cache', action='store_true')
     p.add_argument('--workdir', default='~/perfcmp')
     p.add_argument('--repo', default='~/serpyco-rs')
-    a = p.parse_args(argv)
-    try:
-        base, head = validate(a)
-    except ValueError as e:
-        sys.stderr.write(f'error: {e}\n')
-        return 1
-    run_id = a.run_id or time.strftime('%Y%m%d-%H%M%S')
-    ctx = Ctx(a, run_id)
-    rundir = ctx.workdir / 'runs' / run_id
+    return p.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    a = parse_args(argv)
+    ctx = Ctx(a, a.run_id or time.strftime('%Y%m%d-%H%M%S'))
+    rundir = ctx.workdir / 'runs' / ctx.run_id
     rundir.mkdir(parents=True, exist_ok=True)
     ctx.logs.mkdir(parents=True, exist_ok=True)
-    try:
-        text = pipeline(ctx, base, head)
-    except StepError as e:
-        sys.stderr.write(f'error: {e} (log: {e.log})\n')
-        return finish(rundir, 1)
-    except ProfileError as e:
-        sys.stderr.write(f'error: profile parsing failed: {e} (logs: {ctx.logs})\n')
-        return finish(rundir, 1)
-    finally:
-        if a.no_cache:
-            shutil.rmtree(rundir / 'work', ignore_errors=True)
+    with (ctx.workdir / '.lock').open('w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            sys.stderr.write(f'error: another run holds {ctx.workdir / ".lock"}\n')
+            return finish(rundir, 1)
+        for stale in ('report.txt', 'exit_code'):
+            (rundir / stale).unlink(missing_ok=True)
+        try:
+            base, head = validate(a)
+            text = pipeline(ctx, base, head)
+        except StepError as e:
+            sys.stderr.write(f'error: {e} (log: {e.log})\n')
+            return finish(rundir, 1)
+        except Exception as e:
+            sys.stderr.write(f'error: {type(e).__name__}: {e} (log: {ctx.logs})\n')
+            return finish(rundir, 1)
+        finally:
+            if a.no_cache:
+                shutil.rmtree(rundir / 'work', ignore_errors=True)
     sys.stdout.write(text)
     return finish(rundir, 0, text)
 

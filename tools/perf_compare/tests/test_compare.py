@@ -1,6 +1,8 @@
+import fcntl
 from pathlib import Path
 
 import compare
+import envkey
 import pytest
 
 
@@ -31,10 +33,10 @@ def test_selection_all_and_k():
 
 
 def test_cache_key_stable_and_distinct():
-    assert compare.cache_key('a', 'b') == compare.cache_key('a', 'b')
-    assert compare.cache_key('a', 'b') != compare.cache_key('a', 'c')
-    assert compare.cache_key('ab', 'c') != compare.cache_key('a', 'bc')
-    assert len(compare.cache_key('a')) == 16
+    assert envkey.cache_key('a', 'b') == envkey.cache_key('a', 'b')
+    assert envkey.cache_key('a', 'b') != envkey.cache_key('a', 'c')
+    assert envkey.cache_key('ab', 'c') != envkey.cache_key('a', 'bc')
+    assert len(envkey.cache_key('a')) == 16
 
 
 def test_no_cache_dirs_distinct_per_side(tmp_path: Path):
@@ -70,3 +72,18 @@ def no_subprocess(monkeypatch):
 def test_main_rejects_bad_args_without_running(argv, tmp_path, no_subprocess, capsys):
     assert compare.main([*argv, '--workdir', str(tmp_path), '--run-id', 'r']) == 1
     assert 'error:' in capsys.readouterr().err
+
+
+def test_main_writes_exit_code_on_failure(tmp_path, no_subprocess):
+    argv = ['--base', 'git:a', '--head', 'pypi:1', '--workdir', str(tmp_path), '--run-id', 'r']
+    assert compare.main(argv) == 1
+    assert (tmp_path / 'runs' / 'r' / 'exit_code').read_text().strip() == '1'
+    assert (tmp_path / 'last').is_symlink()
+
+
+def test_main_rejects_concurrent_run(tmp_path, no_subprocess, capsys):
+    with (tmp_path / '.lock').open('w') as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
+        assert compare.main(argv) == 1
+    assert 'another run' in capsys.readouterr().err
