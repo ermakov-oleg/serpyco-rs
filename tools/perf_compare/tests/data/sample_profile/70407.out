@@ -1,0 +1,24 @@
+# callgrind format
+version: 1
+creator: callgrind-3.26.0.codspeed14
+pid: 70407
+cmd:  /usr/bin/bash /tmp/.tmpgQj19q.sh uv run --no-sync pytest bench/test_codec_encoders.py -k 'load_date or dump_uuid' --codspeed /tmp/.tmpbh1GOf
+part: 1
+desc: Spawned pid: 70410
+
+
+desc: I1 cache: 32768 B, 64 B, 8-way associative
+desc: D1 cache: 32768 B, 64 B, 8-way associative
+desc: LL cache: 8388608 B, 64 B, 16-way associative
+
+desc: Timerange: Basic block 0 - 0
+desc: Trigger: Program termination
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+totals: 0

@@ -44,10 +44,11 @@ install-wheel: (_sync "dev") (_install-wheel "wheels")
 
 _run-tests args="tests/":
     {{uv}} run --no-sync pytest -vvs {{args}}
+    {{uv}} run --no-sync pytest -q tools/perf_compare
 
 _run-lint mode="fix":
-    cd python/serpyco_rs && {{uv}} run --no-sync ruff format {{ if mode == "check" { "--check --diff" } else { "" } }} . ../../tests ../../bench
-    cd python/serpyco_rs && {{uv}} run --no-sync ruff check {{ if mode == "fix" { "--fix" } else { "" } }} .
+    cd python/serpyco_rs && {{uv}} run --no-sync ruff format {{ if mode == "check" { "--check --diff" } else { "" } }} . ../../tests ../../bench ../../tools
+    cd python/serpyco_rs && {{uv}} run --no-sync ruff check {{ if mode == "fix" { "--fix" } else { "" } }} . ../../tools
 
 _run-type-check:
     PYTHONPATH=python {{uv}} run --no-sync pyright python/serpyco_rs tests/test_codec_typing.py
@@ -152,3 +153,8 @@ clean:
     rm -rf target/ coverage/ .pytest_cache/ .ruff_cache/
     find . -name '*.so' -delete
     find . -name '__pycache__' -type d -exec rm -rf {} +
+
+# Compare two serpyco-rs builds on a remote x86 host (set PERF_HOST=user@host); see tools/perf_compare/README.md
+[positional-arguments]
+perf-compare *args:
+    tools/perf_compare/remote.sh "$@"
