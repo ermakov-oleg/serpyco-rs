@@ -17,9 +17,9 @@ use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyType};
 
+use crate::error_path::{ErrorPath, PathSeg};
 use crate::errors::{ErrorItem, SchemaValidationError, ValidationError};
 use crate::python::fmt_py;
-use crate::validator::errors::into_path;
 use crate::validator::InstancePath;
 
 #[derive(Debug)]
@@ -130,23 +130,15 @@ impl Message {
 #[derive(Debug)]
 pub(crate) struct SchemaError {
     pub(crate) message: Message,
-    /// `None` for the (common) root path — keeps `SerdeError` small enough that
-    /// every `SerdeResult` stays cheap to return.
-    pub(crate) path: Option<Box<str>>,
+    pub(crate) path: ErrorPath,
     pub(crate) cause: Option<PyErr>,
-}
-
-/// Root paths are empty; store them as `None` instead of an empty `String`.
-fn path_of(path: &InstancePath) -> Option<Box<str>> {
-    let rendered = into_path(path);
-    (!rendered.is_empty()).then(|| rendered.into_boxed_str())
 }
 
 impl SchemaError {
     pub(crate) fn new(message: String, path: &InstancePath) -> Self {
         Self {
             message: Message::Text(message),
-            path: path_of(path),
+            path: ErrorPath::from_instance_path(path),
             cause: None,
         }
     }
@@ -156,7 +148,7 @@ impl SchemaError {
     pub(crate) fn deferred(message: Message, path: &InstancePath) -> Self {
         Self {
             message,
-            path: path_of(path),
+            path: ErrorPath::from_instance_path(path),
             cause: None,
         }
     }
@@ -166,7 +158,7 @@ impl SchemaError {
     pub(crate) fn deferred_with_cause(message: Message, path: &InstancePath, cause: PyErr) -> Self {
         Self {
             message,
-            path: path_of(path),
+            path: ErrorPath::from_instance_path(path),
             cause: Some(cause),
         }
     }
@@ -174,11 +166,13 @@ impl SchemaError {
     pub(crate) fn with_cause(message: String, path: &InstancePath, cause: PyErr) -> Self {
         Self {
             message: Message::Text(message),
-            path: path_of(path),
+            path: ErrorPath::from_instance_path(path),
             cause: Some(cause),
         }
     }
 }
+
+const _: () = assert!(std::mem::size_of::<SerdeError>() <= 120);
 
 impl From<PyErr> for SerdeError {
     #[inline]
@@ -195,12 +189,32 @@ impl From<SchemaError> for SerdeError {
 }
 
 impl SerdeError {
+    /// Attach an index segment while unwinding (innermost first); no-op for `Py`.
+    #[allow(dead_code)] // used by encoders in a later task
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn push_index(&mut self, index: usize) {
+        if let SerdeError::Schema(s) = self {
+            s.path.push(PathSeg::Index(index));
+        }
+    }
+
+    /// Attach a key segment while unwinding (innermost first); no-op for `Py`.
+    #[allow(dead_code)] // used by encoders in a later task
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn push_key(&mut self, key: &Bound<'_, PyAny>) {
+        if let SerdeError::Schema(s) = self {
+            s.path.push(PathSeg::Key(key.clone().unbind()));
+        }
+    }
+
     /// Single conversion point to a Python error — invoked at the FFI boundary.
     pub(crate) fn into_py_err(self) -> PyErr {
         match self {
             SerdeError::Py(err) => err,
             SerdeError::Schema(s) => Python::attach(|py| {
-                let path = s.path.map(String::from).unwrap_or_default();
+                let path = s.path.render(py);
                 let nested = s.cause.as_ref().and_then(|cause| {
                     let nested = cause.value(py).cast::<SchemaValidationError>().ok()?;
                     nested.try_borrow().ok()?.rerooted_errors(py, &path)

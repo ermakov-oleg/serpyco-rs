@@ -85,23 +85,6 @@ impl<'a> InstancePath<'a> {
             parent: Some(self),
         }
     }
-
-    pub(crate) fn to_vec(&self) -> Vec<PathChunk<'_>> {
-        // The path capacity should be the average depth so we avoid extra allocations
-        let mut result = Vec::with_capacity(6);
-        let mut current = self;
-        if let Some(chunk) = &current.chunk {
-            result.push(chunk.clone())
-        }
-        while let Some(next) = current.parent {
-            current = next;
-            if let Some(chunk) = &current.chunk {
-                result.push(chunk.clone())
-            }
-        }
-        result.reverse();
-        result
-    }
 }
 
 impl From<String> for PathChunk<'_> {

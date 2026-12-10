@@ -1,3 +1,4 @@
+mod error_path;
 mod errors;
 mod format;
 mod python;

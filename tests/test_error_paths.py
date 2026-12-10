@@ -161,3 +161,15 @@ def test_load_query_params_bad_int():
     with pytest.raises(SchemaValidationError) as exc_info:
         Serializer(Query).load_query_params(MultiDict({'id': 'a'}))
     assert [(e.message, e.instance_path) for e in exc_info.value.errors] == [('"a" is not of type "integer"', 'id')]
+
+
+def test_path_render_single_index_and_raw_slash_key():
+    s = Serializer(list[int])
+    with pytest.raises(SchemaValidationError) as exc_info:
+        s.load([1, 'x'])
+    assert [e.instance_path for e in exc_info.value.errors] == ['1']
+
+    s = Serializer(dict[str, list[int]])
+    with pytest.raises(SchemaValidationError) as exc_info:
+        s.load({'a/b': [1, 'x']})
+    assert [e.instance_path for e in exc_info.value.errors] == ['a/b/1']
