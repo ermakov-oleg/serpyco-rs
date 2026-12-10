@@ -346,8 +346,7 @@ impl Encoder for IntEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
-            // Unwrap in a `let` so the parsed temp is dropped before the PyLong call:
-            // dropping it after left a stack reload on the hot path of inlining loops.
+            // Keep this `let`: it removed a measured stack reload in inlined per-item loops (PGO).
             let v = match parser.take_int_known() {
                 Ok(ParsedInt::I64(v)) => v,
                 other => return self.load_format_cold(py, parser, ctx, Some(other)),

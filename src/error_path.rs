@@ -52,7 +52,7 @@ impl ErrorPath {
         }
     }
 
-    #[allow(dead_code)] // consumed by the depth limit in a later task
+    #[allow(dead_code)] // For #309: an untagged union will report its deepest member error.
     pub(crate) fn depth(&self) -> usize {
         match self {
             ErrorPath::Empty => 0,
