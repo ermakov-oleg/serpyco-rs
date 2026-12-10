@@ -346,13 +346,14 @@ impl Encoder for IntEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
-            match parser.take_int_known() {
-                Ok(ParsedInt::I64(v)) => {
-                    check_bounds!(v, self.type_info)?;
-                    return Ok(v.into_bound_py_any(py)?);
-                }
+            // Unwrap in a `let` so the parsed temp is dropped before the PyLong call:
+            // dropping it after left a stack reload on the hot path of inlining loops.
+            let v = match parser.take_int_known() {
+                Ok(ParsedInt::I64(v)) => v,
                 other => return self.load_format_cold(py, parser, ctx, Some(other)),
-            }
+            };
+            check_bounds!(v, self.type_info)?;
+            return Ok(v.into_bound_py_any(py)?);
         }
         self.load_format_cold(py, parser, ctx, None)
     }
