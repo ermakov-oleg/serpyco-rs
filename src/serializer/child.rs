@@ -68,8 +68,6 @@ macro_rules! with_child {
         }
     };
 }
-// Not yet used outside this file.
-#[allow(unused_imports)]
 pub(crate) use with_child;
 
 impl Child {

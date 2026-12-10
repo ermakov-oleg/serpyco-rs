@@ -20,7 +20,7 @@ use pyo3::{intern, Bound, Py, PyAny, PyResult};
 use pyo3::{prelude::*, IntoPyObjectExt};
 use uuid::Uuid;
 
-use super::child::Child;
+use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
@@ -998,32 +998,15 @@ impl Encoder for DictionaryEncoder {
         if parser.peek()? != Kind::Map {
             return Err(wrong_type_at_cursor(parser, "dict", instance_path));
         }
-        // Materializing the key ends its borrow of the parser buffer and then
-        // serves both instance_path and the insert.
-        let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
-        let result_dict = match len_hint {
-            Some(len) => create_py_dict_known_size(py, len)?,
-            None => PyDict::new(py),
-        };
-        while let Some(k) = key_opt {
-            let py_key = create_py_string(py, k)?;
-            let key_any = py_key.as_any();
-            let item_path = instance_path.push(key_any);
-            // `validated_key` keeps a non-plain key alive past the insert.
-            let validated_key;
-            let key_ptr = if self.key_is_plain_str {
-                key_any.as_ptr()
-            } else {
-                validated_key = self.key_encoder.load(key_any, &item_path, ctx)?;
-                validated_key.as_ptr()
-            };
-            let py_value = self
-                .value_encoder
-                .load_format(py, parser, &item_path, ctx)?;
-            py_dict_set_item(&result_dict, key_ptr, py_value)?;
-            key_opt = parser.next_key()?;
-        }
-        Ok(result_dict.into_any())
+        with_child!(&self.value_encoder, e => dict_load_format_entries(
+            e,
+            &self.key_encoder,
+            self.key_is_plain_str,
+            py,
+            parser,
+            instance_path,
+            ctx,
+        ))
     }
 
     #[inline]
@@ -1042,6 +1025,114 @@ impl ContainerEncoder for DictionaryEncoder {
     }
 }
 
+#[inline(always)]
+fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
+    value_encoder: &E,
+    key_encoder: &Child,
+    key_is_plain_str: bool,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    // Materializing the key ends its borrow of the parser buffer and then
+    // serves both instance_path and the insert.
+    let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
+    let result_dict = match len_hint {
+        Some(len) => create_py_dict_known_size(py, len)?,
+        None => PyDict::new(py),
+    };
+    while let Some(k) = key_opt {
+        let py_key = create_py_string(py, k)?;
+        let key_any = py_key.as_any();
+        let item_path = instance_path.push(key_any);
+        // `validated_key` keeps a non-plain key alive past the insert.
+        let validated_key;
+        let key_ptr = if key_is_plain_str {
+            key_any.as_ptr()
+        } else {
+            validated_key = key_encoder.load(key_any, &item_path, ctx)?;
+            validated_key.as_ptr()
+        };
+        let py_value = value_encoder.load_format(py, parser, &item_path, ctx)?;
+        py_dict_set_item(&result_dict, key_ptr, py_value)?;
+        key_opt = parser.next_key()?;
+    }
+    Ok(result_dict.into_any())
+}
+
+#[inline(always)]
+fn array_dump_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'a, PyList>,
+    result: &Bound<'a, PyList>,
+    size: usize,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..size {
+        let item = py_list_get_item(list, index)?;
+        let val = e.dump(&item, ctx)?;
+        py_list_set_item(result, index, val);
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn array_load_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'a, PyList>,
+    result: &Bound<'a, PyList>,
+    size: usize,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..size {
+        let item = py_list_get_item(list, index)?;
+        let instance_path = instance_path.push(index);
+        let val = e.load(&item, &instance_path, ctx)?;
+        py_list_set_item(result, index, val);
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn array_dump_format_items<E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'_, PyList>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..list.len() {
+        let item = py_list_get_item(list, index)?;
+        e.dump_format(&item, writer, ctx)?;
+        writer.item_end();
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn array_load_format_items<'py, E: Encoder + ?Sized>(
+    e: &E,
+    items: &mut Vec<Bound<'py, PyAny>>,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    // One allocation instead of the regrowth ladder; empty arrays never
+    // reach here and stay allocation-free. A format that states its length
+    // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
+    items.reserve(parser.container_len_hint().unwrap_or(8));
+    loop {
+        let item_path = instance_path.push(items.len());
+        items.push(e.load_format(py, parser, &item_path, ctx)?);
+        if !parser.next_array_item()? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct ArrayEncoder {
     pub(crate) encoder: Child,
@@ -1055,11 +1146,7 @@ impl Encoder for ArrayEncoder {
             let size = list.len();
             let result = create_py_list(value.py(), size)?;
 
-            for index in 0..size {
-                let item = py_list_get_item(list, index)?;
-                let val = self.encoder.dump(&item, ctx)?;
-                py_list_set_item(&result, index, val);
-            }
+            with_child!(&self.encoder, e => array_dump_items(e, list, &result, size, ctx))?;
 
             Ok(result.into_any())
         } else {
@@ -1079,12 +1166,7 @@ impl Encoder for ArrayEncoder {
             let size = val.len();
             let result = create_py_list(value.py(), size)?;
 
-            for index in 0..size {
-                let item = py_list_get_item(val, index)?;
-                let instance_path = instance_path.push(index);
-                let val = self.encoder.load(&item, &instance_path, ctx)?;
-                py_list_set_item(&result, index, val);
-            }
+            with_child!(&self.encoder, e => array_load_items(e, val, &result, size, instance_path, ctx))?;
             Ok(result.into_any())
         } else {
             invalid_type!("list", value, instance_path)
@@ -1101,11 +1183,7 @@ impl Encoder for ArrayEncoder {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
             writer.begin_array(Some(list.len()));
-            for index in 0..list.len() {
-                let item = py_list_get_item(list, index)?;
-                self.encoder.dump_format(&item, writer, ctx)?;
-                writer.item_end();
-            }
+            with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
             writer.end_array();
             Ok(())
         } else {
@@ -1127,17 +1205,7 @@ impl Encoder for ArrayEncoder {
         // Measured: `PyList::empty` + `append` instead of this Vec costs ~7% Ir on a 1000-element `list[int]` load; see PR #272.
         let mut items: Vec<Bound<'py, PyAny>> = Vec::new();
         if parser.enter_array_known()? {
-            // One allocation instead of the regrowth ladder; empty arrays never
-            // reach here and stay allocation-free. A format that states its length
-            // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
-            items.reserve(parser.container_len_hint().unwrap_or(8));
-            loop {
-                let item_path = instance_path.push(items.len());
-                items.push(self.encoder.load_format(py, parser, &item_path, ctx)?);
-                if !parser.next_array_item()? {
-                    break;
-                }
-            }
+            with_child!(&self.encoder, e => array_load_format_items(e, &mut items, py, parser, instance_path, ctx))?;
         }
         Ok(PyList::new(py, items)?.into_any())
     }
