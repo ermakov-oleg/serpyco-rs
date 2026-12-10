@@ -68,6 +68,8 @@ impl Serializer {
                 &mut encoder_state,
                 naive_datetime_to_utc,
             )?
+            // Boxed root: an inlined Child match in the pymethods made PyO3 trampoline inlining
+            // depend on the PGO training mix.
             .into_dyn(),
             max_recursion_depth,
             last_dump_len: AtomicUsize::new(0),

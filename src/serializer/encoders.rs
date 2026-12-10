@@ -376,9 +376,6 @@ impl Encoder for IntEncoder {
         invalid_type_dump!("integer", value)
     }
 
-    // jiter rejects a float-shaped token without advancing the cursor; on that
-    // error re-read the raw number natively (no PyFloat materialization) to
-    // classify DecodeError (malformed) vs SchemaValidationError (float-shaped).
     #[inline]
     fn load_format<'py>(
         &self,
@@ -1068,6 +1065,8 @@ impl ContainerEncoder for DictionaryEncoder {
     }
 }
 
+// Out of line on purpose: one standalone loop per leaf type. Forcing these inline bloated the
+// container encoders ~10x and regressed object benches on PGO builds (Ir).
 #[inline(never)]
 fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
@@ -1209,7 +1208,14 @@ impl Encoder for ArrayEncoder {
             let size = val.len();
             let result = create_py_list(value.py(), size)?;
 
-            with_child!(&self.encoder, e => array_load_items(e, val, &result, size, instance_path, ctx))?;
+            with_child!(&self.encoder, e => array_load_items(
+                e,
+                val,
+                &result,
+                size,
+                instance_path,
+                ctx,
+            ))?;
             Ok(result.into_any())
         } else {
             invalid_type!("list", value, instance_path)
@@ -1248,7 +1254,14 @@ impl Encoder for ArrayEncoder {
         // Measured: `PyList::empty` + `append` instead of this Vec costs ~7% Ir on a 1000-element `list[int]` load; see PR #272.
         let mut items: Vec<Bound<'py, PyAny>> = Vec::new();
         if parser.enter_array_known()? {
-            with_child!(&self.encoder, e => array_load_format_items(e, &mut items, py, parser, instance_path, ctx))?;
+            with_child!(&self.encoder, e => array_load_format_items(
+                e,
+                &mut items,
+                py,
+                parser,
+                instance_path,
+                ctx,
+            ))?;
         }
         Ok(PyList::new(py, items)?.into_any())
     }
