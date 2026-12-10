@@ -357,6 +357,7 @@ impl Encoder for IntEncoder {
         invalid_type!("integer", value, instance_path)
     }
 
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -377,6 +378,7 @@ impl Encoder for IntEncoder {
     // jiter rejects a float-shaped token without advancing the cursor; on that
     // error re-read the raw number natively (no PyFloat materialization) to
     // classify DecodeError (malformed) vs SchemaValidationError (float-shaped).
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -455,6 +457,7 @@ impl Encoder for FloatEncoder {
         invalid_type!("number", value, instance_path)
     }
 
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -480,6 +483,7 @@ impl Encoder for FloatEncoder {
 
     // Integer-shaped values defer to `load`, so a float field returns an int (not
     // 1.0) for `b'1'`, like the dict path; float-shaped values load directly.
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
