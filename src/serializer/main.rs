@@ -423,11 +423,13 @@ pub fn get_encoder(
                 encoders.insert(key, encoder);
             }
 
+            let load_discriminator_rs: String = load_discriminator.to_string_lossy().into();
             let encoder = DiscriminatedUnionEncoder {
                 encoders,
                 dump_discriminator: dump_discriminator.clone().unbind(),
                 load_discriminator: load_discriminator.clone().unbind(),
-                load_discriminator_rs: load_discriminator.to_string_lossy().into(),
+                load_discriminator_seg: PyString::new(py, &load_discriminator_rs).unbind(),
+                load_discriminator_rs,
                 keys,
             };
 

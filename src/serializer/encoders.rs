@@ -2495,6 +2495,9 @@ pub struct DiscriminatedUnionEncoder {
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
+    /// Exact `str` copy of `load_discriminator_rs` for the unknown-tag path segment: a `str`
+    /// subclass name must not render through its own `__str__` there.
+    pub(crate) load_discriminator_seg: Py<PyString>,
     pub(crate) keys: Vec<DiscriminatorKey>,
 }
 
@@ -2537,7 +2540,7 @@ impl Encoder for DiscriminatedUnionEncoder {
 
             let encoder = self.encoders.get(&key).ok_or_else(|| {
                 let mut e = no_encoder_for_discriminator(&key, &self.keys);
-                e.push_key(self.load_discriminator.bind(val.py()).as_any());
+                e.push_key(self.load_discriminator_seg.bind(val.py()).as_any());
                 e
             })?;
             encoder.load(value, ctx)
@@ -2591,7 +2594,7 @@ impl Encoder for DiscriminatedUnionEncoder {
             }
             None => {
                 let mut e = no_encoder_for_discriminator(&tag, &self.keys);
-                e.push_key(self.load_discriminator.bind(py).as_any());
+                e.push_key(self.load_discriminator_seg.bind(py).as_any());
                 Err(e)
             }
         }

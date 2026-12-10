@@ -114,6 +114,40 @@ def test_discriminator_unknown(codec):
     assert load_errors(codec, Owner, {'pet': {'kind': 'cow'}}) == expected
 
 
+class WeirdStr(str):
+    def __str__(self):
+        return 'WEIRD'
+
+
+# Own members: `Discriminator(WeirdStr('kind')) == Discriminator('kind')`, so reusing
+# `Union[Cat, Dog]` would hit `Owner`'s cached description and its plain name.
+@dataclass
+class WeirdCat:
+    kind: Literal['cat']
+
+
+@dataclass
+class WeirdDog:
+    kind: Literal['dog']
+
+
+@dataclass
+class WeirdOwner:
+    p: Annotated[Union[WeirdCat, WeirdDog], Discriminator(WeirdStr('kind'))]
+
+
+@parametrize_codec_or_dict
+def test_discriminator_str_subclass_unknown(codec):
+    expected = [('"bird" is not one of ["cat", "dog"] discriminator values', 'p/kind')]
+    assert load_errors(codec, WeirdOwner, {'p': {'kind': 'bird'}}) == expected
+
+
+# Unlike the unknown tag, the missing tag renders the name through its `__str__` (message and path).
+@parametrize_codec_or_dict
+def test_discriminator_str_subclass_missing(codec):
+    assert load_errors(codec, WeirdOwner, {'p': {}}) == [('"WEIRD" is a required property', 'p/WEIRD')]
+
+
 @parametrize_codec_or_dict
 def test_deserialize_with_callback(codec):
     inner = Serializer(Item)
