@@ -49,18 +49,24 @@ class Comparison:
     removed: list[str]
 
 
-def _varies(side: Side, name: str) -> bool:
-    irs = {rep[name].ir for rep in side.counts if name in rep}
-    return len(irs) > 1
+def _inconsistent(side: Side, name: str) -> bool:
+    """Missing from some repetition, or Ir differs between repetitions."""
+    if any(name not in rep for rep in side.counts):
+        return True
+    return len({rep[name].ir for rep in side.counts}) > 1
 
 
 def compare(base: Side, head: Side) -> Comparison:
+    if not base.counts or not head.counts:
+        raise ValueError('each side needs at least one repetition')
+    b_names = set().union(*base.counts)
+    h_names = set().union(*head.counts)
+    common = b_names & h_names
+    unstable = sorted(n for n in common if _inconsistent(base, n) or _inconsistent(head, n))
     b, h = base.counts[0], head.counts[0]
-    common = b.keys() & h.keys()
-    unstable = sorted(n for n in common if _varies(base, n) or _varies(head, n))
     rows = [Row(n, b[n], h[n]) for n in sorted(common - set(unstable))]
     rows.sort(key=lambda r: abs(r.delta_ct_pct), reverse=True)
-    return Comparison(rows, unstable, sorted(h.keys() - b.keys()), sorted(b.keys() - h.keys()))
+    return Comparison(rows, unstable, sorted(h_names - b_names), sorted(b_names - h_names))
 
 
 def render(cmp: Comparison, header: Header) -> str:

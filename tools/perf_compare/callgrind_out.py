@@ -34,12 +34,16 @@ def _parse_file(path: Path) -> dict[str, Counts]:
             if not trigger.startswith(_BENCH_PREFIX) or trigger.startswith(_METADATA_PREFIX):
                 continue
             name = trigger[len(_BENCH_PREFIX) :]
-            values = dict(zip(columns, (int(v) for v in line.split()[1:]), strict=False))
+            try:
+                values = dict(zip(columns, (int(v) for v in line.split()[1:]), strict=True))
+                ir, ct = values['Ir'], values['Ct']
+            except (ValueError, KeyError) as e:
+                raise ProfileError(f'benchmark {name!r} in {path}: malformed events/totals ({e!r})') from e
             if name in found:
                 raise ProfileError(f'duplicate benchmark {name!r} in {path}')
-            if values.get('Ir', 0) == 0:
-                raise ProfileError(f'benchmark {name!r} has Ir == 0 in {path}')
-            found[name] = Counts(ir=values['Ir'], ct=values['Ct'])
+            if ir == 0 or ct == 0:
+                raise ProfileError(f'benchmark {name!r} has Ir or Ct == 0 in {path}')
+            found[name] = Counts(ir=ir, ct=ct)
     return found
 
 

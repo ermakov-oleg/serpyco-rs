@@ -43,3 +43,21 @@ def test_no_benchmarks_raises(tmp_path):
     (tmp_path / '1.out').write_text('desc: Trigger: Program termination\nevents: Ir Ct\ntotals: 0 0\n')
     with pytest.raises(ProfileError):
         parse_profile_dirs([tmp_path])
+
+
+def test_zero_ct_raises(tmp_path):
+    (tmp_path / '1.out').write_text('desc: Trigger: Client Request: bench/x.py::test_a\nevents: Ir Ct\ntotals: 5 0\n')
+    with pytest.raises(ProfileError):
+        parse_profile_dirs([tmp_path])
+
+
+def test_missing_ct_column_raises(tmp_path):
+    (tmp_path / '1.out').write_text('desc: Trigger: Client Request: bench/x.py::test_a\nevents: Ir Dr\ntotals: 5 5\n')
+    with pytest.raises(ProfileError):
+        parse_profile_dirs([tmp_path])
+
+
+def test_short_totals_raises(tmp_path):
+    (tmp_path / '1.out').write_text('desc: Trigger: Client Request: bench/x.py::test_a\nevents: Ir Ct\ntotals: 5\n')
+    with pytest.raises(ProfileError):
+        parse_profile_dirs([tmp_path])
