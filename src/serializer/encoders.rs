@@ -39,9 +39,9 @@ use crate::python::{
 use crate::python::{get_load_member, DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
 use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
-    check_bounds, check_int_bounds, check_sequence_size, invalid_dict_load_err, invalid_enum_item,
-    invalid_type, invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause,
-    invalid_type_err, missing_required_property, no_encoder_for_discriminator, sequence_size_err,
+    check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
+    invalid_type_dump, invalid_type_dump_err, invalid_type_dump_err_with_cause, invalid_type_err,
+    missing_required_property, no_encoder_for_discriminator, sequence_size_err,
     sequence_size_ordering, str_as_bool, Constraint,
 };
 use crate::validator::Context;
@@ -913,7 +913,7 @@ impl Encoder for DictionaryEncoder {
             }
             Ok(result_dict.into_any())
         } else {
-            Err(invalid_dict_load_err(value))
+            Err(invalid_type_dump_err("dict", value))
         }
     }
 

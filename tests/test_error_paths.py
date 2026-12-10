@@ -207,3 +207,28 @@ def test_path_render_single_index_and_raw_slash_key():
     with pytest.raises(SchemaValidationError) as exc_info:
         s.load({'a/b': [1, 'x']})
     assert [e.instance_path for e in exc_info.value.errors] == ['a/b/1']
+
+
+@dataclass
+class DictHolder:
+    d: dict[str, int]
+
+
+@dataclass
+class HolderList:
+    xs: list[DictHolder]
+
+
+def dict_err(codec):
+    # The dict path renders the value as a quoted string, the codecs as a bare literal.
+    return '"1" is not of type "dict"' if codec is None else '1 is not of type "dict"'
+
+
+@parametrize_codec_or_dict
+def test_nested_non_dict_reports_field_path(codec):
+    assert load_errors(codec, DictHolder, {'d': 1}) == [(dict_err(codec), 'd')]
+
+
+@parametrize_codec_or_dict
+def test_nested_non_dict_path_is_fully_attached(codec):
+    assert load_errors(codec, HolderList, {'xs': [{'d': 1}]}) == [(dict_err(codec), 'xs/0/d')]

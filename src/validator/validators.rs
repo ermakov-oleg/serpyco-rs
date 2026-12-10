@@ -369,20 +369,6 @@ pub fn invalid_type_dump_err_with_cause(
     .into()
 }
 
-/// The dict-path `dict` load reports a non-dict with the dump message at the root,
-/// however deeply nested; `Detached` keeps that path empty while the error unwinds.
-pub fn invalid_dict_load_err(value: &Bound<'_, PyAny>) -> SerdeError {
-    SchemaError {
-        message: Message::NotOfTypeDump {
-            value: value.clone().unbind(),
-            expected: "dict".into(),
-        },
-        path: ErrorPath::Detached,
-        cause: None,
-    }
-    .into()
-}
-
 macro_rules! invalid_type_dump {
     ($type_: expr, $value: expr) => {
         return Err(crate::validator::validators::invalid_type_dump_err(

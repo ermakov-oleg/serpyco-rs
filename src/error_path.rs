@@ -21,8 +21,6 @@ pub(crate) enum ErrorPath {
     Key(Py<PyAny>),
     /// Innermost segment first.
     Many(ThinVec<PathSeg>),
-    /// Renders empty and ignores attaches; see `invalid_dict_load_err`.
-    Detached,
 }
 
 const _: () = assert!(std::mem::size_of::<ErrorPath>() <= 16);
@@ -30,7 +28,6 @@ const _: () = assert!(std::mem::size_of::<ErrorPath>() <= 16);
 impl ErrorPath {
     pub(crate) fn push(&mut self, seg: PathSeg) {
         match std::mem::take(self) {
-            ErrorPath::Detached => *self = ErrorPath::Detached,
             ErrorPath::Empty => {
                 *self = match seg {
                     PathSeg::Index(i) => ErrorPath::Index(i),
@@ -58,7 +55,7 @@ impl ErrorPath {
     #[allow(dead_code)] // consumed by the depth limit in a later task
     pub(crate) fn depth(&self) -> usize {
         match self {
-            ErrorPath::Empty | ErrorPath::Detached => 0,
+            ErrorPath::Empty => 0,
             ErrorPath::Index(_) | ErrorPath::Key(_) => 1,
             ErrorPath::Many(segs) => segs.len(),
         }
@@ -73,7 +70,7 @@ impl ErrorPath {
         }
         let mut out = String::new();
         match self {
-            ErrorPath::Empty | ErrorPath::Detached => {}
+            ErrorPath::Empty => {}
             ErrorPath::Index(i) => seg(py, &mut out, &PathSeg::Index(*i)),
             ErrorPath::Key(k) => out.push_str(&k.bind(py).to_string()),
             ErrorPath::Many(segs) => {
