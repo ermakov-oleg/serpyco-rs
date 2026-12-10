@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -192,7 +193,7 @@ def prepare_venv(ctx: Ctx, side: str, src: Source, wheel_dir: Path, bench_wt: Pa
     return venv
 
 
-def verify_install(ctx: Ctx, side: str, venv: Path, bench_wt: Path) -> dict[str, str]:
+def verify_install(ctx: Ctx, side: str, venv: Path, bench_wt: Path) -> dict:
     code = (
         'import serpyco_rs, importlib.metadata as m; '
         'print("PC_VERSION=" + m.version("serpyco-rs")); print("PC_FILE=" + serpyco_rs.__file__)'
@@ -206,35 +207,74 @@ def verify_install(ctx: Ctx, side: str, venv: Path, bench_wt: Path) -> dict[str,
     return {'version': version, 'file': file}
 
 
-def collect_ids(ctx: Ctx, side: str, venv: Path, bench_wt: Path, expr: str | None) -> list[str]:
+_COLLECTION_ERROR = re.compile(r'^ERROR (\S+\.py) - (.+)$', re.M)
+
+
+def parse_collection_errors(out: str) -> list[tuple[str, str]]:
+    """(module path, first error line) from pytest's short test summary."""
+    return [(m[1], m[2].strip()) for m in _COLLECTION_ERROR.finditer(out)]
+
+
+def base_gaps_note(collection_errors: list[tuple[str, str]], failed: int, missing: int, log: str) -> str | None:
+    """Why benches are absent from base's results; `missing` is how many the report lists as head-only."""
+    if not collection_errors and not failed:
+        return None
+    parts = [f'collection errors in {path}: {msg}' for path, msg in collection_errors]
+    if failed:
+        parts.append(f'{failed} failed at run time')
+    return f'not measured on base: {missing} benches ({"; ".join(parts)}; see {log})'
+
+
+def collect_ids(
+    ctx: Ctx, side: str, venv: Path, bench_wt: Path, expr: str | None, *, tolerant: bool = False
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """Node ids and collection errors; `tolerant` keeps going past modules that fail to import."""
     cmd = [str(venv / 'bin/python'), '-m', 'pytest', 'bench', '--ignore=bench/compare/test_benchmarks.py']
     cmd += ['--collect-only', '-q', '-p', 'no:cacheprovider']
+    if tolerant:
+        cmd.append('--continue-on-collection-errors')
     if expr:
         cmd += ['-k', expr]
     log = ctx.log(f'{side}-collect')
-    out = capture(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
+    try:
+        out = capture(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
+    except StepError:
+        if not tolerant:
+            raise
+        out = log.with_suffix('.out').read_text()  # nonzero exit is expected with collection errors
     ids = [line.strip() for line in out.splitlines() if '::' in line]
     if not ids:
         raise StepError(log)
-    return ids
+    errors = parse_collection_errors(out)
+    for path, msg in errors:
+        ctx.say(f'[{side}] collection error in {path}: {msg}')
+    return ids, errors
 
 
-def measure(ctx: Ctx, side: str, bench_wt: Path, *, ids: list[str], rep_dir: Path, rep: int) -> None:
-    py = f'{ctx.measure_venv}/bin/python'
-    # One pytest process per node id; the sentinel ($1) proves every id passed, whatever codspeed's exit code says.
-    script = (
-        f'while IFS= read -r id; do {py} -m pytest "$id" --codspeed -q -p no:cacheprovider || exit 1; done < "$0" '
+def measure_script(py: str, *, tolerant: bool) -> str:
+    # One pytest process per node id; the sentinel ($1) proves the loop finished, whatever codspeed's exit code says.
+    # Tolerant mode records a failing id in $2 and goes on; strict mode stops at the first failure.
+    on_fail = 'echo "$id" >> "$2"' if tolerant else 'exit 1'
+    return (
+        f'while IFS= read -r id; do {py} -m pytest "$id" --codspeed -q -p no:cacheprovider || {on_fail}; done < "$0" '
         '&& touch "$1"'
     )
+
+
+def measure(
+    ctx: Ctx, side: str, bench_wt: Path, *, ids: list[str], rep_dir: Path, rep: int, tolerant: bool = False
+) -> list[str]:
+    """Measures every id; returns the ids that failed (always empty unless `tolerant`)."""
+    script = measure_script(f'{ctx.measure_venv}/bin/python', tolerant=tolerant)
     shards = [s for s in (ids[i :: ctx.args.jobs] for i in range(ctx.args.jobs)) if s]
 
     def one(j: int) -> None:
         prof = rep_dir / f'prof-{j}'
         prof.mkdir(parents=True)  # codspeed fails with "Cannot create log file" otherwise
-        nodes, done = rep_dir / f'nodes-{j}.txt', rep_dir / f'done-{j}'
+        nodes, done, failed = rep_dir / f'nodes-{j}.txt', rep_dir / f'done-{j}', rep_dir / f'failed-{j}.txt'
         nodes.write_text('\n'.join(shards[j]) + '\n')
         cmd = [ctx.codspeed, 'run', '--mode', 'simulation', '--skip-upload', '--skip-setup']
-        cmd += ['--profile-folder', str(prof), '--', 'bash', '-c', script, str(nodes), str(done)]
+        cmd += ['--profile-folder', str(prof), '--', 'bash', '-c', script, str(nodes), str(done), str(failed)]
         log = ctx.log(f'{side}-rep{rep}-shard{j}')
         run(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
         if not done.exists():
@@ -243,6 +283,7 @@ def measure(ctx: Ctx, side: str, bench_wt: Path, *, ids: list[str], rep_dir: Pat
     with ThreadPoolExecutor(len(shards)) as pool:
         for f in [pool.submit(one, j) for j in range(len(shards))]:
             f.result()
+    return sorted({i for f in rep_dir.glob('failed-*.txt') for i in f.read_text().split('\n') if i})
 
 
 def has_pgo_fixed(ctx: Ctx, side: str, sha: str) -> bool:
@@ -294,22 +335,26 @@ def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr
     ctx.say(f'[{side}] preparing venv')
     venv = prepare_venv(ctx, side, plan.src, wheel_dir, bench_wt)
     info = verify_install(ctx, side, venv, bench_wt)
-    ids = collect_ids(ctx, side, venv, bench_wt, expr)
+    tolerant = side == 'base'
+    ids, collection_errors = collect_ids(ctx, side, venv, bench_wt, expr, tolerant=tolerant)
     ctx.say(f'[{side}] measuring {len(ids)} benchmarks x {a.reps} reps')
 
     loaded: list[dict] = []
 
     def fill(tmp: Path) -> None:
+        failed: set[str] = set()
         for rep in range(a.reps):
-            measure(ctx, side, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep)
+            failed.update(measure(ctx, side, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep, tolerant=tolerant))
         loaded.extend(load_results(tmp))  # a parse failure must not leave a committed cache entry
+        gaps = {'collection_errors': collection_errors, 'failed': len(failed), 'log': str(ctx.logs)}
+        info['gaps'] = gaps
         (tmp / 'meta.json').write_text(json.dumps({**info, 'fingerprint': fingerprint}))
 
     atomic_dir(results, fill)
     return loaded, info, results
 
 
-def describe(plan: SidePlan, fast: bool, info: dict[str, str]) -> str:
+def describe(plan: SidePlan, fast: bool, info: dict) -> str:
     src = plan.src
     if src.kind == 'git':
         what = f'git:{plan.sha[:10]} {"non-PGO" if fast else "PGO"}'
@@ -406,6 +451,12 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
         results=None if a.no_cache else (str(results[0][2]), str(results[1][2])),
     )
     cmp = compare(Side('base', results[0][0]), Side('head', results[1][0]))
+    gaps = results[0][1].get('gaps')
+    if gaps:
+        errors = [tuple(e) for e in gaps['collection_errors']]
+        note = base_gaps_note(errors, gaps['failed'], len(cmp.added), gaps['log'])
+        if note:
+            header.notes.append(note)
     return render(cmp, header)
 
 

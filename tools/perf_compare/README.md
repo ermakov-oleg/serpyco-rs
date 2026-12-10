@@ -42,6 +42,13 @@ table), "Added"/"Removed" are benches present on one side only. The header names
 `--fast` builds without PGO, which is not what CI ships; treat small deltas with care. Each bench runs in
 its own process with 2 repetitions, so benches cannot influence each other and instability is visible.
 
+The HEAD bench suite runs against both builds, so an older base may lack what a bench uses. The base side
+tolerates that: modules that fail to import and benches that fail at run time are left out of base's results,
+show up under "Added (head only)", and a `note:` line in the header says why. To keep the rest of a module
+comparable against an older release, import the newer feature locally inside the bench that uses it;
+a top-level import of a missing name makes the whole module unavailable on base. A failure on the head side
+always aborts the run.
+
 Cached wheels and results are keyed by commit, mode, Python, rustc, host fingerprint and bench content.
 
 ## Results on the host

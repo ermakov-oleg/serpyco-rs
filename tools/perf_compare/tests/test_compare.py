@@ -116,3 +116,38 @@ def test_failed_results_parse_leaves_no_cache_entry(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         compare.atomic_dir(results, fill)
     assert not results.exists()
+
+
+PYTEST_OUT = """\
+bench/test_encoders.py::test_dump_simple_types
+=========================== short test summary info ============================
+ERROR bench/test_codec_encoders.py - ImportError: cannot import name 'Pattern' from 'serpyco_rs.metadata'
+ERROR bench/other.py - ModuleNotFoundError: No module named 'x'
+!!!!!!!!!! Interrupted: 2 errors during collection !!!!!!!!!!
+"""
+
+
+def test_parse_collection_errors():
+    assert compare.parse_collection_errors(PYTEST_OUT) == [
+        ('bench/test_codec_encoders.py', "ImportError: cannot import name 'Pattern' from 'serpyco_rs.metadata'"),
+        ('bench/other.py', "ModuleNotFoundError: No module named 'x'"),
+    ]
+    assert compare.parse_collection_errors('bench/a.py::t\n') == []
+
+
+def test_base_gaps_note():
+    note = compare.base_gaps_note([('bench/a.py', 'ImportError: x')], 2, 5, '/logs/r1')
+    assert note == (
+        'not measured on base: 5 benches (collection errors in bench/a.py: ImportError: x; '
+        '2 failed at run time; see /logs/r1)'
+    )
+    assert compare.base_gaps_note([], 0, 0, '/logs/r1') is None
+    assert '1 failed at run time' in compare.base_gaps_note([], 1, 1, 'l')
+
+
+def test_measure_script_tolerance():
+    strict = compare.measure_script('py', tolerant=False)
+    tolerant = compare.measure_script('py', tolerant=True)
+    assert '|| exit 1' in strict
+    assert '|| echo "$id" >> "$2"' in tolerant and 'exit 1' not in tolerant
+    assert tolerant.endswith('&& touch "$1"')
