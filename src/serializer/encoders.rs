@@ -1494,8 +1494,7 @@ impl Field {
         }
     }
 
-    // PGO stopped inlining this into the per-field dict-path loop once it lost its
-    // `InstancePath` argument (+2.7% Ir on flatten TypedDict loads).
+    // Forced: PGO left this out of line in the per-field dict-path loop, a measured Ir regression.
     #[inline(always)]
     pub(crate) fn load_value<'a>(
         &self,
