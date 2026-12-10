@@ -38,7 +38,7 @@ type CustomEncoderFns = (Option<Py<PyAny>>, Option<Py<PyAny>>);
 #[pyclass(frozen, module = "serpyco_rs")]
 #[derive(Debug)]
 pub struct Serializer {
-    pub(crate) encoder: Child,
+    pub(crate) encoder: Box<TEncoder>,
     pub(crate) max_recursion_depth: usize,
     /// Byte length of the last `dump_bytes` output, used to pre-size the next
     /// one's buffer. Relaxed: a stale value only costs a re-grow.
@@ -67,7 +67,8 @@ impl Serializer {
                 obj_type,
                 &mut encoder_state,
                 naive_datetime_to_utc,
-            )?,
+            )?
+            .into_dyn(),
             max_recursion_depth,
             last_dump_len: AtomicUsize::new(0),
         };

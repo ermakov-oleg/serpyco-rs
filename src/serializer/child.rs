@@ -5,7 +5,9 @@ use crate::python::{FloatTypeInfo, IntegerTypeInfo};
 use crate::serde_error::SerdeResult;
 use crate::validator::{Context, InstancePath};
 
-use super::encoders::{ContainerEncoder, Encoder, FloatEncoder, IntEncoder, TEncoder};
+use super::encoders::{
+    BooleanEncoder, ContainerEncoder, Encoder, FloatEncoder, IntEncoder, StringEncoder, TEncoder,
+};
 
 /// A child encoder slot. The hot scalar leaves are variants so their dispatch is a static
 /// match instead of an indirect call that PGO may or may not promote.
@@ -73,6 +75,16 @@ pub(crate) use with_child;
 impl Child {
     pub(crate) fn boxed<E: Encoder + Clone + Send + Sync + 'static>(e: E) -> Child {
         Child::Dyn(Box::new(e))
+    }
+
+    pub(crate) fn into_dyn(self) -> Box<TEncoder> {
+        match self {
+            Child::Bool => Box::new(BooleanEncoder {}),
+            Child::Int => Box::new(UNBOUNDED_INT),
+            Child::Float => Box::new(UNBOUNDED_FLOAT),
+            Child::Str => Box::new(StringEncoder),
+            Child::Dyn(b) => b,
+        }
     }
 }
 
