@@ -1,0 +1,230 @@
+# callgrind format
+version: 1
+creator: callgrind-3.26.0.codspeed14
+pid: 70413
+cmd:  /home/user/perfcmp/spike/wt/.venv/bin/pytest bench/test_codec_encoders.py -k load_date or dump_uuid --codspeed
+part: 1
+desc: Spawned pid: 70414
+desc: Spawned pid: 70415
+desc: Spawned pid: 70416
+desc: Spawned pid: 70417
+desc: Spawned pid: 70418
+desc: Spawned pid: 70419
+
+
+desc: I1 cache: 32768 B, 64 B, 8-way associative
+desc: D1 cache: 32768 B, 64 B, 8-way associative
+desc: LL cache: 8388608 B, 64 B, 16-way associative
+
+desc: Timerange: Basic block 0 - 0
+desc: Trigger: Client Request: Metadata: pytest-codspeed 5.0.3
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+totals: 0
+
+part: 2
+desc: Spawned pid: 70420
+
+desc: Timerange: Basic block 0 - 1893940
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_dump_uuid[json]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 9802689 2433329 1447089 483 8708 4097 478 409 93 0 0 0 526671782 2091377396
+
+part: 3
+
+desc: Timerange: Basic block 1893940 - 3756797
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_dump_uuid[msgpack]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 9638307 2423214 1449041 427 417 105 426 387 92 0 0 0 518495714 2074228784
+
+part: 4
+
+desc: Timerange: Basic block 3756797 - 4263580
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_load_date[json]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 2684901 734098 465981 9013 322 66 278 319 66 0 0 0 144173073 619123669
+
+part: 5
+
+desc: Timerange: Basic block 4263580 - 4757354
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_load_date[msgpack]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 2620839 702080 456973 9007 320 63 272 315 63 0 0 0 141544867 611803496
+
+part: 6
+
+desc: Timerange: Basic block 4757354 - 5337146
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_load_datetime[json]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 2998967 809116 501989 9029 326 70 294 321 68 0 0 0 156915504 653879242
+
+part: 7
+
+desc: Timerange: Basic block 5337146 - 5875920
+desc: Trigger: Client Request: bench/test_codec_encoders.py::test_load_datetime[msgpack]
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+totals: 2848839 747080 492973 9021 321 71 286 317 70 0 0 0 151305867 641534496
+
+part: 8
+
+desc: Timerange: Basic block 5875920 - 5875921
+desc: Trigger: Program termination
+
+positions: line
+event: sysTime : sysTime (elapsed ns)
+event: sysCpuTime : sysCpuTime (system cpu ns)
+events: Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw sysCount sysTime sysCpuTime Ct Cl
+summary: 0
+
+
+totals: 0
