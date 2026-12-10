@@ -22,6 +22,11 @@ class Header:
     notes: list[str]
 
 
+# Ir spread between repetitions of one side above max(NOISE_ABS_IR, NOISE_REL * min Ir) is noise.
+NOISE_ABS_IR = 1000
+NOISE_REL = 0.001
+
+
 def _pct(base: int, head: int) -> float:
     return (head - base) / base * 100
 
@@ -50,10 +55,11 @@ class Comparison:
 
 
 def _inconsistent(side: Side, name: str) -> bool:
-    """Missing from some repetition, or Ir differs between repetitions."""
+    """Missing from some repetition, or Ir spread between repetitions exceeds the noise tolerance."""
     if any(name not in rep for rep in side.counts):
         return True
-    return len({rep[name].ir for rep in side.counts}) > 1
+    irs = [rep[name].ir for rep in side.counts]
+    return max(irs) - min(irs) > max(NOISE_ABS_IR, NOISE_REL * min(irs))
 
 
 def compare(base: Side, head: Side) -> Comparison:
@@ -93,7 +99,10 @@ def render(cmp: Comparison, header: Header) -> str:
     else:
         lines.append('no comparable stable benchmarks')
     for title, names in (
-        ('Unstable (Ir differs between repetitions, excluded from ranking)', cmp.unstable),
+        (
+            f'Unstable (Ir spread between repetitions > max({NOISE_ABS_IR}, {NOISE_REL:.1%}), excluded from ranking)',
+            cmp.unstable,
+        ),
         ('Added (head only)', cmp.added),
         ('Removed (base only)', cmp.removed),
     ):

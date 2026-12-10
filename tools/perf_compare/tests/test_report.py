@@ -15,11 +15,29 @@ def test_compare_sorts_by_ct_delta():
 
 def test_compare_unstable():
     cmp = compare(
-        Side('base', [{'a': Counts(100, 1)}, {'a': Counts(103, 1)}]),
-        Side('head', [{'a': Counts(100, 1)}, {'a': Counts(100, 1)}]),
+        Side('base', [{'a': Counts(100_000, 1)}, {'a': Counts(102_000, 1)}]),
+        Side('head', [{'a': Counts(100_000, 1)}, {'a': Counts(100_000, 1)}]),
     )
     assert cmp.unstable == ['a']
     assert cmp.rows == []
+
+
+@pytest.mark.parametrize(
+    ('ir_reps', 'stable'),
+    [
+        ((8_000, 8_207), True),
+        ((100_000, 101_500), False),
+        ((10_000_000, 10_005_000), True),
+        ((10_000_000, 10_020_000), False),
+    ],
+    ids=['207-of-8000', '1500-of-100000', '0.05pct-of-10M', '0.2pct-of-10M'],
+)
+def test_compare_ir_spread_tolerance(ir_reps, stable):
+    base = Side('base', [{'a': Counts(ir, 1)} for ir in ir_reps])
+    head = Side('head', [{'a': Counts(ir_reps[0], 1)}])
+    cmp = compare(base, head)
+    assert (cmp.unstable == []) is stable
+    assert ([r.name for r in cmp.rows] == ['a']) is stable
 
 
 def test_compare_added_removed():
@@ -37,8 +55,8 @@ def _header(mode='PGO', notes=()):
 
 
 def test_compare_unstable_third_rep_only():
-    reps = [{'a': Counts(100, 1)}, {'a': Counts(100, 1)}, {'a': Counts(101, 1)}]
-    cmp = compare(Side('base', reps), Side('head', [{'a': Counts(100, 1)}]))
+    reps = [{'a': Counts(100_000, 1)}, {'a': Counts(100_000, 1)}, {'a': Counts(101_500, 1)}]
+    cmp = compare(Side('base', reps), Side('head', [{'a': Counts(100_000, 1)}]))
     assert cmp.unstable == ['a']
     assert cmp.rows == []
 
@@ -67,7 +85,7 @@ def test_render_non_pgo_and_notes():
             'base',
             [
                 {'ok_bench': Counts(100, 100), 'flaky_bench': Counts(1, 1), 'removed_bench': Counts(1, 1)},
-                {'ok_bench': Counts(100, 100), 'flaky_bench': Counts(2, 1), 'removed_bench': Counts(1, 1)},
+                {'ok_bench': Counts(100, 100), 'flaky_bench': Counts(2_000, 1), 'removed_bench': Counts(1, 1)},
             ],
         ),
         Side(
@@ -79,6 +97,7 @@ def test_render_non_pgo_and_notes():
         ),
     )
     out = render(cmp, _header('non-PGO', ['note one', 'note two']))
+    assert 'Ir spread between repetitions > max(1000, 0.1%)' in out
     assert 'non-PGO' in out
     assert 'note one' in out and 'note two' in out
     assert 'ok_bench' in out
