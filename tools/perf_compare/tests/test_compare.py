@@ -136,13 +136,25 @@ def test_parse_collection_errors():
 
 
 def test_base_gaps_note():
-    note = compare.base_gaps_note([('bench/a.py', 'ImportError: x')], 2, 5, '/logs/r1')
+    note = compare.base_gaps_note([('bench/a.py', 'ImportError: x')], 2, '/res/failed.txt', '/logs/r1')
     assert note == (
-        'not measured on base: 5 benches (collection errors in bench/a.py: ImportError: x; '
-        '2 failed at run time; see /logs/r1)'
+        'base gaps, absent from base results: 1 collection errors (bench/a.py: ImportError: x), '
+        '2 run-time failures (ids in /res/failed.txt); run log /logs/r1'
     )
-    assert compare.base_gaps_note([], 0, 0, '/logs/r1') is None
-    assert '1 failed at run time' in compare.base_gaps_note([], 1, 1, 'l')
+    assert compare.base_gaps_note([], 0, 'f', 'l') is None
+    assert '1 run-time failures' in compare.base_gaps_note([], 1, 'f', 'l')
+
+
+def test_base_gaps_note_caps_modules():
+    errors = [(f'bench/m{i}.py', 'E') for i in range(5)]
+    note = compare.base_gaps_note(errors, 0, 'f', 'l')
+    assert 'bench/m2.py' in note and 'bench/m3.py' not in note
+    assert '5 collection errors' in note and '...and 2 more' in note
+
+
+@pytest.mark.parametrize(('failed', 'collected', 'expected'), [(0, 10, False), (5, 10, False), (6, 10, True)])
+def test_too_many_failures(failed, collected, expected):
+    assert compare.too_many_failures(failed, collected) is expected
 
 
 def test_measure_script_tolerance():

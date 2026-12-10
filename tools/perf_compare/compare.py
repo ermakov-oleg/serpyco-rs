@@ -215,14 +215,27 @@ def parse_collection_errors(out: str) -> list[tuple[str, str]]:
     return [(m[1], m[2].strip()) for m in _COLLECTION_ERROR.finditer(out)]
 
 
-def base_gaps_note(collection_errors: list[tuple[str, str]], failed: int, missing: int, log: str) -> str | None:
-    """Why benches are absent from base's results; `missing` is how many the report lists as head-only."""
+MAX_LISTED = 3
+MAX_SAID = 20
+
+
+def too_many_failures(failed: int, collected: int) -> bool:
+    """A mostly-failed base means a broken build, not a missing feature."""
+    return failed * 2 > collected
+
+
+def base_gaps_note(collection_errors: list[tuple[str, str]], failed: int, failed_file: str, log: str) -> str | None:
     if not collection_errors and not failed:
         return None
-    parts = [f'collection errors in {path}: {msg}' for path, msg in collection_errors]
+    parts = []
+    if collection_errors:
+        shown = [f'{path}: {msg}' for path, msg in collection_errors[:MAX_LISTED]]
+        if len(collection_errors) > MAX_LISTED:
+            shown.append(f'...and {len(collection_errors) - MAX_LISTED} more')
+        parts.append(f'{len(collection_errors)} collection errors ({"; ".join(shown)})')
     if failed:
-        parts.append(f'{failed} failed at run time')
-    return f'not measured on base: {missing} benches ({"; ".join(parts)}; see {log})'
+        parts.append(f'{failed} run-time failures (ids in {failed_file})')
+    return f'base gaps, absent from base results: {", ".join(parts)}; run log {log}'
 
 
 def collect_ids(
@@ -343,10 +356,25 @@ def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr
 
     def fill(tmp: Path) -> None:
         failed: set[str] = set()
+        failed_file = results / 'failed.txt'  # tmp is renamed to `results` below
         for rep in range(a.reps):
             failed.update(measure(ctx, side, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep, tolerant=tolerant))
+        (tmp / 'failed.txt').write_text(''.join(f'{i}\n' for i in sorted(failed)))
+        for i in sorted(failed)[:MAX_SAID]:
+            ctx.say(f'[{side}] failed: {i}')
+        if len(failed) > MAX_SAID:
+            ctx.say(f'[{side}] ...and {len(failed) - MAX_SAID} more failed')
+        if too_many_failures(len(failed), len(ids)):  # raising here also keeps the cache entry uncommitted
+            raise RuntimeError(
+                f'{len(failed)} of {len(ids)} {side} benchmarks failed at run time (ids: {tmp}/failed.txt)'
+            )
         loaded.extend(load_results(tmp))  # a parse failure must not leave a committed cache entry
-        gaps = {'collection_errors': collection_errors, 'failed': len(failed), 'log': str(ctx.logs)}
+        gaps = {
+            'collection_errors': collection_errors,
+            'failed': len(failed),
+            'failed_file': str(failed_file),
+            'log': str(ctx.logs),
+        }
         info['gaps'] = gaps
         (tmp / 'meta.json').write_text(json.dumps({**info, 'fingerprint': fingerprint}))
 
@@ -454,7 +482,7 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
     gaps = results[0][1].get('gaps')
     if gaps:
         errors = [tuple(e) for e in gaps['collection_errors']]
-        note = base_gaps_note(errors, gaps['failed'], len(cmp.added), gaps['log'])
+        note = base_gaps_note(errors, gaps['failed'], gaps['failed_file'], gaps['log'])
         if note:
             header.notes.append(note)
     return render(cmp, header)
