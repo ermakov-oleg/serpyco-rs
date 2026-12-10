@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use dyn_clone::{clone_trait_object, DynClone};
 use nohash_hasher::IntMap;
+use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
     PyBool, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PySequence, PySet,
@@ -330,12 +331,12 @@ pub struct IntEncoder {
 }
 
 impl Encoder for IntEncoder {
-    #[inline(always)]
+    #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline(always)]
+    #[inline]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -357,7 +358,7 @@ impl Encoder for IntEncoder {
         invalid_type!("integer", value, instance_path)
     }
 
-    #[inline(always)]
+    #[inline]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -378,7 +379,7 @@ impl Encoder for IntEncoder {
     // jiter rejects a float-shaped token without advancing the cursor; on that
     // error re-read the raw number natively (no PyFloat materialization) to
     // classify DecodeError (malformed) vs SchemaValidationError (float-shaped).
-    #[inline(always)]
+    #[inline]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -392,32 +393,53 @@ impl Encoder for IntEncoder {
                     check_bounds!(v, self.type_info, instance_path)?;
                     return Ok(v.into_bound_py_any(py)?);
                 }
-                Ok(ParsedInt::Big(big)) => {
-                    // Unbounded: accept as-is (the i64 bounds-check would overflow).
-                    if self.type_info.min.is_none() && self.type_info.max.is_none() {
-                        return Ok(big.into_bound_py_any(py)?);
-                    }
-                    // Bounded: defer to `load` for the standard bounds check.
-                    let materialized = big.into_bound_py_any(py)?;
-                    return self.load(&materialized, instance_path, ctx);
-                }
-                Err(_) => {
-                    // Cursor unmoved: re-read as raw text, whose grammar validation
-                    // decides DecodeError vs SchemaValidationError below. The error
-                    // renders that raw wire text rather than Python's float repr
-                    // (`1e3` vs `1000.0`), diverging from the dict path — reviewer-
-                    // waived, crit round 2 task 10; do not "fix" back.
-                    let raw = parser.take_number_str_known()?;
-                    return Err(wrong_type_err("integer", raw, instance_path));
-                }
+                other => return self.load_format_cold(py, parser, instance_path, ctx, Some(other)),
             }
         }
-        Err(wrong_type_at_cursor(parser, "integer", instance_path))
+        self.load_format_cold(py, parser, instance_path, ctx, None)
     }
 
-    #[inline(always)]
+    #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+}
+
+impl IntEncoder {
+    // `num` is the non-I64 `take_int_known` result, or `None` when the token is not a number.
+    #[cold]
+    #[inline(never)]
+    fn load_format_cold<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+        num: Option<Result<ParsedInt, SerdeError>>,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        match num {
+            Some(Ok(ParsedInt::Big(big))) => {
+                // Unbounded: accept as-is (the i64 bounds-check would overflow).
+                if self.type_info.min.is_none() && self.type_info.max.is_none() {
+                    return Ok(big.into_bound_py_any(py)?);
+                }
+                // Bounded: defer to `load` for the standard bounds check.
+                let materialized = big.into_bound_py_any(py)?;
+                self.load(&materialized, instance_path, ctx)
+            }
+            Some(Err(_)) => {
+                // jiter rejects a float-shaped token without advancing the cursor; re-read
+                // the raw number natively (no PyFloat materialization) to classify
+                // DecodeError (malformed) vs SchemaValidationError (float-shaped).
+                // The error renders that raw wire text rather than Python's float repr
+                // (`1e3` vs `1000.0`), diverging from the dict path — reviewer-
+                // waived, crit round 2 task 10; do not "fix" back.
+                let raw = parser.take_number_str_known()?;
+                Err(wrong_type_err("integer", raw, instance_path))
+            }
+            Some(Ok(ParsedInt::I64(_))) => unreachable!("handled on the hot path"),
+            None => Err(wrong_type_at_cursor(parser, "integer", instance_path)),
+        }
     }
 }
 
@@ -427,11 +449,11 @@ pub struct FloatEncoder {
 }
 
 impl Encoder for FloatEncoder {
-    #[inline(always)]
+    #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
-    #[inline(always)]
+    #[inline]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -457,7 +479,7 @@ impl Encoder for FloatEncoder {
         invalid_type!("number", value, instance_path)
     }
 
-    #[inline(always)]
+    #[inline]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -483,7 +505,7 @@ impl Encoder for FloatEncoder {
 
     // Integer-shaped values defer to `load`, so a float field returns an int (not
     // 1.0) for `b'1'`, like the dict path; float-shaped values load directly.
-    #[inline(always)]
+    #[inline]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -497,22 +519,43 @@ impl Encoder for FloatEncoder {
                     let materialized = v.into_bound_py_any(py)?;
                     return self.load(&materialized, instance_path, ctx);
                 }
-                ParsedNumber::Int(ParsedInt::Big(big)) => {
-                    let materialized = big.into_bound_py_any(py)?;
-                    return self.load(&materialized, instance_path, ctx);
-                }
                 ParsedNumber::F64(v) => {
                     check_bounds!(v, self.type_info, instance_path)?;
                     return Ok(PyFloat::new(py, v).into_any());
                 }
+                ParsedNumber::Int(ParsedInt::Big(big)) => {
+                    return self.load_format_cold(py, parser, instance_path, ctx, Some(big));
+                }
             }
         }
-        Err(wrong_type_at_cursor(parser, "number", instance_path))
+        self.load_format_cold(py, parser, instance_path, ctx, None)
     }
 
-    #[inline(always)]
+    #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+}
+
+impl FloatEncoder {
+    // `big` is a bigint token; `None` means the token is not a number.
+    #[cold]
+    #[inline(never)]
+    fn load_format_cold<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+        big: Option<BigInt>,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        match big {
+            Some(big) => {
+                let materialized = big.into_bound_py_any(py)?;
+                self.load(&materialized, instance_path, ctx)
+            }
+            None => Err(wrong_type_at_cursor(parser, "number", instance_path)),
+        }
     }
 }
 
@@ -620,12 +663,12 @@ impl Encoder for DecimalEncoder {
 pub struct StringEncoder;
 
 impl Encoder for StringEncoder {
-    #[inline(always)]
+    #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline(always)]
+    #[inline]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -667,7 +710,7 @@ impl Encoder for StringEncoder {
         Err(wrong_type_at_cursor(parser, "string", instance_path))
     }
 
-    #[inline(always)]
+    #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Str)
     }
@@ -677,12 +720,12 @@ impl Encoder for StringEncoder {
 pub struct BooleanEncoder {}
 
 impl Encoder for BooleanEncoder {
-    #[inline(always)]
+    #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.clone())
     }
 
-    #[inline(always)]
+    #[inline]
     fn load<'a>(
         &self,
         value: &Bound<'a, PyAny>,
@@ -732,7 +775,7 @@ impl Encoder for BooleanEncoder {
         Err(wrong_type_at_cursor(parser, "boolean", instance_path))
     }
 
-    #[inline(always)]
+    #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bool)
     }
