@@ -22,13 +22,17 @@ class Header:
     notes: list[str]
 
 
-# Ir spread between repetitions of one side above max(NOISE_ABS_IR, NOISE_REL * min Ir) is noise.
+# Ir spreads and base-vs-head deltas within max(NOISE_ABS_IR, NOISE_REL * min Ir) are noise.
 NOISE_ABS_IR = 1000
 NOISE_REL = 0.001
 
 
 def _pct(base: int, head: int) -> float:
     return (head - base) / base * 100
+
+
+def _within_noise(a: int, b: int) -> bool:
+    return abs(b - a) <= max(NOISE_ABS_IR, NOISE_REL * min(a, b))
 
 
 @dataclass
@@ -59,7 +63,7 @@ def _inconsistent(side: Side, name: str) -> bool:
     if any(name not in rep for rep in side.counts):
         return True
     irs = [rep[name].ir for rep in side.counts]
-    return max(irs) - min(irs) > max(NOISE_ABS_IR, NOISE_REL * min(irs))
+    return not _within_noise(min(irs), max(irs))
 
 
 def compare(base: Side, head: Side) -> Comparison:
@@ -85,19 +89,28 @@ def render(cmp: Comparison, header: Header) -> str:
         lines.append('mode: non-PGO (wheels built without profile-guided optimization)')
     lines += [f'note: {n}' for n in header.notes]
     lines.append('')
-    if cmp.rows:
-        width = max(len(r.name) for r in cmp.rows)
-        lines.append(
-            f'{"benchmark":<{width}}  {"Ct base":>14} {"Ct head":>14} {"dCt":>8}'
-            f'  {"Ir base":>12} {"Ir head":>12} {"dIr":>8}'
-        )
-        for r in cmp.rows:
-            lines.append(
-                f'{r.name:<{width}}  {r.base.ct:>14,} {r.head.ct:>14,} {r.delta_ct_pct:>+7.2f}%'
-                f'  {r.base.ir:>12,} {r.head.ir:>12,} {r.delta_ir_pct:>+7.2f}%'
-            )
-    else:
+    if not cmp.rows:
         lines.append('no comparable stable benchmarks')
+    else:
+        visible = [r for r in cmp.rows if not _within_noise(r.base.ir, r.head.ir)]
+        if not visible:
+            lines.append(f'no changes beyond noise ({len(cmp.rows)} benchmarks compared)')
+        else:
+            width = max(len(r.name) for r in visible)
+            lines.append(
+                f'{"benchmark":<{width}}  {"Ct base":>14} {"Ct head":>14} {"dCt":>8}'
+                f'  {"Ir base":>12} {"Ir head":>12} {"dIr":>8}'
+            )
+            for r in visible:
+                lines.append(
+                    f'{r.name:<{width}}  {r.base.ct:>14,} {r.head.ct:>14,} {r.delta_ct_pct:>+7.2f}%'
+                    f'  {r.base.ir:>12,} {r.head.ir:>12,} {r.delta_ir_pct:>+7.2f}%'
+                )
+            hidden = len(cmp.rows) - len(visible)
+            if hidden:
+                lines.append(
+                    f'{hidden} benchmarks within noise (|dIr| <= max({NOISE_ABS_IR}, {NOISE_REL:.1%})) not shown'
+                )
     for title, names in (
         (
             f'Unstable (Ir spread between repetitions > max({NOISE_ABS_IR}, {NOISE_REL:.1%}), excluded from ranking)',

@@ -84,15 +84,15 @@ def test_render_non_pgo_and_notes():
         Side(
             'base',
             [
-                {'ok_bench': Counts(100, 100), 'flaky_bench': Counts(1, 1), 'removed_bench': Counts(1, 1)},
-                {'ok_bench': Counts(100, 100), 'flaky_bench': Counts(2_000, 1), 'removed_bench': Counts(1, 1)},
+                {'ok_bench': Counts(100_000, 100), 'flaky_bench': Counts(1, 1), 'removed_bench': Counts(1, 1)},
+                {'ok_bench': Counts(100_000, 100), 'flaky_bench': Counts(2_000, 1), 'removed_bench': Counts(1, 1)},
             ],
         ),
         Side(
             'head',
             [
-                {'ok_bench': Counts(90, 90), 'flaky_bench': Counts(1, 1), 'added_bench': Counts(1, 1)},
-                {'ok_bench': Counts(90, 90), 'flaky_bench': Counts(1, 1), 'added_bench': Counts(1, 1)},
+                {'ok_bench': Counts(90_000, 90), 'flaky_bench': Counts(1, 1), 'added_bench': Counts(1, 1)},
+                {'ok_bench': Counts(90_000, 90), 'flaky_bench': Counts(1, 1), 'added_bench': Counts(1, 1)},
             ],
         ),
     )
@@ -111,3 +111,35 @@ def test_render_non_pgo_and_notes():
         assert out.index(name, out.index(heading)) > out.index(heading)
     assert out.count('flaky_bench') == 1
     assert 'non-PGO' not in render(cmp, _header('PGO'))
+
+
+def test_render_hides_row_within_noise():
+    cmp = compare(
+        Side('base', [{'small': Counts(8_000, 8_000), 'real': Counts(10_000_000, 10_000_000)}]),
+        Side('head', [{'small': Counts(8_207, 8_207), 'real': Counts(10_050_000, 10_050_000)}]),
+    )
+    out = render(cmp, _header())
+    assert 'small' not in out
+    assert 'real' in out
+    assert '1 benchmarks within noise (|dIr| <= max(1000, 0.1%)) not shown' in out
+
+
+def test_render_shows_row_beyond_noise():
+    cmp = compare(
+        Side('base', [{'real': Counts(10_000_000, 10_000_000)}]),
+        Side('head', [{'real': Counts(10_050_000, 10_050_000)}]),
+    )
+    out = render(cmp, _header())
+    assert '+0.50%' in out
+    assert 'within noise' not in out
+
+
+def test_render_all_rows_within_noise():
+    cmp = compare(
+        Side('base', [{'a': Counts(8_000, 8_000), 'b': Counts(10_000_000, 10_000_000)}]),
+        Side('head', [{'a': Counts(8_207, 8_207), 'b': Counts(10_005_000, 10_005_000)}]),
+    )
+    out = render(cmp, _header())
+    assert 'no changes beyond noise (2 benchmarks compared)' in out
+    assert 'Ct base' not in out
+    assert 'within noise' not in out
