@@ -5,10 +5,15 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Literal, Optional, Union
 
-from serpyco_rs import Serializer
-from serpyco_rs.metadata import MaxLength, MinLength, Pattern, post_load
+from serpyco_rs import Serializer, metadata
+from serpyco_rs.metadata import MaxLength, MinLength
 
-from .utils import repeat
+from .utils import repeat, requires
+
+
+# Missing in older releases; only touched by benches marked with requires().
+Pattern = getattr(metadata, 'Pattern', None)
+post_load = getattr(metadata, 'post_load', None)
 
 
 def test_dump_simple_types(bench_or_check_refcount):
@@ -77,6 +82,7 @@ def test_load_list_str_constrained(bench_or_check_refcount):
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
+@requires('Pattern')
 def test_load_list_str_pattern(bench_or_check_refcount):
     serializer = Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]])
     bench_or_check_refcount.group = 'list'
@@ -84,6 +90,7 @@ def test_load_list_str_pattern(bench_or_check_refcount):
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
+@requires('post_load')
 def test_load_list_str_post_load(bench_or_check_refcount):
     serializer = Serializer(list[Annotated[str, post_load(str.strip)]])
     bench_or_check_refcount.group = 'list'
@@ -142,6 +149,7 @@ def test_load_dict_simple_types(bench_or_check_refcount):
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
 
 
+@requires('dict MinLength/MaxLength')
 def test_load_dict_constrained(bench_or_check_refcount):
     serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)])
     bench_or_check_refcount.group = 'dict'

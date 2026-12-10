@@ -6,12 +6,16 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
+from serpyco_rs import JSON, MSGPACK, Codec, Serializer, metadata
+from serpyco_rs.metadata import MaxLength, MinLength
 from typing_extensions import TypedDict
 
-from serpyco_rs import JSON, MSGPACK, Codec, Serializer
-from serpyco_rs.metadata import MaxLength, MinLength, Pattern, post_load
+from .utils import repeat, requires
 
-from .utils import repeat
+
+# Missing in older releases; only touched by benches marked with requires().
+Pattern = getattr(metadata, 'Pattern', None)
+post_load = getattr(metadata, 'post_load', None)
 
 
 # One codec per supported byte format. Adding msgpack later is exactly one entry
@@ -140,6 +144,7 @@ def test_load_list_str_constrained(bench_or_check_refcount, codec):
 
 
 @parametrize_codec
+@requires('Pattern')
 def test_load_list_str_pattern(bench_or_check_refcount, codec):
     serializer = Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]], codec=codec)
     bench_or_check_refcount.group = 'list_str (codec)'
@@ -149,6 +154,7 @@ def test_load_list_str_pattern(bench_or_check_refcount, codec):
 
 
 @parametrize_codec
+@requires('post_load')
 def test_load_list_str_post_load(bench_or_check_refcount, codec):
     serializer = Serializer(list[Annotated[str, post_load(str.strip)]], codec=codec)
     bench_or_check_refcount.group = 'list_str (codec)'
@@ -254,6 +260,7 @@ def test_load_dict_simple_types(bench_or_check_refcount, codec):
 
 
 @parametrize_codec
+@requires('dict MinLength/MaxLength')
 def test_load_dict_constrained(bench_or_check_refcount, codec):
     serializer = Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)], codec=codec)
     bench_or_check_refcount.group = 'dict (codec)'
