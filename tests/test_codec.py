@@ -17,7 +17,7 @@ from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
 from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
-from tests._codecs import dump_any, load_any, parametrize_codec
+from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
 
 class Color(Enum):
@@ -1544,6 +1544,101 @@ def test_int_enum_from_string_is_unaffected(codec):
     assert serializer.load(dump_any(codec, 1)) is Numbers.ONE
     with pytest.raises(SchemaValidationError):
         serializer.load(dump_any(codec, 'nope'))
+
+
+# JSON Schema tells booleans from numbers (`enum: [false]` rejects `0`), while a
+# Python dict lookup does not (`0 == False`); load must follow the schema.
+
+
+def _wire(codec: Optional[serpyco_rs.Codec], value: Any) -> Any:
+    return value if codec is None else dump_any(codec, value)
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('value', [0, 0.0])
+def test_literal_false_rejects_zero(codec, value):
+    serializer = Serializer(Literal[False], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, value))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('value', [1, 1.0])
+def test_literal_true_rejects_one(codec, value):
+    serializer = Serializer(Literal[True], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, value))
+
+
+@parametrize_codec_or_dict
+def test_literal_one_rejects_true(codec):
+    serializer = Serializer(Literal[1], codec=codec)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_literal_one_accepts_float_one(codec):
+    # JSON Schema treats 1 and 1.0 as equal, so only bool is singled out.
+    serializer = Serializer(Literal[1], codec=codec)
+    result = serializer.load(_wire(codec, 1.0))
+    assert result == 1
+    assert type(result) is int
+
+
+@parametrize_codec_or_dict
+def test_literal_zero_and_false_load_to_their_own_member(codec):
+    serializer = Serializer(Literal[0, False], codec=codec)
+    zero = serializer.load(_wire(codec, 0))
+    assert zero == 0
+    assert type(zero) is int
+    assert serializer.load(_wire(codec, False)) is False
+
+
+@parametrize_codec_or_dict
+def test_literal_int_enum_member_rejects_true(codec):
+    class Numbers(IntEnum):
+        ONE = 1
+
+    serializer = Serializer(Literal[Numbers.ONE], codec=codec)
+    assert serializer.load(_wire(codec, 1)) is Numbers.ONE
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_int_enum_rejects_true(codec):
+    class Numbers(IntEnum):
+        ONE = 1
+
+    serializer = Serializer(Numbers, codec=codec)
+    assert serializer.load(_wire(codec, 1)) is Numbers.ONE
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, True))
+
+
+@parametrize_codec_or_dict
+def test_enum_with_bool_value_rejects_one(codec):
+    class Flag(Enum):
+        ON = True
+
+    serializer = Serializer(Flag, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Flag.ON
+    with pytest.raises(SchemaValidationError):
+        serializer.load(_wire(codec, 1))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('bool_first', [True, False])
+def test_enum_bool_member_does_not_collide_with_tuple_member(codec, bool_first):
+    # `(1, None) == (True, None)`, so a bool member must not be keyed by a tuple.
+    members = [('BOOL', True), ('TUPLE', (1, None))]
+    Mixed = Enum('Mixed', members if bool_first else members[::-1])
+
+    serializer = Serializer(Mixed, codec=codec)
+    assert serializer.load(_wire(codec, True)) is Mixed.BOOL
+    if codec is None:
+        assert serializer.load(serializer.dump(Mixed.TUPLE)) is Mixed.TUPLE
 
 
 @parametrize_codec

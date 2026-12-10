@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Any, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
 from typing_extensions import TypedDict
@@ -365,6 +365,15 @@ def test_load_enum(bench_or_check_refcount, codec):
     serializer = Serializer(FooEunm, codec=codec)
     bench_or_check_refcount.group = 'enum (codec)'
     data = FooEunm.foo
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_list_literal(bench_or_check_refcount, codec):
+    serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
+    bench_or_check_refcount.group = 'literal (codec)'
+    data = ['foo', 'bar', 1, 2, True] * 200
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
