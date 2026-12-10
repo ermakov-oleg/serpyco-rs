@@ -523,3 +523,25 @@ def test_load_union_miss_first(bench_or_check_refcount, codec):
     bench_or_check_refcount.group = 'union (codec)'
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_load_union_deep_miss(bench_or_check_refcount, codec):
+    @dataclass
+    class Item:
+        v: int
+
+    @dataclass
+    class A:
+        items: list[Item]
+
+    @dataclass
+    class B:
+        items: list[dict[str, str]]
+
+    # A fails deep inside (items/0/v), B accepts — measures the cost of a nested miss.
+    serializer = Serializer(Union[A, B], codec=codec)
+    data = {'items': [{'v': 'x'}]}
+    bench_or_check_refcount.group = 'union (codec)'
+    raw = serializer.dump(Serializer(Union[A, B]).load(data))
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))

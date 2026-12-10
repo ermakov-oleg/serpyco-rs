@@ -331,3 +331,23 @@ def test_load_union_miss_first(bench_or_check_refcount):
     data = 42
     bench_or_check_refcount.group = 'union'
     bench_or_check_refcount(repeat(lambda: serializer.load(data)))
+
+
+def test_load_union_deep_miss(bench_or_check_refcount):
+    @dataclass
+    class Item:
+        v: int
+
+    @dataclass
+    class A:
+        items: list[Item]
+
+    @dataclass
+    class B:
+        items: list[dict[str, str]]
+
+    # A fails deep inside (items/0/v), B accepts — measures the cost of a nested miss.
+    serializer = Serializer(Union[A, B])
+    data = {'items': [{'v': 'x'}]}
+    bench_or_check_refcount.group = 'union'
+    bench_or_check_refcount(repeat(lambda: serializer.load(data)))
