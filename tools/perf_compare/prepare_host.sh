@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Idempotent, non-interactive setup of an x86_64 Ubuntu/Debian host for compare.py.
+# Usage: prepare_host.sh [--python VER]...   (default: 3.13)
+set -euo pipefail
+
+CODSPEED_RUNNER_VERSION=5.8.1 # keep in sync with CodSpeedHQ/action in .github/workflows/CI.yml
+
+pythons=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --python) pythons+=("${2:?--python needs a version}"); shift 2 ;;
+        *) echo "usage: $0 [--python VER]..." >&2; exit 2 ;;
+    esac
+done
+[ ${#pythons[@]} -gt 0 ] || pythons=(3.13)
+
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+
+if ! sudo -n true 2>/dev/null; then
+    echo "error: passwordless sudo is required (sudo -n true failed)" >&2
+    exit 1
+fi
+
+echo "== apt packages"
+export DEBIAN_FRONTEND=noninteractive
+sudo -n apt-get update -qq
+sudo -n apt-get install -y -qq build-essential pkg-config curl ca-certificates git tmux
+
+echo "== rust (stable + llvm-tools)"
+if ! command -v rustup >/dev/null; then
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+fi
+rustup toolchain install stable --profile minimal -c llvm-tools
+rustup default stable
+
+echo "== uv + python"
+command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
+for v in "${pythons[@]}"; do
+    uv python install "$v"
+done
+
+echo "== codspeed runner $CODSPEED_RUNNER_VERSION"
+if [ "$(codspeed --version 2>/dev/null || true)" != "codspeed-runner $CODSPEED_RUNNER_VERSION" ]; then
+    curl -fsSL "https://github.com/CodSpeedHQ/runner/releases/download/v$CODSPEED_RUNNER_VERSION/codspeed-runner-installer.sh" | bash
+fi
+# Installs CodSpeed's valgrind fork, replacing the system valgrind.
+codspeed setup -m simulation
+
+mkdir -p ~/.cache/perf_compare
+sha256sum "$0" | cut -d' ' -f1 >~/.cache/perf_compare/prepared
+echo "== host prepared"
