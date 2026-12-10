@@ -8,17 +8,21 @@ import pytest
 from multidict import MultiDict
 
 from serpyco_rs import SchemaValidationError, Serializer
-from serpyco_rs.metadata import Discriminator, Flatten, deserialize_with
+from serpyco_rs.metadata import Discriminator, Flatten, deserialize_with, post_load
 
 from tests._codecs import dump_any, parametrize_codec_or_dict
 
 
-def load_errors(codec, t, data):
+def load_exc(codec, t, data):
     serializer = Serializer(t) if codec is None else Serializer(t, codec=codec)
     raw = data if codec is None else dump_any(codec, data)
     with pytest.raises(SchemaValidationError) as exc_info:
         serializer.load(raw)
-    return [(e.message, e.instance_path) for e in exc_info.value.errors]
+    return exc_info.value
+
+
+def load_errors(codec, t, data):
+    return [(e.message, e.instance_path) for e in load_exc(codec, t, data).errors]
 
 
 @dataclass
@@ -118,7 +122,21 @@ def test_deserialize_with_callback(codec):
         return inner.load(value)
 
     t = list[Annotated[Item, deserialize_with(load_item)]]
-    assert load_errors(codec, t, [{'v': 'x'}]) == [(INT_ERR, '0/v')]
+    exc = load_exc(codec, t, [{'v': 'x'}])
+    assert [(e.message, e.instance_path) for e in exc.errors] == [(INT_ERR, '0/v')]
+    assert isinstance(exc.__cause__, SchemaValidationError)
+    assert [(e.message, e.instance_path) for e in exc.__cause__.errors] == [(INT_ERR, 'v')]
+
+
+@parametrize_codec_or_dict
+def test_post_load_value_error(codec):
+    def fail(value):
+        raise ValueError('boom')
+
+    exc = load_exc(codec, list[Annotated[int, post_load(fail)]], [1])
+    assert [(e.message, e.instance_path) for e in exc.errors] == [('boom', '0')]
+    assert type(exc.__cause__) is ValueError
+    assert str(exc.__cause__) == 'boom'
 
 
 # The union's own message embeds the input rendered by the format (Python repr for dict/msgpack, compact JSON).
