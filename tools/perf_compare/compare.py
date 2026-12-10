@@ -128,7 +128,6 @@ class SidePlan:
     ident: str
     wheel_id: str
     key: str
-    pgo: bool
 
 
 def ensure_worktree(ctx: Ctx, name: str, sha: str, log: Path) -> Path:
@@ -255,12 +254,12 @@ def has_pgo_fixed(ctx: Ctx, side: str, sha: str) -> bool:
 
 
 def plan_side(
-    ctx: Ctx, side: str, src: Source, sha: str | None, *, fingerprint: str, bench_content: str, expr
+    ctx: Ctx, side: str, src: Source, sha: str | None, *, fingerprint: str, bench_content: str, expr, rustc: str
 ) -> SidePlan:
     a = ctx.args
     pgo = src.kind == 'git' and not a.fast
     if src.kind == 'git':
-        wheel_id = f'{sha}-{"fast" if a.fast else "pgo"}-py{a.python}'
+        wheel_id = f'{sha}-{"fast" if a.fast else "pgo"}-py{a.python}-rustc{rustc}'
         ident = wheel_id
         if pgo and not has_pgo_fixed(ctx, side, sha):
             ctx.notes.append(f'{side} PGO training is time-based (non-deterministic)')
@@ -269,7 +268,7 @@ def plan_side(
     else:
         wheel_id = ident = f'wheel-{wheel_fingerprint(Path(src.value).expanduser())}'
     key = envkey.results_key(ident, fingerprint, bench_content, expr or '', a.reps)
-    return SidePlan(side, src, sha, ident, wheel_id, key, pgo)
+    return SidePlan(side, src, sha, ident, wheel_id, key)
 
 
 def load_results(results: Path) -> list[dict]:
@@ -277,13 +276,13 @@ def load_results(results: Path) -> list[dict]:
 
 
 def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr: str | None):
-    """Returns (per-rep counts, serpyco_rs identity info)."""
+    """Returns (per-rep counts, serpyco_rs identity info, results dir)."""
     a, side = ctx.args, plan.side
     wheel_dir, results = cache_paths(ctx.workdir, ctx.run_id, side, plan.wheel_id, plan.key, no_cache=a.no_cache)
 
     if not a.no_cache and (results / 'meta.json').exists():
         ctx.say(f'[{side}] reusing cached results {results} (no rebuild, no re-measure)')
-        return load_results(results), json.loads((results / 'meta.json').read_text())
+        return load_results(results), json.loads((results / 'meta.json').read_text()), results
 
     if plan.src.kind == 'git':
         if (wheel_dir / 'ok').exists() and not a.no_cache:
@@ -298,13 +297,16 @@ def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr
     ids = collect_ids(ctx, side, venv, bench_wt, expr)
     ctx.say(f'[{side}] measuring {len(ids)} benchmarks x {a.reps} reps')
 
+    loaded: list[dict] = []
+
     def fill(tmp: Path) -> None:
         for rep in range(a.reps):
             measure(ctx, side, bench_wt, ids=ids, rep_dir=tmp / f'rep{rep}', rep=rep)
+        loaded.extend(load_results(tmp))  # a parse failure must not leave a committed cache entry
         (tmp / 'meta.json').write_text(json.dumps({**info, 'fingerprint': fingerprint}))
 
     atomic_dir(results, fill)
-    return load_results(results), info
+    return loaded, info, results
 
 
 def describe(plan: SidePlan, fast: bool, info: dict[str, str]) -> str:
@@ -335,6 +337,16 @@ def host_fingerprint(ctx: Ctx) -> str:
     return envkey.host_fingerprint(codspeed_version, pyv)
 
 
+def rustc_id(ctx: Ctx) -> str:
+    out = capture(['rustc', '-vV'], ctx.log('fingerprint-rustc'))
+    return envkey.rustc_identity(out)
+
+
+def head_reuses_base(plans: list[SidePlan], no_cache: bool) -> bool:
+    """Head's results are served from base's cache entry (never with --no-cache: both sides are measured)."""
+    return plans[0].key == plans[1].key and not no_cache
+
+
 def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
     a = ctx.args
     found = shutil.which('codspeed')
@@ -351,16 +363,31 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
     bench_wt = ensure_worktree(ctx, 'bench', bench_sha, ctx.log('bench-worktree'))
     expr = selection_expr(a.all, a.k)
     fingerprint = host_fingerprint(ctx)
+    rustc = rustc_id(ctx) if 'git' in (base.kind, head.kind) else ''
     bench_content = envkey.bench_content_id(lambda args: ctx.git('bench-content', args), bench_sha)
     plans = [
         plan_side(
-            ctx, 'base', base, shas['resolve-base'], fingerprint=fingerprint, bench_content=bench_content, expr=expr
+            ctx,
+            'base',
+            base,
+            shas['resolve-base'],
+            fingerprint=fingerprint,
+            bench_content=bench_content,
+            expr=expr,
+            rustc=rustc,
         ),
         plan_side(
-            ctx, 'head', head, shas['resolve-head'], fingerprint=fingerprint, bench_content=bench_content, expr=expr
+            ctx,
+            'head',
+            head,
+            shas['resolve-head'],
+            fingerprint=fingerprint,
+            bench_content=bench_content,
+            expr=expr,
+            rustc=rustc,
         ),
     ]
-    if plans[0].key == plans[1].key:
+    if head_reuses_base(plans, a.no_cache):
         ctx.notes.append(
             'base and head resolve to the same build and results: head reuses base, so a zero delta is trivial'
         )
@@ -376,6 +403,7 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
         python=a.python,
         selection=expr or 'all',
         notes=ctx.notes,
+        results=None if a.no_cache else (str(results[0][2]), str(results[1][2])),
     )
     cmp = compare(Side('base', results[0][0]), Side('head', results[1][0]))
     return render(cmp, header)
@@ -395,19 +423,19 @@ def finish(rundir: Path, code: int, text: str | None = None) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--base', required=True)
-    p.add_argument('--head', required=True)
-    p.add_argument('--bench-ref')
-    p.add_argument('--run-id')
+    p.add_argument('--base', required=True, metavar='SRC', help='git:<rev> | pypi:<version> | wheel:<dir>')
+    p.add_argument('--head', required=True, metavar='SRC', help='same formats as --base')
+    p.add_argument('--bench-ref', help='commit whose bench/ is used for both sides (default: head commit)')
+    p.add_argument('--run-id', help='run directory name (default: timestamp)')
     p.add_argument('--fast', action='store_true', help='plain --release build, no PGO')
     p.add_argument('--all', action='store_true', help='include competitor benchmarks')
-    p.add_argument('-k')
-    p.add_argument('--reps', type=int, default=2)
-    p.add_argument('--jobs', type=int, default=os.cpu_count() or 1)
-    p.add_argument('--python', default='3.13')
-    p.add_argument('--no-cache', action='store_true')
-    p.add_argument('--workdir', default='~/perfcmp')
-    p.add_argument('--repo', default='~/serpyco-rs')
+    p.add_argument('-k', help='pytest -k expression selecting benchmarks')
+    p.add_argument('--reps', type=int, default=2, help='repetitions per side (default: 2)')
+    p.add_argument('--jobs', type=int, default=os.cpu_count() or 1, help='parallel measurement shards (default: cpus)')
+    p.add_argument('--python', default='3.13', help='Python version for builds and benchmarks (default: 3.13)')
+    p.add_argument('--no-cache', action='store_true', help='build and measure both sides afresh, ignoring caches')
+    p.add_argument('--workdir', default='~/perfcmp', help='working directory on this host')
+    p.add_argument('--repo', default='~/serpyco-rs', help='git repo holding the commits to build')
     return p.parse_args(argv)
 
 

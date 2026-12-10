@@ -5,7 +5,8 @@
 # Run tools/perf_compare/compare.py on an x86 Linux host over ssh and print its report.
 # Usage: remote.sh [--host USER@HOST] [--base SRC] [--head SRC] [--bench-ref REF] [--python VER] [compare.py options...]
 # SRC: git:<rev> (resolved locally, pushed to the host) | pypi:<version> | ci:<gh-run-id> | wheel:<host-dir>
-# --dry-run: resolve specs and print the compare.py command; no host access.
+# Other options (--reps N, --jobs N, --no-cache, --fast, --all, -k EXPR) go to compare.py; see its --help.
+# --dry-run: resolve specs and print the compare.py command; no host access. -h, --help: this text.
 # Defaults: host $PERF_HOST, base git:origin/master, head = snapshot of the working tree.
 set -euo pipefail
 
@@ -19,15 +20,18 @@ while [ $# -gt 0 ]; do
         --bench-ref) BENCH_REF="${2:?}"; shift 2 ;;
         --python) PYVER="${2:?}"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
-        --workdir | --repo)
-            case "${2:?}" in
-                '~'* | "$HOME"/*) echo "error: $1 is expanded locally; use an absolute host path" >&2; exit 2 ;;
-            esac
-            extra+=("$1" "$2"); shift 2 ;;
+        -h | --help) sed -n '/^# Usage/,/^# Defaults/s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --workdir | --repo | --run-id)
+            echo "error: $1 is only for running compare.py directly on the host; remote.sh fixes the layout" >&2; exit 2 ;;
         *) extra+=("$1"); shift ;;
     esac
 done
 [ -n "$HOST" ] || { echo "error: set PERF_HOST or pass --host USER@HOST" >&2; exit 2; }
+[[ "$PYVER" =~ ^[0-9]+\.[0-9]+t?$ ]] || { echo "error: bad --python '$PYVER'" >&2; exit 2; }
+case "$HEAD_SPEC" in
+    pypi:* | wheel:*)
+        [ -n "$BENCH_REF" ] || { echo "error: --head $HEAD_SPEC needs --bench-ref (the commit whose bench/ to run)" >&2; exit 2; } ;;
+esac
 
 SESSION=perfcmp
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
@@ -49,10 +53,16 @@ host_ssh() {
     return "$rc"
 }
 
+# Single attempt, for commands reading stdin (a retry would resend a half-consumed stream).
+host_ssh_once() {
+    [ "$DRY" != 1 ] || return 1
+    ssh "${SSH_OPTS[@]}" "$HOST" "$@"
+}
+
 # Commit of the working tree (tracked + untracked, non-ignored files of the listed paths) on top of HEAD.
 snapshot() {
     local paths=() p tree
-    for p in src python bench tests tools build.rs Cargo.toml Cargo.lock pyproject.toml uv.lock; do
+    for p in src python bench build.rs Cargo.toml Cargo.lock pyproject.toml uv.lock; do
         [ -e "$p" ] && paths+=("$p")
     done
     export GIT_INDEX_FILE="$TMP/snapshot-index"
@@ -62,7 +72,12 @@ snapshot() {
     if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then
         git rev-parse HEAD
     else
-        git -c commit.gpgsign=false commit-tree "$tree" -p HEAD -m "perf-compare working-tree snapshot"
+        # Fixed identity and dates: an unchanged tree must give the same sha, so the host reuses its cache.
+        local d
+        d="$(git log -1 --format=%cI HEAD)"
+        GIT_AUTHOR_NAME=perf-compare GIT_AUTHOR_EMAIL=perf-compare@localhost GIT_AUTHOR_DATE="$d" \
+            GIT_COMMITTER_NAME=perf-compare GIT_COMMITTER_EMAIL=perf-compare@localhost GIT_COMMITTER_DATE="$d" \
+            git -c commit.gpgsign=false commit-tree "$tree" -p HEAD -m "perf-compare working-tree snapshot"
     fi
 }
 
@@ -83,13 +98,14 @@ resolve() { # name spec
             push_sha "$sha" "$name"; LAST_SHA="$sha"; RESOLVED="git:$sha" ;;
         ci:*)
             local id="${spec#ci:}" dest="$TMP/ci-$name"
+            [[ "$id" =~ ^[0-9]+$ ]] || { echo "error: bad CI run id '$id'" >&2; exit 2; }
             mkdir -p "$dest"
-            gh run download "$id" -n wheels_ubuntu-latest_3.13 -D "$dest" >&2
+            gh run download "$id" -n "wheels_ubuntu-latest_$PYVER" -D "$dest" >&2
             sha="$(gh run view "$id" --json headSha -q .headSha)"
             git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" >&2
             echo "$name: $spec -> wheel from CI run, commit ${sha:0:10}" >&2
             push_sha "$sha" "$name"; LAST_SHA="$sha"
-            [ "$DRY" = 1 ] || host_ssh "rm -rf ~/perfcmp/ci/$id && mkdir -p ~/perfcmp/ci/$id && tar --warning=no-unknown-keyword -C ~/perfcmp/ci/$id -xf -" \
+            [ "$DRY" = 1 ] || host_ssh_once "rm -rf ~/perfcmp/ci/$id && mkdir -p ~/perfcmp/ci/$id && tar --warning=no-unknown-keyword -C ~/perfcmp/ci/$id -xf -" \
                 < <(COPYFILE_DISABLE=1 tar -C "$dest" -cf - .)
             RESOLVED="wheel:$(host_ssh 'echo $HOME' || echo '$HOME')/perfcmp/ci/$id" ;;
         pypi:* | wheel:*) echo "$name: $spec" >&2; RESOLVED="$spec" ;;
@@ -109,7 +125,7 @@ fi
 
 if [ "$DRY" != 1 ]; then
     echo "shipping tool to $HOST" >&2
-    host_ssh "mkdir -p ~/perfcmp && rm -rf ~/perfcmp/tool.new && mkdir ~/perfcmp/tool.new && tar --warning=no-unknown-keyword -C ~/perfcmp/tool.new -xf -" \
+    host_ssh_once "mkdir -p ~/perfcmp && rm -rf ~/perfcmp/tool.new && mkdir ~/perfcmp/tool.new && tar --warning=no-unknown-keyword -C ~/perfcmp/tool.new -xf -" \
         < <(COPYFILE_DISABLE=1 tar -C tools/perf_compare --exclude __pycache__ --exclude tests -cf - .)
     host_ssh "rm -rf ~/perfcmp/tool && mv ~/perfcmp/tool.new ~/perfcmp/tool"
 
@@ -161,7 +177,7 @@ fi
     printf 'python3 ~/perfcmp/tool/compare.py'; printf ' %q' "${args[@]}"
     echo " 2>&1 | tee ~/perfcmp/logs/$RUN_ID/launcher.out"
     echo "rc=\${PIPESTATUS[0]}; [ -f ~/perfcmp/runs/$RUN_ID/exit_code ] || echo \"\$rc\" >~/perfcmp/runs/$RUN_ID/exit_code"
-} | host_ssh "mkdir -p ~/perfcmp/runs/$RUN_ID && cat >~/perfcmp/runs/$RUN_ID/cmd.sh"
+} | host_ssh_once "mkdir -p ~/perfcmp/runs/$RUN_ID && cat >~/perfcmp/runs/$RUN_ID/cmd.sh"
 host_ssh "tmux new-session -d -s $SESSION 'bash ~/perfcmp/runs/$RUN_ID/cmd.sh'"
 echo "started run $RUN_ID (watch: ssh -t $HOST tmux attach -t $SESSION)" >&2
 

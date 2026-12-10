@@ -67,3 +67,9 @@ def bench_content_id(git: Callable[[list[str]], str], sha: str) -> str:
 
 def results_key(ident: str, fingerprint: str, bench_content: str, selection: str, reps: int) -> str:
     return cache_key(ident, fingerprint, bench_content, selection, str(reps))
+
+
+def rustc_identity(version_verbose: str) -> str:
+    """Compiler release + commit from `rustc -vV`: a toolchain update must change the cache identity."""
+    fields = dict(line.split(': ', 1) for line in version_verbose.splitlines() if ': ' in line)
+    return f'{fields["release"]}-{fields["commit-hash"][:9]}'

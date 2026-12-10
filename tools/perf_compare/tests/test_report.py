@@ -143,3 +143,10 @@ def test_render_all_rows_within_noise():
     assert 'no changes beyond noise (2 benchmarks compared)' in out
     assert 'Ct base' not in out
     assert 'within noise' not in out
+
+
+def test_render_prints_results_dirs():
+    h = _header()
+    h.results = ('/w/results/k1', '/w/results/k2')
+    cmp = compare(Side('base', [{'a': Counts(1, 1)}]), Side('head', [{'a': Counts(1, 1)}]))
+    assert 'results: base /w/results/k1  head /w/results/k2' in render(cmp, h)

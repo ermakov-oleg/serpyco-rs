@@ -60,3 +60,9 @@ def test_results_key_covers_every_component():
         ('id', 'fp', 'bench', 'expr', 3),
     ):
         assert envkey.results_key(*changed) != k
+
+
+def test_rustc_identity_covers_release_and_commit():
+    out = 'rustc 1.91.0\nbinary: rustc\ncommit-hash: f8297e351a40c1439a467bbbb6879088047f50b3\nrelease: 1.91.0\n'
+    assert envkey.rustc_identity(out) == '1.91.0-f8297e351'
+    assert envkey.rustc_identity(out.replace('f8297e351a', 'aaaaaaaaaa')) != envkey.rustc_identity(out)

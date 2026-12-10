@@ -20,6 +20,7 @@ class Header:
     python: str
     selection: str
     notes: list[str]
+    results: tuple[str, str] | None = None  # base, head profile dirs on the host
 
 
 # Ir spreads and base-vs-head deltas within max(NOISE_ABS_IR, NOISE_REL * min Ir) are noise.
@@ -85,6 +86,8 @@ def render(cmp: Comparison, header: Header) -> str:
         f'head: {header.head}',
         f'python: {header.python}   selection: {header.selection}',
     ]
+    if header.results:
+        lines.append(f'results: base {header.results[0]}  head {header.results[1]}')
     if header.mode == 'non-PGO':
         lines.append('mode: non-PGO (wheels built without profile-guided optimization)')
     lines += [f'note: {n}' for n in header.notes]

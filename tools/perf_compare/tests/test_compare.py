@@ -87,3 +87,32 @@ def test_main_rejects_concurrent_run(tmp_path, no_subprocess, capsys):
         argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
         assert compare.main(argv) == 1
     assert 'another run' in capsys.readouterr().err
+
+
+def _plan(key):
+    return compare.SidePlan('x', compare.Source('git', 'a'), 'a', 'id', 'wid', key)
+
+
+@pytest.mark.parametrize(
+    ('keys', 'no_cache', 'expected'),
+    [(('k', 'k'), False, True), (('k', 'k'), True, False), (('k', 'j'), False, False)],
+)
+def test_head_reuses_base(keys, no_cache, expected):
+    assert compare.head_reuses_base([_plan(keys[0]), _plan(keys[1])], no_cache) is expected
+
+
+def test_failed_results_parse_leaves_no_cache_entry(tmp_path, monkeypatch):
+    results = tmp_path / 'results' / 'k'
+
+    def broken(_):
+        raise ValueError('bad profile')
+
+    monkeypatch.setattr(compare, 'load_results', broken)
+
+    def fill(tmp):
+        compare.load_results(tmp)
+        (tmp / 'meta.json').write_text('{}')
+
+    with pytest.raises(ValueError):
+        compare.atomic_dir(results, fill)
+    assert not results.exists()
