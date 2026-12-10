@@ -146,7 +146,11 @@ bench-codespeed-run:
     {{uv}} run --no-sync pytest bench --ignore=bench/compare/test_benchmarks.py --codspeed
 
 bench-codespeed: build _bench-codespeed-setup bench-codespeed-run
-ci-bench-codespeed-setup: (_sync-ci "codspeed") (_install-wheel "wheels")
+ci-bench-codespeed-setup: (_sync-ci "codspeed") (_install-wheel "wheels") _compile-bytecode
+
+# uv doesn't write .pyc on install; without this the first measured call can pay for compiling a lazy import.
+_compile-bytecode:
+    {{uv}} run --no-sync python -m compileall -q -j0 {{venv}}/lib bench
 
 # Remove build artifacts
 clean:
