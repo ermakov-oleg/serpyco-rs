@@ -364,7 +364,7 @@ ser.load("1234")
 ```
 
 ### Pattern
-`Pattern` restricts a loaded `str` to values matching a regular expression. It uses `re.search` (unanchored, like JSON Schema `pattern`), so add `^` / `$` to match the whole string. An invalid regex raises `re.error` when the `Serializer` is created.
+`Pattern` restricts a loaded `str` to values matching a regular expression. The regex is ECMA-262 (JavaScript), the dialect JSON Schema `pattern` uses, so a value passes `load` exactly when it passes a JS validator reading the generated schema: `$` is the end of the string (no trailing `\n` allowed), lookaround and `\p{...}` work, Python-only syntax such as `\Z` or `(?P<name>...)` does not. The match is unanchored, so add `^` / `$` to match the whole string. An invalid regex raises `ValueError` when the `Serializer` is created.
 
 `Pattern` is accepted only on `str`: for optionals write `Annotated[str, Pattern(...)] | None`.
 

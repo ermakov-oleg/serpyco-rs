@@ -2,10 +2,10 @@ use crate::python::NumberTypeInfo;
 use crate::serde_error::{Expected, Message, SchemaError, SerdeError};
 use crate::validator::InstancePath;
 
-use pyo3::exceptions::PyOverflowError;
+use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::{PyAnyMethods, PyDictMethods, PyListMethods};
-use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString};
-use pyo3::{intern, Bound, FromPyObject, Py, PyAny, PyErr};
+use pyo3::types::{PyDict, PyInt, PyList, PySequence, PyString, PyStringMethods};
+use pyo3::{Bound, FromPyObject, PyAny, PyErr, PyResult};
 use std::cmp::Ordering;
 use std::fmt::Display;
 use std::sync::Arc;
@@ -149,8 +149,7 @@ pub enum Constraint {
         min: Option<usize>,
         max: Option<usize>,
     },
-    /// A compiled `re.Pattern`, matched with `search` (unanchored, like JSON Schema).
-    Pattern(Py<PyAny>),
+    Pattern(Arc<StrPattern>),
 }
 
 impl Constraint {
@@ -266,20 +265,36 @@ fn dict_length_err(
     SchemaError::new(message, instance_path).into()
 }
 
-// Out of line: a Python call dwarfs the call overhead, and it keeps the inlined
-// `check` small for the length-only constraints.
+/// A `Pattern` regex in the ECMA-262 dialect that JSON Schema `pattern` uses, so a value
+/// passes here exactly when it passes a JS validator reading the generated schema.
+#[derive(Debug)]
+pub struct StrPattern {
+    regex: regress::Regex,
+    source: String,
+}
+
+impl StrPattern {
+    pub fn new(source: String) -> PyResult<Self> {
+        // `u`: code-point semantics and `\p{..}`, as JSON Schema validators compile it.
+        match regress::Regex::with_flags(&source, "u") {
+            Ok(regex) => Ok(Self { regex, source }),
+            Err(err) => Err(PyValueError::new_err(format!(
+                "Invalid Pattern {source:?}: {err}"
+            ))),
+        }
+    }
+}
+
+// Out of line: matching dwarfs the call overhead, and it keeps the inlined `check`
+// small for the length-only constraints.
 #[inline(never)]
 fn check_pattern(
     val: &Bound<'_, PyString>,
-    pattern: &Py<PyAny>,
+    pattern: &StrPattern,
     instance_path: &InstancePath,
 ) -> Result<(), SerdeError> {
-    let py = val.py();
-    let pattern = pattern.bind(py);
-    if pattern
-        .call_method1(intern!(py, "search"), (val,))?
-        .is_none()
-    {
+    // A lone surrogate has no UTF-8 form and is matched as U+FFFD; a valid str is borrowed.
+    if pattern.regex.find(&val.to_string_lossy()).is_none() {
         return Err(pattern_err(val, pattern, instance_path));
     }
     Ok(())
@@ -289,17 +304,14 @@ fn check_pattern(
 #[inline(never)]
 fn pattern_err(
     val: &Bound<'_, PyString>,
-    pattern: &Bound<'_, PyAny>,
+    pattern: &StrPattern,
     instance_path: &InstancePath,
 ) -> SerdeError {
-    match pattern.getattr(intern!(val.py(), "pattern")) {
-        Ok(source) => SchemaError::new(
-            format!(r#""{val}" does not match "{source}""#),
-            instance_path,
-        )
-        .into(),
-        Err(err) => err.into(),
-    }
+    SchemaError::new(
+        format!(r#""{val}" does not match "{}""#, pattern.source),
+        instance_path,
+    )
+    .into()
 }
 
 /// Takes the name as the encoder's `Py<PyString>`: an untagged union reaches this on
