@@ -2,25 +2,47 @@
 
 Replaces pytest-benchmark (`-p no:benchmark -p bench.pgo_fixed`) so every build
 runs the same number of iterations and yields a reproducible profile.
+Equal counts underweight cheap benches relative to the old time-based training
+(profile hot paths of per-item types went cold), so MULTIPLIERS scales them up.
 `PGO_SHARD=i/n` keeps every n-th collected test, to split training across processes.
 """
 
 import os
+from fnmatch import fnmatchcase
 
 import pytest
 
 
-ITERATIONS = int(os.environ.get('PGO_TRAIN_ITERATIONS', '40'))
+ITERATIONS = int(os.environ.get('PGO_TRAIN_ITERATIONS', '10'))
+
+# First matching node-id pattern wins. Multipliers approximate how many more calls a
+# bench of that group fits into the old 0.3 s time budget than a heavy list bench.
+MULTIPLIERS = [
+    ('*test_github_issue*', 4000),
+    ('*small_list*', 100),
+    ('*::test_*_list_*', 1),
+    ('*dict_simple_types*', 1),
+    ('*dict_constrained*', 1),
+    ('*test_full.py*', 1),
+    ('*uuid*', 20),
+    ('*test_flatten.py*', 60),
+    ('*', 100),
+]
+
+
+def iterations_for(nodeid):
+    return ITERATIONS * next(m for pattern, m in MULTIPLIERS if fnmatchcase(nodeid, pattern))
 
 
 class FixedBenchmark:
-    def __init__(self):
+    def __init__(self, iterations):
         self.extra_info = {}
         self.group = None
+        self.iterations = iterations
 
     def __call__(self, target, *args, **kwargs):
         result = None
-        for _ in range(ITERATIONS):
+        for _ in range(self.iterations):
             result = target(*args, **kwargs)
         return result
 
@@ -38,8 +60,8 @@ class FixedBenchmark:
 
 
 @pytest.fixture
-def benchmark():
-    return FixedBenchmark()
+def benchmark(request):
+    return FixedBenchmark(iterations_for(request.node.nodeid))
 
 
 # trylast: slice the list left after `-k` deselection, not before it.
