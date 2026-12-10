@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use dyn_clone::{clone_trait_object, DynClone};
 use nohash_hasher::IntMap;
+use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
     PyBool, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PySequence, PySet,
@@ -20,6 +21,7 @@ use pyo3::{intern, Bound, Py, PyAny, PyResult};
 use pyo3::{prelude::*, IntoPyObjectExt};
 use uuid::Uuid;
 
+use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
@@ -356,6 +358,7 @@ impl Encoder for IntEncoder {
         invalid_type!("integer", value, instance_path)
     }
 
+    #[inline]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -373,9 +376,7 @@ impl Encoder for IntEncoder {
         invalid_type_dump!("integer", value)
     }
 
-    // jiter rejects a float-shaped token without advancing the cursor; on that
-    // error re-read the raw number natively (no PyFloat materialization) to
-    // classify DecodeError (malformed) vs SchemaValidationError (float-shaped).
+    #[inline]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -389,32 +390,53 @@ impl Encoder for IntEncoder {
                     check_bounds!(v, self.type_info, instance_path)?;
                     return Ok(v.into_bound_py_any(py)?);
                 }
-                Ok(ParsedInt::Big(big)) => {
-                    // Unbounded: accept as-is (the i64 bounds-check would overflow).
-                    if self.type_info.min.is_none() && self.type_info.max.is_none() {
-                        return Ok(big.into_bound_py_any(py)?);
-                    }
-                    // Bounded: defer to `load` for the standard bounds check.
-                    let materialized = big.into_bound_py_any(py)?;
-                    return self.load(&materialized, instance_path, ctx);
-                }
-                Err(_) => {
-                    // Cursor unmoved: re-read as raw text, whose grammar validation
-                    // decides DecodeError vs SchemaValidationError below. The error
-                    // renders that raw wire text rather than Python's float repr
-                    // (`1e3` vs `1000.0`), diverging from the dict path — reviewer-
-                    // waived, crit round 2 task 10; do not "fix" back.
-                    let raw = parser.take_number_str_known()?;
-                    return Err(wrong_type_err("integer", raw, instance_path));
-                }
+                other => return self.load_format_cold(py, parser, instance_path, ctx, Some(other)),
             }
         }
-        Err(wrong_type_at_cursor(parser, "integer", instance_path))
+        self.load_format_cold(py, parser, instance_path, ctx, None)
     }
 
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+}
+
+impl IntEncoder {
+    // `num` is the non-I64 `take_int_known` result, or `None` when the token is not a number.
+    #[cold]
+    #[inline(never)]
+    fn load_format_cold<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+        num: Option<Result<ParsedInt, SerdeError>>,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        match num {
+            Some(Ok(ParsedInt::Big(big))) => {
+                // Unbounded: accept as-is (the i64 bounds-check would overflow).
+                if self.type_info.min.is_none() && self.type_info.max.is_none() {
+                    return Ok(big.into_bound_py_any(py)?);
+                }
+                // Bounded: defer to `load` for the standard bounds check.
+                let materialized = big.into_bound_py_any(py)?;
+                self.load(&materialized, instance_path, ctx)
+            }
+            Some(Err(_)) => {
+                // jiter rejects a float-shaped token without advancing the cursor; re-read
+                // the raw number natively (no PyFloat materialization) to classify
+                // DecodeError (malformed) vs SchemaValidationError (float-shaped).
+                // The error renders that raw wire text rather than Python's float repr
+                // (`1e3` vs `1000.0`), diverging from the dict path — reviewer-
+                // waived, crit round 2 task 10; do not "fix" back.
+                let raw = parser.take_number_str_known()?;
+                Err(wrong_type_err("integer", raw, instance_path))
+            }
+            Some(Ok(ParsedInt::I64(_))) => unreachable!("handled on the hot path"),
+            None => Err(wrong_type_at_cursor(parser, "integer", instance_path)),
+        }
     }
 }
 
@@ -454,6 +476,7 @@ impl Encoder for FloatEncoder {
         invalid_type!("number", value, instance_path)
     }
 
+    #[inline]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -479,6 +502,7 @@ impl Encoder for FloatEncoder {
 
     // Integer-shaped values defer to `load`, so a float field returns an int (not
     // 1.0) for `b'1'`, like the dict path; float-shaped values load directly.
+    #[inline]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -492,22 +516,43 @@ impl Encoder for FloatEncoder {
                     let materialized = v.into_bound_py_any(py)?;
                     return self.load(&materialized, instance_path, ctx);
                 }
-                ParsedNumber::Int(ParsedInt::Big(big)) => {
-                    let materialized = big.into_bound_py_any(py)?;
-                    return self.load(&materialized, instance_path, ctx);
-                }
                 ParsedNumber::F64(v) => {
                     check_bounds!(v, self.type_info, instance_path)?;
                     return Ok(PyFloat::new(py, v).into_any());
                 }
+                ParsedNumber::Int(ParsedInt::Big(big)) => {
+                    return self.load_format_cold(py, parser, instance_path, ctx, Some(big));
+                }
             }
         }
-        Err(wrong_type_at_cursor(parser, "number", instance_path))
+        self.load_format_cold(py, parser, instance_path, ctx, None)
     }
 
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+}
+
+impl FloatEncoder {
+    // `big` is a bigint token; `None` means the token is not a number.
+    #[cold]
+    #[inline(never)]
+    fn load_format_cold<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        instance_path: &InstancePath,
+        ctx: &Context,
+        big: Option<BigInt>,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        match big {
+            Some(big) => {
+                let materialized = big.into_bound_py_any(py)?;
+                self.load(&materialized, instance_path, ctx)
+            }
+            None => Err(wrong_type_at_cursor(parser, "number", instance_path)),
+        }
     }
 }
 
@@ -634,7 +679,7 @@ impl Encoder for StringEncoder {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -648,7 +693,7 @@ impl Encoder for StringEncoder {
         invalid_type_dump!("string", value)
     }
 
-    #[inline]
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -698,7 +743,7 @@ impl Encoder for BooleanEncoder {
         invalid_type!("boolean", value, instance_path)
     }
 
-    #[inline]
+    #[inline(always)]
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -712,7 +757,7 @@ impl Encoder for BooleanEncoder {
         invalid_type_dump!("boolean", value)
     }
 
-    #[inline]
+    #[inline(always)]
     fn load_format<'py>(
         &self,
         py: Python<'py>,
@@ -806,7 +851,7 @@ fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()>
 fn dump_field_unless_null(
     writer: &mut Writer,
     key: &EncodedKey,
-    encoder: &TEncoder,
+    encoder: &Child,
     value: &Bound<'_, PyAny>,
     ctx: &Context,
 ) -> SerdeResult<()> {
@@ -893,8 +938,8 @@ fn load_enum_scalar<'py>(
 
 #[derive(Debug, Clone)]
 pub struct DictionaryEncoder {
-    pub(crate) key_encoder: Box<TEncoder>,
-    pub(crate) value_encoder: Box<TEncoder>,
+    pub(crate) key_encoder: Child,
+    pub(crate) value_encoder: Child,
     pub(crate) omit_none: bool,
     /// Plain `str` key (no constraints/custom encoder): the streaming load path
     /// uses the parsed key directly instead of re-validating via `key_encoder`.
@@ -993,32 +1038,15 @@ impl Encoder for DictionaryEncoder {
         if parser.peek()? != Kind::Map {
             return Err(wrong_type_at_cursor(parser, "dict", instance_path));
         }
-        // Materializing the key ends its borrow of the parser buffer and then
-        // serves both instance_path and the insert.
-        let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
-        let result_dict = match len_hint {
-            Some(len) => create_py_dict_known_size(py, len)?,
-            None => PyDict::new(py),
-        };
-        while let Some(k) = key_opt {
-            let py_key = create_py_string(py, k)?;
-            let key_any = py_key.as_any();
-            let item_path = instance_path.push(key_any);
-            // `validated_key` keeps a non-plain key alive past the insert.
-            let validated_key;
-            let key_ptr = if self.key_is_plain_str {
-                key_any.as_ptr()
-            } else {
-                validated_key = self.key_encoder.load(key_any, &item_path, ctx)?;
-                validated_key.as_ptr()
-            };
-            let py_value = self
-                .value_encoder
-                .load_format(py, parser, &item_path, ctx)?;
-            py_dict_set_item(&result_dict, key_ptr, py_value)?;
-            key_opt = parser.next_key()?;
-        }
-        Ok(result_dict.into_any())
+        with_child!(&self.value_encoder, e => dict_load_format_entries(
+            e,
+            &self.key_encoder,
+            self.key_is_plain_str,
+            py,
+            parser,
+            instance_path,
+            ctx,
+        ))
     }
 
     #[inline]
@@ -1037,9 +1065,119 @@ impl ContainerEncoder for DictionaryEncoder {
     }
 }
 
+// Out of line on purpose: one standalone loop per leaf type. Forcing these inline bloated the
+// container encoders ~10x and regressed object benches on PGO builds (Ir).
+#[inline(never)]
+fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
+    value_encoder: &E,
+    key_encoder: &Child,
+    key_is_plain_str: bool,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    // Materializing the key ends its borrow of the parser buffer and then
+    // serves both instance_path and the insert.
+    let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
+    let result_dict = match len_hint {
+        Some(len) => create_py_dict_known_size(py, len)?,
+        None => PyDict::new(py),
+    };
+    while let Some(k) = key_opt {
+        let py_key = create_py_string(py, k)?;
+        let key_any = py_key.as_any();
+        let item_path = instance_path.push(key_any);
+        // `validated_key` keeps a non-plain key alive past the insert.
+        let validated_key;
+        let key_ptr = if key_is_plain_str {
+            key_any.as_ptr()
+        } else {
+            validated_key = key_encoder.load(key_any, &item_path, ctx)?;
+            validated_key.as_ptr()
+        };
+        let py_value = value_encoder.load_format(py, parser, &item_path, ctx)?;
+        py_dict_set_item(&result_dict, key_ptr, py_value)?;
+        key_opt = parser.next_key()?;
+    }
+    Ok(result_dict.into_any())
+}
+
+#[inline(never)]
+fn array_dump_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'a, PyList>,
+    result: &Bound<'a, PyList>,
+    size: usize,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..size {
+        let item = py_list_get_item(list, index)?;
+        let val = e.dump(&item, ctx)?;
+        py_list_set_item(result, index, val);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn array_load_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'a, PyList>,
+    result: &Bound<'a, PyList>,
+    size: usize,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..size {
+        let item = py_list_get_item(list, index)?;
+        let instance_path = instance_path.push(index);
+        let val = e.load(&item, &instance_path, ctx)?;
+        py_list_set_item(result, index, val);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn array_dump_format_items<E: Encoder + ?Sized>(
+    e: &E,
+    list: &Bound<'_, PyList>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for index in 0..list.len() {
+        let item = py_list_get_item(list, index)?;
+        e.dump_format(&item, writer, ctx)?;
+        writer.item_end();
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn array_load_format_items<'py, E: Encoder + ?Sized>(
+    e: &E,
+    items: &mut Vec<Bound<'py, PyAny>>,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    instance_path: &InstancePath,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    // One allocation instead of the regrowth ladder; empty arrays never
+    // reach here and stay allocation-free. A format that states its length
+    // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
+    items.reserve(parser.container_len_hint().unwrap_or(8));
+    loop {
+        let item_path = instance_path.push(items.len());
+        items.push(e.load_format(py, parser, &item_path, ctx)?);
+        if !parser.next_array_item()? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct ArrayEncoder {
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
 }
 
 impl Encoder for ArrayEncoder {
@@ -1050,11 +1188,7 @@ impl Encoder for ArrayEncoder {
             let size = list.len();
             let result = create_py_list(value.py(), size)?;
 
-            for index in 0..size {
-                let item = py_list_get_item(list, index)?;
-                let val = self.encoder.dump(&item, ctx)?;
-                py_list_set_item(&result, index, val);
-            }
+            with_child!(&self.encoder, e => array_dump_items(e, list, &result, size, ctx))?;
 
             Ok(result.into_any())
         } else {
@@ -1074,12 +1208,14 @@ impl Encoder for ArrayEncoder {
             let size = val.len();
             let result = create_py_list(value.py(), size)?;
 
-            for index in 0..size {
-                let item = py_list_get_item(val, index)?;
-                let instance_path = instance_path.push(index);
-                let val = self.encoder.load(&item, &instance_path, ctx)?;
-                py_list_set_item(&result, index, val);
-            }
+            with_child!(&self.encoder, e => array_load_items(
+                e,
+                val,
+                &result,
+                size,
+                instance_path,
+                ctx,
+            ))?;
             Ok(result.into_any())
         } else {
             invalid_type!("list", value, instance_path)
@@ -1096,11 +1232,7 @@ impl Encoder for ArrayEncoder {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
             writer.begin_array(Some(list.len()));
-            for index in 0..list.len() {
-                let item = py_list_get_item(list, index)?;
-                self.encoder.dump_format(&item, writer, ctx)?;
-                writer.item_end();
-            }
+            with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
             writer.end_array();
             Ok(())
         } else {
@@ -1122,17 +1254,14 @@ impl Encoder for ArrayEncoder {
         // Measured: `PyList::empty` + `append` instead of this Vec costs ~7% Ir on a 1000-element `list[int]` load; see PR #272.
         let mut items: Vec<Bound<'py, PyAny>> = Vec::new();
         if parser.enter_array_known()? {
-            // One allocation instead of the regrowth ladder; empty arrays never
-            // reach here and stay allocation-free. A format that states its length
-            // (MessagePack) sizes this exactly — 8 is the guess for one that doesn't.
-            items.reserve(parser.container_len_hint().unwrap_or(8));
-            loop {
-                let item_path = instance_path.push(items.len());
-                items.push(self.encoder.load_format(py, parser, &item_path, ctx)?);
-                if !parser.next_array_item()? {
-                    break;
-                }
-            }
+            with_child!(&self.encoder, e => array_load_format_items(
+                e,
+                &mut items,
+                py,
+                parser,
+                instance_path,
+                ctx,
+            ))?;
         }
         Ok(PyList::new(py, items)?.into_any())
     }
@@ -1349,7 +1478,7 @@ fn dump_object_streaming<S: StreamingObject>(
         // Mirror the dict-path write condition: only optional fields under
         // omit_none need the dumped value first.
         if !field.required && enc.omit_none() {
-            dump_field_unless_null(writer, &field.dump_key, &*field.encoder, &field_val, ctx)?;
+            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)?;
         } else {
             writer.map_key_encoded(&field.dump_key);
             field.encoder.dump_format(&field_val, writer, ctx)?;
@@ -1406,7 +1535,7 @@ pub struct Field {
     pub(crate) dict_key_rs: String,
     /// `dict_key_rs` pre-rendered for the streaming dump path (escaped once).
     pub(crate) dump_key: EncodedKey,
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
     pub(crate) required: bool,
     pub(crate) default: Option<Py<PyAny>>,
     pub(crate) default_factory: Option<Py<PyAny>>,
@@ -2134,7 +2263,7 @@ impl Encoder for LiteralEncoder {
 
 #[derive(Debug, Clone)]
 pub struct OptionalEncoder {
-    pub(crate) encoder: Box<TEncoder>,
+    pub(crate) encoder: Child,
 }
 
 impl Encoder for OptionalEncoder {
@@ -2204,7 +2333,7 @@ impl Encoder for OptionalEncoder {
 
 #[derive(Debug, Clone)]
 pub struct TupleEncoder {
-    pub(crate) encoders: Vec<Box<TEncoder>>,
+    pub(crate) encoders: Vec<Child>,
 }
 
 impl Encoder for TupleEncoder {
@@ -2343,7 +2472,7 @@ impl Encoder for TupleEncoder {
 
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
-    pub(crate) encoders: Vec<Box<TEncoder>>,
+    pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
 }
 
@@ -2414,7 +2543,7 @@ impl Encoder for UnionEncoder {
         // A kind that narrows the union to one member is read straight off the
         // cursor — no span capture, no re-parse. Untagged unions usually mix kinds.
         let kind = parser.peek()?;
-        let mut only: Option<&Box<TEncoder>> = None;
+        let mut only: Option<&Child> = None;
         let mut viable = 0usize;
         for encoder in &self.encoders {
             if encoder.accepts_kind(kind) {
@@ -2490,7 +2619,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: HashMap<DiscriminatorKey, Box<TEncoder>>,
+    pub(crate) encoders: HashMap<DiscriminatorKey, Child>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -2886,7 +3015,7 @@ impl Encoder for LazyEncoder {
 
 #[derive(Debug, Clone)]
 pub struct CustomEncoder {
-    pub(crate) inner: Box<TEncoder>,
+    pub(crate) inner: Child,
     pub(crate) dump: Option<Py<PyAny>>,
     pub(crate) load: Option<Py<PyAny>>,
 }
@@ -2960,7 +3089,7 @@ impl Encoder for CustomEncoder {
 /// User hook run on the value `inner` loaded; its result replaces that value.
 #[derive(Debug, Clone)]
 pub struct PostLoadEncoder {
-    pub(crate) inner: Box<TEncoder>,
+    pub(crate) inner: Child,
     pub(crate) func: Py<PyAny>,
 }
 

@@ -97,6 +97,9 @@ pub fn check_int_bounds<T>(
 where
     T: PartialOrd + Display + Copy + for<'a, 'py> FromPyObject<'a, 'py>,
 {
+    if type_info.min.is_none() && type_info.max.is_none() {
+        return Ok(());
+    }
     match val.extract::<T>() {
         Ok(v) => check_bounds!(v, type_info, instance_path),
         Err(e) => int_overflow_bounds(val, e.into(), type_info, instance_path),

@@ -16,13 +16,14 @@ use crate::python::{
 };
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
-    BooleanEncoder, BytesEncoder, Checked, CustomTypeEncoder, DiscriminatorKey, Encoder,
-    FloatEncoder, IntEncoder, LiteralEncoder, NeverEncoder, NoneEncoder, QueryFields,
-    StringEncoder, TypedDictEncoder, UnionEncoder,
+    BytesEncoder, Checked, CustomTypeEncoder, DiscriminatorKey, Encoder, FloatEncoder, IntEncoder,
+    LiteralEncoder, NeverEncoder, NoneEncoder, QueryFields, StringEncoder, TypedDictEncoder,
+    UnionEncoder,
 };
 use crate::validator::validators::Constraint;
 use crate::validator::{Context, InstancePath};
 
+use super::child::Child;
 use super::encoders::{
     ArrayEncoder, DecimalEncoder, DictionaryEncoder, EntityEncoder, EnumEncoder, Field,
     NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
@@ -66,7 +67,10 @@ impl Serializer {
                 obj_type,
                 &mut encoder_state,
                 naive_datetime_to_utc,
-            )?,
+            )?
+            // Boxed root: an inlined Child match in the pymethods made PyO3 trampoline inlining
+            // depend on the PGO training mix.
+            .into_dyn(),
             max_recursion_depth,
             last_dump_len: AtomicUsize::new(0),
         };
@@ -233,27 +237,43 @@ pub fn get_encoder(
     obj_type: Type,
     encoder_state: &mut EncoderState,
     naive_datetime_to_utc: bool,
-) -> PyResult<Box<TEncoder>> {
-    let encoder: Box<TEncoder> = match obj_type {
+) -> PyResult<Child> {
+    let encoder: Child = match obj_type {
         Type::None(base_type) => {
             let encoder = NoneEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::Never(base_type) => {
             let encoder = NeverEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::Integer(type_info, base_type) => {
-            let encoder = IntEncoder { type_info };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            let encoder = if type_info.min.is_none() && type_info.max.is_none() {
+                Child::Int
+            } else {
+                Child::boxed(IntEncoder { type_info })
+            };
+            wrap_with_custom_encoder(py, base_type, encoder)?
         }
         Type::String(type_info, base_type) => {
-            let encoder = with_constraints(StringEncoder, str_constraints(&type_info));
+            let constraints = str_constraints(&type_info);
+            let encoder = if constraints.is_empty() {
+                Child::Str
+            } else {
+                Child::boxed(Checked {
+                    inner: StringEncoder,
+                    constraints: constraints.into(),
+                })
+            };
             wrap_with_custom_encoder(py, base_type, encoder)?
         }
         Type::Float(type_info, base_type) => {
-            let encoder = FloatEncoder { type_info };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            let encoder = if type_info.min.is_none() && type_info.max.is_none() {
+                Child::Float
+            } else {
+                Child::boxed(FloatEncoder { type_info })
+            };
+            wrap_with_custom_encoder(py, base_type, encoder)?
         }
         Type::Decimal(type_info, base_type) => {
             let decimal_module = PyModule::import(py, "decimal")?;
@@ -262,12 +282,9 @@ pub fn get_encoder(
                 type_info,
                 decimal_cls: decimal_cls.unbind(),
             };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
-        Type::Boolean(base_type) => {
-            let encoder = BooleanEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
-        }
+        Type::Boolean(base_type) => wrap_with_custom_encoder(py, base_type, Child::Bool)?,
         Type::Uuid(base_type) => {
             let uuid = PyModule::import(py, "uuid")?;
             let uuid_cls = uuid.getattr("UUID")?;
@@ -275,31 +292,31 @@ pub fn get_encoder(
             let encoder = UUIDEncoder {
                 uuid_cls: uuid_cls.unbind(),
             };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::Time(base_type) => {
             let encoder = TimeEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::DateTime(base_type) => {
             let encoder = DateTimeEncoder {
                 naive_datetime_to_utc,
             };
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::Date(base_type) => {
             let encoder = DateEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
         Type::Bytes(base_type) => {
             let encoder = BytesEncoder {};
-            wrap_with_custom_encoder(py, base_type, Box::new(encoder))?
+            wrap_with_custom_encoder(py, base_type, Child::boxed(encoder))?
         }
-        Type::Any(base_type) => wrap_with_custom_encoder(py, base_type, Box::new(NoopEncoder))?,
+        Type::Any(base_type) => wrap_with_custom_encoder(py, base_type, Child::boxed(NoopEncoder))?,
         Type::Literal(type_info, base_type) => wrap_with_custom_encoder(
             py,
             base_type,
-            Box::new(LiteralEncoder {
+            Child::boxed(LiteralEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
                 load_map: type_info.load_map.clone_ref(py),
                 dump_map: type_info.dump_map.clone_ref(py),
@@ -318,15 +335,10 @@ pub fn get_encoder(
             let key_type = get_object_type(type_info.key_type.bind(py))?;
             let value_type = get_object_type(type_info.value_type.bind(py))?;
 
+            let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
             // A plain `str` key lets the streaming load path use the parsed key
             // directly, skipping a re-validate + clone per key.
-            let key_is_plain_str = matches!(
-                &key_type,
-                Type::String(string_info, base)
-                    if str_constraints(string_info).is_empty() && base.custom_encoder.is_none()
-            );
-
-            let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
+            let key_is_plain_str = matches!(key_encoder, Child::Str);
             let value_encoder = get_encoder(py, value_type, encoder_state, naive_datetime_to_utc)?;
 
             let encoder = with_constraints(
@@ -478,19 +490,23 @@ pub fn get_encoder(
         }
         Type::PostLoad(type_info, _base_type) => {
             let inner = get_object_type(type_info.inner.bind(py))?;
-            Box::new(PostLoadEncoder {
+            Child::boxed(PostLoadEncoder {
                 inner: get_encoder(py, inner, encoder_state, naive_datetime_to_utc)?,
                 func: type_info.func,
             })
         }
         Type::RecursionHolder(type_info, base_type) => {
             let encoder_ref = encoder_state.get_encoder_ref(type_info.inner_type_id);
-            wrap_with_custom_encoder(py, base_type, Box::new(LazyEncoder { inner: encoder_ref }))?
+            wrap_with_custom_encoder(
+                py,
+                base_type,
+                Child::boxed(LazyEncoder { inner: encoder_ref }),
+            )?
         }
         Type::Enum(type_info, base_type) => wrap_with_custom_encoder(
             py,
             base_type,
-            Box::new(EnumEncoder {
+            Child::boxed(EnumEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
                 load_map: type_info.load_map.clone_ref(py),
                 dump_map: type_info.dump_map.clone(),
@@ -510,7 +526,7 @@ pub fn get_encoder(
                     "CustomType must have both serialize and deserialize methods",
                 ));
             };
-            Box::new(CustomTypeEncoder {
+            Child::boxed(CustomTypeEncoder {
                 dump: serialize,
                 load: deserialize,
             })
@@ -550,8 +566,8 @@ where
 fn wrap_with_custom_encoder(
     py: Python<'_>,
     base_type: BaseTypeInfo,
-    original_encoder: Box<TEncoder>,
-) -> PyResult<Box<TEncoder>> {
+    original_encoder: Child,
+) -> PyResult<Child> {
     if let Some(custom_encoder_py) = &base_type.custom_encoder {
         let (serialize, deserialize) = extract_custom_encoder(py, custom_encoder_py)?;
 
@@ -559,7 +575,7 @@ fn wrap_with_custom_encoder(
             return Ok(original_encoder);
         }
 
-        Ok(Box::new(CustomEncoder {
+        Ok(Child::boxed(CustomEncoder {
             inner: original_encoder,
             dump: serialize,
             load: deserialize,
@@ -688,7 +704,7 @@ impl EncoderState {
         encoder: T,
         base_type: BaseTypeInfo,
         python_object_id: usize,
-    ) -> PyResult<Box<TEncoder>>
+    ) -> PyResult<Child>
     where
         T: Clone + Encoder + Send + Sync + 'static,
     {
@@ -701,11 +717,11 @@ impl EncoderState {
         encoder: Box<TEncoder>,
         base_type: BaseTypeInfo,
         python_object_id: usize,
-    ) -> PyResult<Box<TEncoder>> {
+    ) -> PyResult<Child> {
         let shared: Arc<TEncoder> = Arc::from(encoder.clone());
         // Encoder graph is built linearly during `Serializer::new`; this slot
         // is filled exactly once. Ignore the duplicate-init error from `set`.
         let _ = self.state.entry(python_object_id).or_default().set(shared);
-        wrap_with_custom_encoder(py, base_type, encoder)
+        wrap_with_custom_encoder(py, base_type, Child::Dyn(encoder))
     }
 }
