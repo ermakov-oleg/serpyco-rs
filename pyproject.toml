@@ -6,8 +6,9 @@ build-backend = "maturin"
 python-source = "python"
 module-name = "serpyco_rs._serpyco_rs"
 exclude = [
-    { path = "bench/scenarios/data/**", format = "sdist" },
-    { path = "bench/scenarios/vendor.py", format = "sdist" },
+    { path = "bench/scenarios/**", format = "sdist" },
+    { path = "bench/test_scenarios.py", format = "sdist" },
+    { path = "tests/test_bench_scenarios.py", format = "sdist" },
 ]
 # Kept quote-free: maturin runs it via `cmd /C` on Windows. See bench/pgo_train.py.
 pgo-command = 'uv sync --active --locked --group pgo --no-install-project --inexact && python bench/pgo_train.py'

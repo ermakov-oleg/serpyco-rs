@@ -1,10 +1,11 @@
+import dataclasses
 import gzip
 import hashlib
 import importlib
 import json
 
 import pytest
-from bench.scenarios import GROUPS, KINDS, QueryDict, _data, load_scenario, scenario_names
+from bench.scenarios import SCENARIOS, QueryDict, Scenario, _data, load_scenario, scenario_names
 from bench.scenarios.check import record_keys, run
 
 
@@ -92,19 +93,42 @@ def test_holdout_records_disjoint():
     assert not train & held
 
 
-@pytest.mark.parametrize('name', scenario_names())
-def test_scenario_kind_and_group_valid(name):
-    sc = load_scenario(name)
-    assert sc.kind in KINDS
-    assert sc.group in GROUPS
-
-
 @pytest.mark.parametrize(('attr', 'value'), [('KIND', 'bogus'), ('GROUP', 'github_rest')])
 def test_invalid_kind_or_group_raises(attr, value, monkeypatch):
     module = importlib.import_module('bench.scenarios.github_rest_issues')
     monkeypatch.setattr(module, attr, value)
     with pytest.raises(ValueError, match='github_rest_issues'):
         load_scenario('github_rest_issues')
+
+
+def test_kind_disagreeing_with_registry_raises(monkeypatch):
+    monkeypatch.setitem(SCENARIOS, 'github_rest_issues', 'dev')
+    with pytest.raises(ValueError, match=r'github_rest_issues.*registry'):
+        load_scenario('github_rest_issues')
+
+
+def _with_docs(*docs) -> Scenario:
+    sc = load_scenario('github_rest_issues')
+    return dataclasses.replace(sc, docs=[json.dumps(d).encode() for d in docs])
+
+
+@pytest.mark.parametrize(
+    ('wrap', 'doc_wrap'),
+    [
+        ('results', lambda items: {'meta': {'page': 1}, 'results': items}),
+        ('data', lambda items: {'object': 'list', 'data': items, 'has_more': False}),
+        ('entities', lambda items: {'entities': {f'Q{i}': e for i, e in enumerate(items)}}),
+    ],
+)
+def test_record_keys_split_known_wrappers(wrap, doc_wrap):
+    shared = {'id': 'shared', 'n': 1}
+    train = _with_docs(doc_wrap([shared, {'id': 'a'}]))
+    held = _with_docs(doc_wrap([{'id': 'b'}, shared]), [shared])
+    assert record_keys(train) & record_keys(held) == record_keys(_with_docs(shared))
+
+
+def test_record_keys_unwrapped_dict_is_one_record():
+    assert len(record_keys(_with_docs({'id': 1, 'x': [1, 2]}))) == 1
 
 
 def test_scenario_data_budget():

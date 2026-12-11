@@ -63,7 +63,7 @@
     "source": "OpenAlex API /works",
     "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=3 (snapshot 2026-12-11)",
     "licence": "CC0-1.0",
-    "sha256": "865418461ac133b7fe6ebb0e6b2a212864a317c2594d9e820a09cbf4ef7616e6"
+    "sha256": "03f8bd2ef289145e6f48245c3b9201d4e20e545570596b1a1465bd1465213894"
   },
   "holdout/stripe_dev.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",
@@ -87,7 +87,7 @@
     "source": "OpenAlex API /works",
     "upstream_ref": "https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=2; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=2 (snapshot 2026-12-11)",
     "licence": "CC0-1.0",
-    "sha256": "76273a068add1e48eab9eea535a459a45ddc3c30e26807d5f9bf79c0f4f9aeda"
+    "sha256": "766fc04bcbe0a406b67a56b300c1c3dba1e048559631607ea633a720bbbcf22a"
   },
   "stripe.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",

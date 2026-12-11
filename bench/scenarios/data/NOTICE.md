@@ -16,7 +16,7 @@ Modifications: trimmed to example items, re-serialized compact.
 ```
 MIT License
 
-Copyright (c) GitHub, Inc.
+Copyright (c) 2020 GitHub
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -160,7 +160,7 @@ Queries:
 - `holdout/openalex_ru.jsonl.gz`: https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=3 (snapshot 2026-12-11)
 
 Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
-unchanged, re-serialized compact with raw UTF-8.
+unchanged apart from the removed `meta.notice` (a transient server message), re-serialized compact with raw UTF-8.
 <!-- end openalex -->
 
 <!-- begin wikidata -->
@@ -172,8 +172,9 @@ Source: https://www.wikidata.org/wiki/Special:EntityData/<QID>.json?revision=<RE
 Pinned revisions: Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193.
 
 Modifications: labels, descriptions and aliases limited to 36 languages, sitelinks to
-16 sites, claims capped per datatype and to one statement and one reference per property
-(values untouched); re-serialized compact with raw UTF-8.
+16 sites, claims capped per datatype and to at most one statement per property, plus one
+somevalue/novalue statement where present, and one reference per statement (values untouched); re-serialized
+compact with raw UTF-8.
 <!-- end wikidata -->
 
 <!-- begin cyrillic_strings -->

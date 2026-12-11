@@ -67,6 +67,8 @@ def load_scenario(name: str) -> Scenario:
     queries = queries_fn() if queries_fn else []
     if module.KIND not in KINDS:
         raise ValueError(f'scenario {name!r}: KIND {module.KIND!r} is not one of {KINDS}')
+    if module.KIND != SCENARIOS[name]:
+        raise ValueError(f'scenario {name!r}: KIND {module.KIND!r} disagrees with registry {SCENARIOS[name]!r}')
     if module.GROUP not in GROUPS:
         raise ValueError(f'scenario {name!r}: GROUP {module.GROUP!r} is not one of {GROUPS}')
     docs = module.payloads()

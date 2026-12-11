@@ -35,7 +35,7 @@ GITHUB_URL = f'https://raw.githubusercontent.com/github/rest-api-description/{GI
 
 GITHUB_MIT = """MIT License
 
-Copyright (c) GitHub, Inc.
+Copyright (c) 2020 GitHub
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -141,7 +141,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 """
-# Dev split by object type: none of these is a training root (nor nested in one).
+# Dev split by object type: none of these is a training root; training holds such objects only as id stubs.
 STRIPE_DEV_TYPES = ('account', 'bank_account', 'person', 'coupon', 'refund')
 
 
@@ -287,7 +287,7 @@ Modifications: trimmed to example items, re-serialized compact.
 
 def fetch(url: str) -> bytes:
     request = urllib.request.Request(url, headers={'User-Agent': 'serpyco-rs-bench-vendor'})
-    with urllib.request.urlopen(request) as resp:
+    with urllib.request.urlopen(request, timeout=60) as resp:
         return resp.read()
 
 
@@ -603,6 +603,7 @@ def vendor_openalex() -> None:
         for query in queries:
             url = f'{OPENALEX_API}?{query}'
             doc = json.loads(fetch(url))
+            doc['meta'].pop('notice', None)
             doc['results'] = [w for w in doc['results'] if has_non_ascii(w['title'])]
             docs.append(compact(doc))
         raw = write_jsonl(rel, docs)
@@ -629,7 +630,7 @@ Queries:
 {chr(10).join(f'- `{rel}`: {ref}' for rel, ref in refs)}
 
 Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
-unchanged, re-serialized compact with raw UTF-8.""",
+unchanged apart from the removed `meta.notice` (a transient server message), re-serialized compact with raw UTF-8.""",
     )
 
 
@@ -757,8 +758,9 @@ Source: https://www.wikidata.org/wiki/Special:EntityData/<QID>.json?revision=<RE
 Pinned revisions: {revisions}.
 
 Modifications: labels, descriptions and aliases limited to {len(WIKIDATA_LANGUAGES)} languages, sitelinks to
-{len(WIKIDATA_SITES)} sites, claims capped per datatype and to one statement and one reference per property
-(values untouched); re-serialized compact with raw UTF-8.""",
+{len(WIKIDATA_SITES)} sites, claims capped per datatype and to at most one statement per property, plus one
+somevalue/novalue statement where present, and one reference per statement (values untouched); re-serialized
+compact with raw UTF-8.""",
     )
 
 

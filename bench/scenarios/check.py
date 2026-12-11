@@ -2,18 +2,31 @@ import argparse
 import hashlib
 import json
 import sys
+from typing import Any
 
 from serpyco_rs import JSON, MSGPACK
 
 from . import SCENARIOS, Scenario, load_scenario, scenario_names
 
 
+def _records(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        # Known wrappers: OpenAlex `results`, Stripe list `data`, Wikidata `entities` (keyed by id).
+        for field in ('results', 'data'):
+            if isinstance(value.get(field), list) and value[field]:
+                return value[field]
+        if isinstance(value.get('entities'), dict) and value['entities']:
+            return list(value['entities'].values())
+    return [value]
+
+
 def record_keys(sc: Scenario) -> set[str]:
-    """sha256 per top-level record; list roots are split into items."""
+    """sha256 per record; lists and known wrappers (results, data, entities) are split into items."""
     keys = set()
     for doc in sc.docs:
-        value = json.loads(doc)
-        for record in value if isinstance(value, list) else [value]:
+        for record in _records(json.loads(doc)):
             keys.add(hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest())
     return keys
 
