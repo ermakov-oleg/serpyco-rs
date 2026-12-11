@@ -1,6 +1,5 @@
 import importlib.util
 import itertools
-import json
 import sys
 
 import pytest
@@ -99,34 +98,10 @@ def test_coverage_loop_names_unique_and_deterministic():
     assert [repr(c.value) for c in again.COVERAGE + again.FLOOR] == [repr(c.value) for c in COVERAGE + FLOOR]
 
 
-def _nodes(x):
-    if isinstance(x, dict):
-        return 1 + sum(_nodes(v) for v in x.values())
-    if isinstance(x, list):
-        return 1 + sum(_nodes(v) for v in x)
-    return 1
-
-
-SCENARIO_PASSES = 500  # stand-in for the Task 13 calibration, which owns the real share bound
-
-
-def test_coverage_mass_share(monkeypatch):
-    """Coverage share of estimated item operations, every cost stubbed at 1.0 per item operation.
-
-    Item operations: coverage loop = items x count per op (as sized by the 50k-100k brief); scenario pass = JSON
-    nodes of its documents. Scenario counts are stubbed at SCENARIO_PASSES.
-    A sanity check under that stub only; Task 13 owns the real bound with calibrated costs and counts.
-    """
-    monkeypatch.setattr(pgo_workload, 'COUNTS', dict.fromkeys(pgo_workload.COUNTS, SCENARIO_PASSES))
-    scenario = coverage = 0
-    for u in units(tier='coverage'):
-        if u.scenario.startswith('coverage:'):
-            loop = next(c for c in COVERAGE if f'coverage:{c.name}' == u.scenario)
-            coverage += pgo_workload.item_count(loop) * u.count
-        elif u.op != 'invalid_load':
-            sc = load_scenario(u.scenario)
-            scenario += u.count * sum(_nodes(json.loads(d)) for d in sc.docs)
-    assert coverage / (coverage + scenario) <= 0.03
+def test_coverage_mass_share():
+    """Coverage-loop share of the frozen training mass (cost x count, wall-time costs)."""
+    report = pgo_workload.mix_report(pgo_workload.COUNTS, pgo_workload.COSTS)
+    assert 0.01 <= report['coverage'] <= 0.03
 
 
 @pytest.mark.parametrize('exit_codes', [[0, 1], [0, 5]])

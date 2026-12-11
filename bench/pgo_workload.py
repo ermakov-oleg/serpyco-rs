@@ -8,8 +8,11 @@ import copy
 import functools
 import importlib
 import json
+import math
 import os
+import statistics
 import sys
+import time as _time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -157,11 +160,361 @@ def _scenario_ops(name: str) -> tuple[str, ...]:
     return getattr(importlib.import_module(f'bench.scenarios.{name}'), 'OPS', ALL_OPS)
 
 
+# Frozen by `python -m bench.pgo_workload --calibrate --costs-from wall --budget 30` (mix `start`).
 # Repetitions of a full pass over a unit's inputs.
-COUNTS: dict[tuple[str, str], int] = {(n, op): 1 for n in scenario_names('train') for op in _scenario_ops(n)}
+COUNTS: dict[tuple[str, str], int] = {
+    ('adaptive_cards', 'dict_dump'): 2723,
+    ('adaptive_cards', 'dict_load'): 2838,
+    ('adaptive_cards', 'json_dump'): 1951,
+    ('adaptive_cards', 'json_load'): 1955,
+    ('adaptive_cards', 'msgpack_dump'): 1007,
+    ('adaptive_cards', 'msgpack_load'): 1315,
+    ('github_rest_issues', 'dict_dump'): 2059,
+    ('github_rest_issues', 'dict_load'): 2681,
+    ('github_rest_issues', 'json_dump'): 2007,
+    ('github_rest_issues', 'json_load'): 1151,
+    ('github_rest_issues', 'msgpack_dump'): 1161,
+    ('github_rest_issues', 'msgpack_load'): 772,
+    ('github_rest_pulls', 'dict_dump'): 703,
+    ('github_rest_pulls', 'dict_load'): 772,
+    ('github_rest_pulls', 'json_dump'): 629,
+    ('github_rest_pulls', 'json_load'): 355,
+    ('github_rest_pulls', 'msgpack_dump'): 400,
+    ('github_rest_pulls', 'msgpack_load'): 230,
+    ('github_rest_repo', 'dict_dump'): 21725,
+    ('github_rest_repo', 'dict_load'): 20752,
+    ('github_rest_repo', 'json_dump'): 18809,
+    ('github_rest_repo', 'json_load'): 11013,
+    ('github_rest_repo', 'msgpack_dump'): 11311,
+    ('github_rest_repo', 'msgpack_load'): 7064,
+    ('github_webhooks_issues', 'dict_dump'): 2939,
+    ('github_webhooks_issues', 'dict_load'): 3378,
+    ('github_webhooks_issues', 'json_dump'): 1134,
+    ('github_webhooks_issues', 'json_load'): 1166,
+    ('github_webhooks_issues', 'msgpack_dump'): 652,
+    ('github_webhooks_issues', 'msgpack_load'): 896,
+    ('github_webhooks_pull_request', 'dict_dump'): 1649,
+    ('github_webhooks_pull_request', 'dict_load'): 1822,
+    ('github_webhooks_pull_request', 'json_dump'): 621,
+    ('github_webhooks_pull_request', 'json_load'): 616,
+    ('github_webhooks_pull_request', 'msgpack_dump'): 356,
+    ('github_webhooks_pull_request', 'msgpack_load'): 485,
+    ('github_webhooks_push', 'dict_dump'): 41147,
+    ('github_webhooks_push', 'dict_load'): 44962,
+    ('github_webhooks_push', 'json_dump'): 33223,
+    ('github_webhooks_push', 'json_load'): 18368,
+    ('github_webhooks_push', 'msgpack_dump'): 20766,
+    ('github_webhooks_push', 'msgpack_load'): 12661,
+    ('listing_search', 'dict_dump'): 1016,
+    ('listing_search', 'dict_load'): 849,
+    ('listing_search', 'json_dump'): 915,
+    ('listing_search', 'json_load'): 280,
+    ('listing_search', 'msgpack_dump'): 524,
+    ('listing_search', 'msgpack_load'): 223,
+    ('openalex_works', 'dict_dump'): 3010,
+    ('openalex_works', 'dict_load'): 3015,
+    ('openalex_works', 'json_dump'): 3209,
+    ('openalex_works', 'json_load'): 1320,
+    ('openalex_works', 'msgpack_dump'): 1665,
+    ('openalex_works', 'msgpack_load'): 861,
+    ('search_query_params', 'query_params'): 40619,
+    ('stripe', 'dict_dump'): 2319,
+    ('stripe', 'dict_load'): 3135,
+    ('stripe', 'json_dump'): 1390,
+    ('stripe', 'json_load'): 1087,
+    ('stripe', 'msgpack_dump'): 750,
+    ('stripe', 'msgpack_load'): 907,
+}
 
-# Cost of ONE pass over a unit's inputs (invalid_load: one call); missing entries weigh 1.0.
-COSTS: dict[tuple[str, str], float] = {}
+# Cost of ONE pass over a unit's inputs in seconds (invalid_load: one call; coverage and floor loops: one call).
+COSTS: dict[tuple[str, str], float] = {
+    ('adaptive_cards', 'dict_dump'): 1.652e-04,
+    ('adaptive_cards', 'dict_load'): 1.586e-04,
+    ('adaptive_cards', 'invalid_load'): 3.144e-06,
+    ('adaptive_cards', 'json_dump'): 2.306e-04,
+    ('adaptive_cards', 'json_load'): 2.301e-04,
+    ('adaptive_cards', 'msgpack_dump'): 2.234e-04,
+    ('adaptive_cards', 'msgpack_load'): 1.710e-04,
+    ('coverage:any', 'dict_dump'): 6.933e-07,
+    ('coverage:any', 'dict_load'): 7.094e-07,
+    ('coverage:any', 'json_dump'): 2.625e-06,
+    ('coverage:any', 'json_load'): 4.696e-06,
+    ('coverage:any', 'msgpack_dump'): 1.762e-06,
+    ('coverage:any', 'msgpack_load'): 3.401e-06,
+    ('coverage:bool', 'dict_dump'): 1.292e-07,
+    ('coverage:bool', 'dict_load'): 1.863e-07,
+    ('coverage:bool', 'json_dump'): 2.861e-07,
+    ('coverage:bool', 'json_load'): 5.017e-07,
+    ('coverage:bool', 'msgpack_dump'): 1.709e-07,
+    ('coverage:bool', 'msgpack_load'): 2.505e-07,
+    ('coverage:bounded_float', 'dict_dump'): 1.929e-07,
+    ('coverage:bounded_float', 'dict_load'): 2.630e-07,
+    ('coverage:bounded_float', 'json_dump'): 1.588e-06,
+    ('coverage:bounded_float', 'json_load'): 1.323e-06,
+    ('coverage:bounded_float', 'msgpack_dump'): 2.850e-07,
+    ('coverage:bounded_float', 'msgpack_load'): 5.557e-07,
+    ('coverage:bounded_int', 'dict_dump'): 1.873e-07,
+    ('coverage:bounded_int', 'dict_load'): 2.990e-07,
+    ('coverage:bounded_int', 'json_dump'): 4.717e-07,
+    ('coverage:bounded_int', 'json_load'): 8.780e-07,
+    ('coverage:bounded_int', 'msgpack_dump'): 4.075e-07,
+    ('coverage:bounded_int', 'msgpack_load'): 5.655e-07,
+    ('coverage:bytes', 'dict_dump'): 1.816e-07,
+    ('coverage:bytes', 'dict_load'): 1.998e-07,
+    ('coverage:bytes', 'msgpack_dump'): 4.862e-07,
+    ('coverage:bytes', 'msgpack_load'): 7.554e-07,
+    ('coverage:checked_array', 'dict_dump'): 1.293e-06,
+    ('coverage:checked_array', 'dict_load'): 1.598e-06,
+    ('coverage:checked_array', 'json_dump'): 1.896e-06,
+    ('coverage:checked_array', 'json_load'): 4.243e-06,
+    ('coverage:checked_array', 'msgpack_dump'): 1.913e-06,
+    ('coverage:checked_array', 'msgpack_load'): 3.097e-06,
+    ('coverage:checked_dict', 'dict_dump'): 2.246e-06,
+    ('coverage:checked_dict', 'dict_load'): 2.610e-06,
+    ('coverage:checked_dict', 'json_dump'): 3.206e-06,
+    ('coverage:checked_dict', 'json_load'): 6.528e-06,
+    ('coverage:checked_dict', 'msgpack_dump'): 2.666e-06,
+    ('coverage:checked_dict', 'msgpack_load'): 5.070e-06,
+    ('coverage:checked_string', 'dict_dump'): 1.921e-07,
+    ('coverage:checked_string', 'dict_load'): 3.405e-07,
+    ('coverage:checked_string', 'json_dump'): 6.156e-07,
+    ('coverage:checked_string', 'json_load'): 1.223e-06,
+    ('coverage:checked_string', 'msgpack_dump'): 4.726e-07,
+    ('coverage:checked_string', 'msgpack_load'): 1.011e-06,
+    ('coverage:custom_encoder', 'dict_dump'): 9.137e-07,
+    ('coverage:custom_encoder', 'dict_load'): 8.991e-07,
+    ('coverage:custom_encoder', 'json_dump'): 1.825e-06,
+    ('coverage:custom_encoder', 'json_load'): 2.140e-06,
+    ('coverage:custom_encoder', 'msgpack_dump'): 1.812e-06,
+    ('coverage:custom_encoder', 'msgpack_load'): 1.830e-06,
+    ('coverage:flatten_dict', 'dict_dump'): 5.488e-06,
+    ('coverage:flatten_dict', 'dict_load'): 7.845e-06,
+    ('coverage:flatten_dict', 'json_dump'): 1.327e-05,
+    ('coverage:flatten_dict', 'json_load'): 2.219e-05,
+    ('coverage:flatten_dict', 'msgpack_dump'): 1.248e-05,
+    ('coverage:flatten_dict', 'msgpack_load'): 1.818e-05,
+    ('coverage:flatten_struct', 'dict_dump'): 6.147e-06,
+    ('coverage:flatten_struct', 'dict_load'): 5.690e-06,
+    ('coverage:flatten_struct', 'json_dump'): 1.248e-05,
+    ('coverage:flatten_struct', 'json_load'): 1.745e-05,
+    ('coverage:flatten_struct', 'msgpack_dump'): 1.152e-05,
+    ('coverage:flatten_struct', 'msgpack_load'): 1.439e-05,
+    ('coverage:literal', 'dict_dump'): 3.140e-07,
+    ('coverage:literal', 'dict_load'): 4.320e-07,
+    ('coverage:literal', 'json_dump'): 6.443e-07,
+    ('coverage:literal', 'json_load'): 8.763e-07,
+    ('coverage:literal', 'msgpack_dump'): 5.651e-07,
+    ('coverage:literal', 'msgpack_load'): 6.137e-07,
+    ('coverage:never', 'dict_dump'): 4.326e-07,
+    ('coverage:never', 'dict_load'): 5.144e-07,
+    ('coverage:never', 'json_dump'): 4.248e-07,
+    ('coverage:never', 'json_load'): 4.579e-07,
+    ('coverage:never', 'msgpack_dump'): 4.257e-07,
+    ('coverage:never', 'msgpack_load'): 4.865e-07,
+    ('coverage:none', 'dict_dump'): 1.525e-07,
+    ('coverage:none', 'dict_load'): 1.717e-07,
+    ('coverage:none', 'json_dump'): 2.165e-07,
+    ('coverage:none', 'json_load'): 4.348e-07,
+    ('coverage:none', 'msgpack_dump'): 2.171e-07,
+    ('coverage:none', 'msgpack_load'): 2.812e-07,
+    ('coverage:pattern', 'dict_dump'): 1.974e-07,
+    ('coverage:pattern', 'dict_load'): 2.554e-06,
+    ('coverage:pattern', 'json_dump'): 6.339e-07,
+    ('coverage:pattern', 'json_load'): 3.673e-06,
+    ('coverage:pattern', 'msgpack_dump'): 5.130e-07,
+    ('coverage:pattern', 'msgpack_load'): 3.352e-06,
+    ('coverage:post_load', 'dict_dump'): 1.872e-07,
+    ('coverage:post_load', 'dict_load'): 5.288e-07,
+    ('coverage:post_load', 'json_dump'): 6.355e-07,
+    ('coverage:post_load', 'json_load'): 1.515e-06,
+    ('coverage:post_load', 'msgpack_dump'): 4.900e-07,
+    ('coverage:post_load', 'msgpack_load'): 1.241e-06,
+    ('coverage:root_bool', 'dict_dump'): 5.751e-08,
+    ('coverage:root_bool', 'dict_load'): 5.775e-08,
+    ('coverage:root_bool', 'json_dump'): 8.553e-08,
+    ('coverage:root_bool', 'json_load'): 6.825e-08,
+    ('coverage:root_bool', 'msgpack_dump'): 7.613e-08,
+    ('coverage:root_bool', 'msgpack_load'): 6.712e-08,
+    ('coverage:root_float', 'dict_dump'): 5.840e-08,
+    ('coverage:root_float', 'dict_load'): 5.942e-08,
+    ('coverage:root_float', 'json_dump'): 1.125e-07,
+    ('coverage:root_float', 'json_load'): 8.123e-08,
+    ('coverage:root_float', 'msgpack_dump'): 8.232e-08,
+    ('coverage:root_float', 'msgpack_load'): 7.196e-08,
+    ('coverage:root_int', 'dict_dump'): 5.850e-08,
+    ('coverage:root_int', 'dict_load'): 5.991e-08,
+    ('coverage:root_int', 'json_dump'): 8.662e-08,
+    ('coverage:root_int', 'json_load'): 7.491e-08,
+    ('coverage:root_int', 'msgpack_dump'): 8.540e-08,
+    ('coverage:root_int', 'msgpack_load'): 7.221e-08,
+    ('coverage:root_none', 'dict_dump'): 5.815e-08,
+    ('coverage:root_none', 'dict_load'): 5.658e-08,
+    ('coverage:root_none', 'json_dump'): 8.585e-08,
+    ('coverage:root_none', 'json_load'): 6.896e-08,
+    ('coverage:root_none', 'msgpack_dump'): 7.477e-08,
+    ('coverage:root_none', 'msgpack_load'): 6.608e-08,
+    ('coverage:root_str', 'dict_dump'): 5.803e-08,
+    ('coverage:root_str', 'dict_load'): 5.947e-08,
+    ('coverage:root_str', 'json_dump'): 9.150e-08,
+    ('coverage:root_str', 'json_load'): 8.099e-08,
+    ('coverage:root_str', 'msgpack_dump'): 8.887e-08,
+    ('coverage:root_str', 'msgpack_load'): 7.859e-08,
+    ('coverage:time', 'dict_dump'): 2.153e-06,
+    ('coverage:time', 'dict_load'): 1.004e-06,
+    ('coverage:time', 'json_dump'): 1.941e-06,
+    ('coverage:time', 'json_load'): 1.381e-06,
+    ('coverage:time', 'msgpack_dump'): 1.808e-06,
+    ('coverage:time', 'msgpack_load'): 1.167e-06,
+    ('coverage:tuple', 'dict_dump'): 2.636e-06,
+    ('coverage:tuple', 'dict_load'): 3.475e-06,
+    ('coverage:tuple', 'json_dump'): 4.186e-06,
+    ('coverage:tuple', 'json_load'): 7.176e-06,
+    ('coverage:tuple', 'msgpack_dump'): 2.536e-06,
+    ('coverage:tuple', 'msgpack_load'): 5.383e-06,
+    ('coverage:typed_dict', 'dict_dump'): 1.813e-06,
+    ('coverage:typed_dict', 'dict_load'): 1.852e-06,
+    ('coverage:typed_dict', 'json_dump'): 2.007e-06,
+    ('coverage:typed_dict', 'json_load'): 4.023e-06,
+    ('coverage:typed_dict', 'msgpack_dump'): 1.691e-06,
+    ('coverage:typed_dict', 'msgpack_load'): 3.199e-06,
+    ('coverage:uuid', 'dict_dump'): 1.043e-05,
+    ('coverage:uuid', 'dict_load'): 1.749e-05,
+    ('coverage:uuid', 'json_dump'): 1.115e-05,
+    ('coverage:uuid', 'json_load'): 1.918e-05,
+    ('coverage:uuid', 'msgpack_dump'): 1.091e-05,
+    ('coverage:uuid', 'msgpack_load'): 1.901e-05,
+    ('floor:dict_constrained', 'dict_dump'): 1.313e-05,
+    ('floor:dict_constrained', 'dict_load'): 1.550e-05,
+    ('floor:dict_constrained', 'json_dump'): 1.710e-05,
+    ('floor:dict_constrained', 'json_load'): 5.026e-05,
+    ('floor:dict_constrained', 'msgpack_dump'): 1.386e-05,
+    ('floor:dict_constrained', 'msgpack_load'): 3.686e-05,
+    ('floor:flatten_dict', 'dict_dump'): 1.797e-07,
+    ('floor:flatten_dict', 'dict_load'): 2.269e-07,
+    ('floor:flatten_dict', 'json_dump'): 3.619e-07,
+    ('floor:flatten_dict', 'json_load'): 5.369e-07,
+    ('floor:flatten_dict', 'msgpack_dump'): 3.671e-07,
+    ('floor:flatten_dict', 'msgpack_load'): 4.476e-07,
+    ('floor:flatten_dict_typeddict', 'dict_dump'): 1.805e-07,
+    ('floor:flatten_dict_typeddict', 'dict_load'): 2.173e-07,
+    ('floor:flatten_dict_typeddict', 'json_dump'): 3.600e-07,
+    ('floor:flatten_dict_typeddict', 'json_load'): 5.195e-07,
+    ('floor:flatten_dict_typeddict', 'msgpack_dump'): 3.399e-07,
+    ('floor:flatten_dict_typeddict', 'msgpack_load'): 4.267e-07,
+    ('floor:flatten_struct', 'dict_dump'): 1.737e-07,
+    ('floor:flatten_struct', 'dict_load'): 1.799e-07,
+    ('floor:flatten_struct', 'json_dump'): 3.502e-07,
+    ('floor:flatten_struct', 'json_load'): 4.508e-07,
+    ('floor:flatten_struct', 'msgpack_dump'): 3.198e-07,
+    ('floor:flatten_struct', 'msgpack_load'): 3.895e-07,
+    ('floor:flatten_struct_typeddict', 'dict_dump'): 1.664e-07,
+    ('floor:flatten_struct_typeddict', 'dict_load'): 1.443e-07,
+    ('floor:flatten_struct_typeddict', 'json_dump'): 3.374e-07,
+    ('floor:flatten_struct_typeddict', 'json_load'): 4.060e-07,
+    ('floor:flatten_struct_typeddict', 'msgpack_dump'): 3.121e-07,
+    ('floor:flatten_struct_typeddict', 'msgpack_load'): 3.356e-07,
+    ('floor:list_literal', 'dict_dump'): 7.308e-06,
+    ('floor:list_literal', 'dict_load'): 7.433e-06,
+    ('floor:list_literal', 'json_dump'): 1.281e-05,
+    ('floor:list_literal', 'json_load'): 1.542e-05,
+    ('floor:list_literal', 'msgpack_dump'): 1.160e-05,
+    ('floor:list_literal', 'msgpack_load'): 1.150e-05,
+    ('floor:list_str_constrained', 'dict_dump'): 2.440e-06,
+    ('floor:list_str_constrained', 'dict_load'): 5.547e-06,
+    ('floor:list_str_constrained', 'json_dump'): 9.170e-06,
+    ('floor:list_str_constrained', 'json_load'): 2.066e-05,
+    ('floor:list_str_constrained', 'msgpack_dump'): 6.506e-06,
+    ('floor:list_str_constrained', 'msgpack_load'): 1.631e-05,
+    ('floor:list_str_pattern', 'dict_dump'): 5.209e-06,
+    ('floor:list_str_pattern', 'dict_load'): 5.493e-05,
+    ('floor:list_str_pattern', 'json_dump'): 9.317e-06,
+    ('floor:list_str_pattern', 'json_load'): 7.127e-05,
+    ('floor:list_str_pattern', 'msgpack_dump'): 6.566e-06,
+    ('floor:list_str_pattern', 'msgpack_load'): 6.700e-05,
+    ('floor:tuple_simple_types', 'dict_dump'): 7.798e-08,
+    ('floor:tuple_simple_types', 'dict_load'): 8.259e-08,
+    ('floor:tuple_simple_types', 'json_dump'): 1.188e-07,
+    ('floor:tuple_simple_types', 'json_load'): 1.290e-07,
+    ('floor:tuple_simple_types', 'msgpack_dump'): 1.058e-07,
+    ('floor:tuple_simple_types', 'msgpack_load'): 1.169e-07,
+    ('github_rest_issues', 'dict_dump'): 3.156e-04,
+    ('github_rest_issues', 'dict_load'): 2.425e-04,
+    ('github_rest_issues', 'invalid_load'): 2.307e-06,
+    ('github_rest_issues', 'json_dump'): 3.239e-04,
+    ('github_rest_issues', 'json_load'): 5.647e-04,
+    ('github_rest_issues', 'msgpack_dump'): 2.798e-04,
+    ('github_rest_issues', 'msgpack_load'): 4.208e-04,
+    ('github_rest_pulls', 'dict_dump'): 9.249e-04,
+    ('github_rest_pulls', 'dict_load'): 8.415e-04,
+    ('github_rest_pulls', 'invalid_load'): 7.160e-06,
+    ('github_rest_pulls', 'json_dump'): 1.033e-03,
+    ('github_rest_pulls', 'json_load'): 1.831e-03,
+    ('github_rest_pulls', 'msgpack_dump'): 8.119e-04,
+    ('github_rest_pulls', 'msgpack_load'): 1.411e-03,
+    ('github_rest_repo', 'dict_dump'): 2.992e-05,
+    ('github_rest_repo', 'dict_load'): 3.132e-05,
+    ('github_rest_repo', 'invalid_load'): 9.609e-06,
+    ('github_rest_repo', 'json_dump'): 3.456e-05,
+    ('github_rest_repo', 'json_load'): 5.902e-05,
+    ('github_rest_repo', 'msgpack_dump'): 2.873e-05,
+    ('github_rest_repo', 'msgpack_load'): 4.601e-05,
+    ('github_webhooks_issues', 'dict_dump'): 1.531e-04,
+    ('github_webhooks_issues', 'dict_load'): 1.332e-04,
+    ('github_webhooks_issues', 'invalid_load'): 5.578e-06,
+    ('github_webhooks_issues', 'json_dump'): 3.968e-04,
+    ('github_webhooks_issues', 'json_load'): 3.860e-04,
+    ('github_webhooks_issues', 'msgpack_dump'): 3.452e-04,
+    ('github_webhooks_issues', 'msgpack_load'): 2.510e-04,
+    ('github_webhooks_pull_request', 'dict_dump'): 2.730e-04,
+    ('github_webhooks_pull_request', 'dict_load'): 2.470e-04,
+    ('github_webhooks_pull_request', 'invalid_load'): 9.830e-06,
+    ('github_webhooks_pull_request', 'json_dump'): 7.247e-04,
+    ('github_webhooks_pull_request', 'json_load'): 7.307e-04,
+    ('github_webhooks_pull_request', 'msgpack_dump'): 6.326e-04,
+    ('github_webhooks_pull_request', 'msgpack_load'): 4.641e-04,
+    ('github_webhooks_push', 'dict_dump'): 1.580e-05,
+    ('github_webhooks_push', 'dict_load'): 1.446e-05,
+    ('github_webhooks_push', 'invalid_load'): 2.514e-06,
+    ('github_webhooks_push', 'json_dump'): 1.956e-05,
+    ('github_webhooks_push', 'json_load'): 3.539e-05,
+    ('github_webhooks_push', 'msgpack_dump'): 1.565e-05,
+    ('github_webhooks_push', 'msgpack_load'): 2.567e-05,
+    ('listing_search', 'dict_dump'): 6.395e-04,
+    ('listing_search', 'dict_load'): 7.658e-04,
+    ('listing_search', 'invalid_load'): 2.653e-06,
+    ('listing_search', 'json_dump'): 7.106e-04,
+    ('listing_search', 'json_load'): 2.323e-03,
+    ('listing_search', 'msgpack_dump'): 6.199e-04,
+    ('listing_search', 'msgpack_load'): 1.459e-03,
+    ('openalex_works', 'dict_dump'): 2.160e-04,
+    ('openalex_works', 'dict_load'): 2.156e-04,
+    ('openalex_works', 'invalid_load'): 2.668e-05,
+    ('openalex_works', 'json_dump'): 2.026e-04,
+    ('openalex_works', 'json_load'): 4.926e-04,
+    ('openalex_works', 'msgpack_dump'): 1.953e-04,
+    ('openalex_works', 'msgpack_load'): 3.776e-04,
+    ('search_query_params', 'query_params'): 3.693e-05,
+    ('stripe', 'dict_dump'): 1.940e-04,
+    ('stripe', 'dict_load'): 1.435e-04,
+    ('stripe', 'invalid_load'): 8.731e-06,
+    ('stripe', 'json_dump'): 3.238e-04,
+    ('stripe', 'json_load'): 4.141e-04,
+    ('stripe', 'msgpack_dump'): 3.000e-04,
+    ('stripe', 'msgpack_load'): 2.480e-04,
+}
+
+
+def load_calls(sc: Scenario, counts: dict[tuple[str, str], int]) -> int:
+    return sum(
+        counts[(sc.name, op)] * len(sc.msgpack_docs if op == 'msgpack_load' else sc.docs)
+        for op in sc.ops
+        if op in LOAD_OPS
+    )
+
+
+def invalid_calls(sc: Scenario, counts: dict[tuple[str, str], int]) -> int:
+    calls = load_calls(sc, counts)
+    return max(1, round(INVALID_SHARE * calls)) if calls else 0
 
 
 def units(tier: str = 'coverage') -> list[Unit]:
@@ -170,14 +523,10 @@ def units(tier: str = 'coverage') -> list[Unit]:
     out = []
     for name in scenario_names('train'):
         sc = _scenario(name)
-        load_calls = 0
         for op in sc.ops:
-            count = COUNTS[(name, op)]
-            out.append(Unit(name, op, count))
-            if op in LOAD_OPS:
-                load_calls += count * len(sc.msgpack_docs if op == 'msgpack_load' else sc.docs)
-        if load_calls:
-            out.append(Unit(name, INVALID, max(1, round(INVALID_SHARE * load_calls))))
+            out.append(Unit(name, op, COUNTS[(name, op)]))
+        if calls := invalid_calls(sc, COUNTS):
+            out.append(Unit(name, INVALID, calls))
     for prefix, loops, min_tier in (('coverage', COVERAGE, 1), ('floor', FLOOR, 2)):
         if TIERS.index(tier) >= min_tier:
             out.extend(Unit(f'{prefix}:{c.name}', op, c.count) for c in loops for op in c.ops)
@@ -676,6 +1025,165 @@ def run_invalid(sc: Scenario, calls: int) -> None:
         raise AssertionError(f'{sc.name}: {path} mutation loaded successfully')
 
 
+# --- calibration ---
+
+TARGETS: dict[str, dict[str, float]] = {
+    'path': {'dict': 0.40, 'json': 0.40, 'msgpack': 0.20},
+    'direction': {'load': 0.50, 'dump': 0.50},
+    'group': {'flat': 0.65, 'tagged': 0.30, 'query': 0.05},
+}
+MIXES: dict[str, dict[str, dict[str, float]]] = {
+    'start': TARGETS,
+    'dict_heavy': {**TARGETS, 'path': {'dict': 0.60, 'json': 0.30, 'msgpack': 0.10}},
+    'codec_heavy': {**TARGETS, 'path': {'dict': 0.25, 'json': 0.50, 'msgpack': 0.25}},
+}
+
+
+def _scenario_units() -> list[tuple[str, str]]:
+    return [(n, op) for n in scenario_names('train') for op in _scenario(n).ops]
+
+
+def solve_counts(
+    costs: dict[tuple[str, str], float], targets: dict[str, dict[str, float]], budget: float
+) -> dict[tuple[str, str], int]:
+    """Repetitions per unit so that cost x count follows `targets`, `budget` being the total scenario mass."""
+    names = scenario_names('train')
+    per_group = {g: sum(_scenario(n).group == g for n in names) for g in targets['group']}
+    out = {}
+    for name, op in _scenario_units():
+        group = _scenario(name).group
+        share = targets['group'][group] / per_group[group]
+        if op != 'query_params':
+            path, direction = op.split('_')
+            share *= targets['path'][path] * targets['direction'][direction]
+        out[(name, op)] = max(1, round(share * budget / costs[(name, op)]))
+    return out
+
+
+def _strings(node: Any) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            yield k
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _strings(v)
+
+
+@functools.cache
+def _string_bytes(name: str, op: str) -> tuple[int, int]:
+    """(non-ASCII, all) UTF-8 bytes of keys and values in one pass; every op of a scenario reads the same documents."""
+    sc = _scenario(name)
+    docs = [json.loads(d) for d in sc.docs] + [dict(q) for q in sc.queries]
+    sizes = [len(s.encode()) for d in docs for s in _strings(d)]
+    ascii_sizes = [len(s) for d in docs for s in _strings(d) if s.isascii()]
+    return sum(sizes) - sum(ascii_sizes), sum(sizes)
+
+
+def non_ascii_weighted(counts: dict[tuple[str, str], int]) -> float:
+    non_ascii = total = 0
+    for (name, op), count in counts.items():
+        n, t = _string_bytes(name, op)
+        non_ascii += n * count
+        total += t * count
+    return non_ascii / total if total else 0.0
+
+
+def _loop_costs(costs: dict[tuple[str, str], float], tier: str) -> float:
+    loops = COVERAGE if tier == 'coverage' else FLOOR
+    return sum(costs.get((f'{tier}:{c.name}', op), 1.0) * c.count for c in loops for op in c.ops)
+
+
+def mix_report(counts: dict[tuple[str, str], int], costs: dict[tuple[str, str], float]) -> dict[str, float]:
+    """Realised shares by cost mass; path and direction exclude query, group excludes invalid and coverage."""
+    mass = {k: costs[k] * c for k, c in counts.items()}
+    path: dict[str, float] = dict.fromkeys(TARGETS['path'], 0.0)
+    direction: dict[str, float] = dict.fromkeys(TARGETS['direction'], 0.0)
+    group: dict[str, float] = dict.fromkeys(TARGETS['group'], 0.0)
+    invalid_mass = invalid_calls_total = load_calls_total = 0.0
+    for (name, op), m in mass.items():
+        group[_scenario(name).group] += m
+        if op != 'query_params':
+            p, d = op.split('_')
+            path[p] += m
+            direction[d] += m
+    for name in {n for n, _ in counts}:
+        sc = _scenario(name)
+        calls = invalid_calls(sc, counts)
+        invalid_calls_total += calls
+        load_calls_total += load_calls(sc, counts)
+        invalid_mass += calls * costs.get((name, INVALID), 1.0)
+    coverage_mass = _loop_costs(costs, 'coverage')
+    scenario_mass = sum(mass.values())
+    out: dict[str, float] = {}
+    for dim, shares in (('path', path), ('direction', direction), ('group', group)):
+        total = sum(shares.values())
+        out.update({f'{dim}.{k}': v / total for k, v in shares.items()})
+    out['coverage'] = coverage_mass / (scenario_mass + invalid_mass + coverage_mass)
+    out['invalid_load_calls'] = invalid_calls_total / load_calls_total if load_calls_total else 0.0
+    out['non_ascii_weighted'] = non_ascii_weighted(counts)
+    return out
+
+
+def _median_seconds(fn: Callable[[], Any], batch: float = 0.02, reps: int = 5) -> float:
+    fn()
+    t0 = _time.perf_counter()
+    fn()
+    k = max(1, math.ceil(batch / max(_time.perf_counter() - t0, 1e-9)))
+    times = []
+    for _ in range(reps):
+        t0 = _time.perf_counter()
+        for _ in range(k):
+            fn()
+        times.append((_time.perf_counter() - t0) / k)
+    return statistics.median(times)
+
+
+def _pass(fn: Callable[[Any], Any], inputs: list[Any]) -> None:
+    for x in inputs:
+        fn(x)
+
+
+def measure_wall_costs() -> dict[tuple[str, str], float]:
+    """Seconds per pass (per call for invalid_load, per loop call for coverage and floor loops)."""
+    costs: dict[tuple[str, str], float] = {}
+    for name in scenario_names('train'):
+        sc = _scenario(name)
+        for op in sc.ops:
+            inputs, fn = OPS_IMPL[op](sc)
+            costs[(name, op)] = _median_seconds(functools.partial(_pass, fn, inputs))
+        if any(op in LOAD_OPS for op in sc.ops):
+            n = len(mutations(sc))
+            costs[(name, INVALID)] = _median_seconds(functools.partial(run_invalid, sc, n)) / n
+    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR)):
+        for loop in loops:
+            for op in loop.ops:
+                u = Unit(f'{prefix}:{loop.name}', op, loop.count)
+                costs[(u.scenario, op)] = (
+                    _median_seconds(functools.partial(run_unit, u), batch=0.0, reps=3) / loop.count
+                )
+    return costs
+
+
+def _literal(name: str, table: dict[tuple[str, str], Any], fmt: str) -> str:
+    rows = ''.join(f'    {k!r}: {format(v, fmt)},\n' for k, v in sorted(table.items()))
+    return f'{name} = {{\n{rows}}}'
+
+
+def calibrate(mix: str, budget: float, costs: dict[tuple[str, str], float]) -> str:
+    counts = solve_counts(costs, MIXES[mix], budget)
+    report = mix_report(counts, costs)
+    lines = '\n'.join(f'{k}: {v:.4f}' for k, v in report.items())
+    return f'{_literal("COSTS", costs, ".3e")}\n\n{_literal("COUNTS", counts, "d")}\n\n{lines}'
+
+
+def _load_costs(path: str) -> dict[tuple[str, str], float]:
+    with open(path) as f:
+        return {tuple(k.split(' ', 1)): float(v) for k, v in json.load(f).items()}  # type: ignore[misc]
+
+
 # --- CLI ---
 
 
@@ -684,7 +1192,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--shard', default='0/1', metavar='i/n')
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--tier', choices=TIERS, help='default: $PGO_TIER, else coverage')
+    parser.add_argument('--calibrate', action='store_true', help='print COSTS, COUNTS and the realised mix')
+    parser.add_argument(
+        '--costs-from', default='wall', metavar='wall|FILE', help='wall, or a JSON {"scenario op": cost}'
+    )
+    parser.add_argument('--budget', type=float, default=30.0, help='scenario mass in single-process cost units')
+    parser.add_argument('--mix', choices=MIXES, default='start')
     args = parser.parse_args(argv)
+    if args.calibrate:
+        costs = measure_wall_costs() if args.costs_from == 'wall' else _load_costs(args.costs_from)
+        print(calibrate(args.mix, args.budget, costs))  # noqa: T201
+        return 0
     i, n = (int(x) for x in args.shard.split('/'))
     if not 0 <= i < n:
         parser.error('--shard must be i/n with 0 <= i < n')
