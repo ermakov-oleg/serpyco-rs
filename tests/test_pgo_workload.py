@@ -127,3 +127,21 @@ def test_coverage_mass_share(monkeypatch):
             sc = load_scenario(u.scenario)
             scenario += u.count * sum(_nodes(json.loads(d)) for d in sc.docs)
     assert coverage / (coverage + scenario) <= 0.03
+
+
+@pytest.mark.parametrize('exit_codes', [[0, 1], [0, 5]])
+def test_train_fails_when_a_shard_fails(monkeypatch, exit_codes):
+    from bench import pgo_train
+
+    codes = iter(exit_codes)
+
+    class FakeProc:
+        def __init__(self, *args, **kwargs):
+            self.code = next(codes)
+
+        def wait(self):
+            return self.code
+
+    monkeypatch.setenv('PGO_TRAIN_JOBS', '2')
+    monkeypatch.setattr(pgo_train.subprocess, 'Popen', FakeProc)
+    assert pgo_train.main() == 1
