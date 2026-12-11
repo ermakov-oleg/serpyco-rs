@@ -1,1 +1,26 @@
-{}
+{
+  "github_rest_issues.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "3d7aac800ed4979d6e8a1d4c116f74930d888f6b8c7b241a6e37428c06f08051"
+  },
+  "github_rest_pulls.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "e38b2604daca4e726422c8a78472fbe9c3cfd8794f57257ff43ad449fb122c76"
+  },
+  "github_rest_repo.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "737825050f6522431d50cbab88c6024571604ddcf88db643b2484cc4b1508877"
+  },
+  "holdout/github_rest_commits.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "b68a09d5e9acc2fd4f00bf42008ba9c8bf8f17af4dabf7b96f006ebb7e1ce7e0"
+  }
+}

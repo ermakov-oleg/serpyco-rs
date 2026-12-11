@@ -9,7 +9,12 @@ from serpyco_rs import MSGPACK, Serializer
 ALL_OPS = ('dict_load', 'dict_dump', 'json_load', 'json_dump', 'msgpack_load', 'msgpack_dump')
 
 # Name -> kind ('train' | 'dev' | 'final'); the single source of scenario names.
-SCENARIOS: dict[str, str] = {}
+SCENARIOS: dict[str, str] = {
+    'github_rest_issues': 'train',
+    'github_rest_pulls': 'train',
+    'github_rest_repo': 'train',
+    'github_rest_commits': 'dev',
+}
 
 
 class QueryDict(dict[str, list[str]]):
