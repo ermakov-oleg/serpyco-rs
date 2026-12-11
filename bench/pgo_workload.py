@@ -222,7 +222,7 @@ class CoverageLoop:
     """One serializer exercised over one `value` (valid for dump) with `count` passes per op.
 
     `items` is the item operations per call (default: len of a list/dict value); `expect_error` marks a load-only
-    loop whose payload `value` (a JSON-compatible object, not dumpable) must fail with `ValidationError` every call.
+    loop whose `value` must fail with `ValidationError` on every call, load and dump alike.
     """
 
     name: str
@@ -292,7 +292,9 @@ def _flat_struct(i: int) -> _FlatStruct:
 
 
 def _flat_dict(i: int) -> _FlatDict:
-    return _FlatDict(f'name-{i}', 20 + i, {'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']})
+    return _FlatDict(
+        f'name-{i}', 20 + i, {'department': 'Engineering', 'level': 'Senior', 'projects': ['Project A', 'Project B']}
+    )
 
 
 _STRINGS_50 = [f'string-number-{i}' for i in range(50)]
@@ -323,7 +325,7 @@ COVERAGE: list[CoverageLoop] = [
         lambda: Serializer(list[bytes]),
         [bytes(range(i, i + 64)) for i in range(50)],
         1000,
-        ops=_MSGPACK_ONLY,
+        ops=('dict_load', 'dict_dump', *_MSGPACK_ONLY),
     ),
     _loop(
         'any',
@@ -382,7 +384,7 @@ COVERAGE: list[CoverageLoop] = [
         lambda: Serializer(list[Never]),
         [0],
         10_000,
-        ops=LOAD_OPS,
+        ops=(*LOAD_OPS, 'dict_dump', 'json_dump', 'msgpack_dump'),
         items=1,
         expect_error=True,
     ),
@@ -418,7 +420,7 @@ FLOOR: list[CoverageLoop] = [
         {str(i): i for i in range(1000)},
         50,
     ),
-    _loop('tuple_dataclass', lambda: Serializer(_Tup), _Tup((123, 'foo', 1.5, True)), 50_000, items=1),
+    _loop('tuple_simple_types', lambda: Serializer(tuple[int, str, bool]), (123, 'foo', True), 50_000, items=1),
     _loop(
         'flatten_struct',
         lambda: Serializer(_FlatStruct),
@@ -429,7 +431,9 @@ FLOOR: list[CoverageLoop] = [
     _loop(
         'flatten_dict',
         lambda: Serializer(_FlatDict),
-        _FlatDict('Jane Smith', 25, {'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']}),
+        _FlatDict(
+            'Jane Smith', 25, {'department': 'Engineering', 'level': 'Senior', 'projects': ['Project A', 'Project B']}
+        ),
         50_000,
         items=1,
     ),
@@ -448,7 +452,7 @@ FLOOR: list[CoverageLoop] = [
         _FlatDictTD(
             name='Jane Smith',
             age=25,
-            metadata={'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']},
+            metadata={'department': 'Engineering', 'level': 'Senior', 'projects': ['Project A', 'Project B']},
         ),
         50_000,
         items=1,
@@ -468,7 +472,7 @@ def _find_loop(scenario: str) -> CoverageLoop:
 
 def _loop_payload(loop: CoverageLoop, ser: Serializer, op: str) -> Any:
     if loop.expect_error:
-        if op == 'dict_load':
+        if op.endswith('dump') or op == 'dict_load':
             return loop.value
         if op == 'json_load':
             return json.dumps(loop.value).encode()

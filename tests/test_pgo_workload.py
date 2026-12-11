@@ -1,5 +1,7 @@
+import importlib.util
 import itertools
 import json
+import sys
 
 import pytest
 from bench import pgo_workload
@@ -72,22 +74,29 @@ def test_tier_env_and_flag(monkeypatch, capsys):
 
 
 def test_coverage_loops_run():
-    for loop in (*COVERAGE, *FLOOR):
-        for op in loop.ops:
-            prefix = 'coverage' if loop in COVERAGE else 'floor'
+    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR)):
+        for loop, op in ((c, op) for c in loops for op in c.ops):
             run_unit(Unit(f'{prefix}:{loop.name}', op, 1))
 
 
-def test_never_loop_is_load_only_and_expects_errors():
+def test_never_loop_covers_load_and_dump_and_expects_errors():
     loop = next(c for c in COVERAGE if c.name == 'never')
     assert loop.expect_error
-    assert set(loop.ops) <= {'dict_load', 'json_load', 'msgpack_load'}
+    assert set(loop.ops) == set(pgo_workload.ALL_OPS)
 
 
 def test_coverage_loop_names_unique_and_deterministic():
-    names = [c.name for c in COVERAGE]
-    assert len(names) == len(set(names))
-    assert [c.value for c in COVERAGE] == [c.value for c in COVERAGE]
+    for loops in (COVERAGE, FLOOR):
+        names = [c.name for c in loops]
+        assert len(names) == len(set(names))
+    spec = importlib.util.spec_from_file_location('bench._pgo_workload_again', pgo_workload.__file__)
+    again = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = again  # dataclasses resolves annotations through sys.modules
+    try:
+        spec.loader.exec_module(again)
+    finally:
+        del sys.modules[spec.name]
+    assert [repr(c.value) for c in again.COVERAGE + again.FLOOR] == [repr(c.value) for c in COVERAGE + FLOOR]
 
 
 def _nodes(x):
@@ -98,13 +107,17 @@ def _nodes(x):
     return 1
 
 
+SCENARIO_PASSES = 500  # stand-in for the Task 13 calibration, which owns the real share bound
+
+
 def test_coverage_mass_share(monkeypatch):
     """Coverage share of estimated item operations, every cost stubbed at 1.0 per item operation.
 
     Item operations: coverage loop = items x count per op (as sized by the 50k-100k brief); scenario pass = JSON
-    nodes of its documents. Scenario counts are stubbed at 500 passes, a stand-in for the Task 13 calibration.
+    nodes of its documents. Scenario counts are stubbed at SCENARIO_PASSES.
+    A sanity check under that stub only; Task 13 owns the real bound with calibrated costs and counts.
     """
-    monkeypatch.setattr(pgo_workload, 'COUNTS', dict.fromkeys(pgo_workload.COUNTS, 500))
+    monkeypatch.setattr(pgo_workload, 'COUNTS', dict.fromkeys(pgo_workload.COUNTS, SCENARIO_PASSES))
     scenario = coverage = 0
     for u in units(tier='coverage'):
         if u.scenario.startswith('coverage:'):
