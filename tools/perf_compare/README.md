@@ -11,6 +11,9 @@ deps, git, tmux, rustup (+ `llvm-tools`), uv, Python and the CodSpeed runner (pi
 uses). `remote.sh` runs it automatically when it changed; it is idempotent. Note that
 `codspeed setup -m simulation` replaces the system valgrind with CodSpeed's fork.
 
+The system `python3` on the host must be >= 3.11 (`compare.py` imports `tomllib`); `prepare_host.sh` fails
+with a clear message otherwise (Ubuntu 22.04 ships 3.10, use 24.04 or newer).
+
 Select the host with `PERF_HOST=user@host` (or `--host`).
 
 ## Usage
@@ -21,6 +24,7 @@ just perf-compare                              # origin/master vs your working t
 just perf-compare --base pypi:<last tag>       # pre-release check against the published wheel
 just perf-compare --head ci:<gh-run-id>        # CI wheel (artifact wheels_ubuntu-latest_<python>)
 just perf-compare --fast -k 'codec and dump'   # plain --release build, pytest -k selection
+just perf-compare --base git:X --base-build fast --head git:X   # PGO vs non-PGO of the same commit
 just perf-compare --no-cache                   # ignore cached builds and measurements
 ```
 
@@ -39,8 +43,9 @@ that is the tolerance for both the base-vs-head delta and the Ir spread between 
 floor is a blind spot of about 12% on ~8K-Ir benchmarks, and a Ct-only change with flat Ir is hidden too.
 "Unstable" lists benches whose Ir spread between repetitions exceeds the tolerance (excluded from the
 table), "Added"/"Removed" are benches present on one side only. The header names both results directories.
-`--fast` builds without PGO, which is not what CI ships; treat small deltas with care. Each bench runs in
-its own process with 2 repetitions, so benches cannot influence each other and instability is visible.
+`--fast` (or `--base-build/--head-build fast` per side) builds without PGO, which is not what CI ships;
+treat small deltas with care. Each bench runs in its own process with 2 repetitions, so benches cannot
+influence each other and instability is visible.
 
 The HEAD bench suite runs against both builds, so an older base may lack what a bench uses. The base side
 tolerates that: modules that fail to import and benches that fail at run time are left out of base's results,
@@ -50,6 +55,16 @@ a top-level import of a missing name makes the whole module unavailable on base.
 always aborts the run.
 
 Cached wheels and results are keyed by commit, mode, Python, rustc, host fingerprint and bench content.
+
+## Fixed node matrix
+
+`--matrix FILE` (instead of `-k`/`--all`) measures exactly the listed pytest node ids: one per line, `#` starts a
+comment (at line start or after whitespace), a trailing ` nogeo` keeps the row in the report but out of the geomean. The report lists every row with
+all repetition Ir values (unstable rows are marked inline), then `geomean dIr` (stable geomean rows only, with
+the row count) and the `worst` geomean row. A node listed twice is an error. Through `just perf-compare` the
+local file is uploaded to the host with the run. Nodes absent from
+collection or any repetition are `MISSING`, rows whose repetitions disagree are `UNSTABLE`; either makes the
+exit code 3 (the report is still written). Without `--matrix`, benches marked `final_holdout` are deselected.
 
 ## Results on the host
 
