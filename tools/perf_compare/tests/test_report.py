@@ -1,6 +1,17 @@
+import math
+
 import pytest
 from callgrind_out import Counts
-from report import Header, Side, compare, render
+from report import (
+    Header,
+    MatrixRow,
+    Side,
+    compare,
+    matrix_compare,
+    parse_matrix,
+    render,
+    render_matrix,
+)
 
 
 def test_compare_sorts_by_ct_delta():
@@ -150,3 +161,55 @@ def test_render_prints_results_dirs():
     h.results = ('/w/results/k1', '/w/results/k2')
     cmp = compare(Side('base', [{'a': Counts(1, 1)}]), Side('head', [{'a': Counts(1, 1)}]))
     assert 'results: base /w/results/k1  head /w/results/k2' in render(cmp, h)
+
+
+def test_parse_matrix():
+    rows = parse_matrix('# c\nbench/a.py::t[x]\n\nbench/a.py::t[y] nogeo\n')
+    assert rows == [MatrixRow('bench/a.py::t[x]', True), MatrixRow('bench/a.py::t[y]', False)]
+
+
+def test_parse_matrix_inline_comment():
+    assert parse_matrix('a::t # why\n') == [MatrixRow('a::t', True)]
+
+
+def test_matrix_shows_rows_within_noise_and_per_rep_values():
+    base = Side('base', [{'a': Counts(1_000_000, 1)}, {'a': Counts(1_000_000, 1)}])
+    head = Side('head', [{'a': Counts(1_000_100, 1)}, {'a': Counts(1_000_100, 1)}])
+    res = matrix_compare(base, head, [MatrixRow('a', True)])
+    assert res.rows[0].base_ir == [1_000_000, 1_000_000]
+    assert res.rows[0].delta_ir_pct == pytest.approx(0.01)
+
+
+def test_matrix_geomean_skips_nogeo():
+    base = Side('base', [{'a': Counts(100, 1), 'b': Counts(100, 1), 'c': Counts(100, 1)}])
+    head = Side('head', [{'a': Counts(90, 1), 'b': Counts(110, 1), 'c': Counts(50, 1)}])
+    res = matrix_compare(base, head, [MatrixRow('a', True), MatrixRow('b', True), MatrixRow('c', False)])
+    assert res.geomean_ir_pct == pytest.approx((math.sqrt(0.9 * 1.1) - 1) * 100)
+    assert res.worst.node == 'b'
+    assert [r.node for r in res.rows] == ['a', 'b', 'c']
+
+
+def test_matrix_missing_and_unstable():
+    base = Side('base', [{'a': Counts(100_000, 1)}, {'a': Counts(102_000, 1)}])
+    head = Side('head', [{'a': Counts(100_000, 1)}, {'a': Counts(100_000, 1)}])
+    res = matrix_compare(base, head, [MatrixRow('a', True), MatrixRow('typo', True)])
+    assert res.missing == ['typo'] and res.unstable == ['a']
+    assert res.geomean_ir_pct is None and res.worst is None
+
+
+def test_matrix_missing_when_absent_from_one_rep():
+    base = Side('base', [{'a': Counts(100, 1)}, {}])
+    head = Side('head', [{'a': Counts(100, 1)}, {'a': Counts(100, 1)}])
+    assert matrix_compare(base, head, [MatrixRow('a', True)]).missing == ['a']
+
+
+def test_render_matrix():
+    base = Side('base', [{'a': Counts(100_000, 1), 'b': Counts(100_000, 1)}] * 2)
+    head = Side('head', [{'a': Counts(110_000, 1), 'b': Counts(100_000, 1)}] * 2)
+    res = matrix_compare(base, head, [MatrixRow('a', True), MatrixRow('b', False), MatrixRow('x', True)])
+    out = render_matrix(res, Header('b', 'h', 'PGO', '3.13', 'matrix:dev.txt', []))
+    assert 'selection: matrix:dev.txt' in out
+    assert 'Ir base [100,000 100,000]  Ir head [110,000 110,000]  dIr +10.00%' in out
+    assert 'geomean dIr: +10.00%' in out and 'worst: a +10.00%' in out
+    assert 'MISSING' in out and '  x' in out
+    assert out.index('\na ') < out.index('\nb ')

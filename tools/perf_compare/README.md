@@ -51,6 +51,14 @@ always aborts the run.
 
 Cached wheels and results are keyed by commit, mode, Python, rustc, host fingerprint and bench content.
 
+## Fixed node matrix
+
+`--matrix FILE` (instead of `-k`/`--all`) measures exactly the listed pytest node ids: one per line, `#` starts a
+comment, a trailing ` nogeo` keeps the row in the report but out of the geomean. The report lists every row with
+all repetition Ir values, then `geomean dIr` (stable geomean rows only) and the `worst` row. Nodes absent from
+collection or any repetition are `MISSING`, rows whose repetitions disagree are `UNSTABLE`; either makes the
+exit code 3 (the report is still written). Without `--matrix`, benches marked `final_holdout` are deselected.
+
 ## Results on the host
 
 Under `~/perfcmp/`: `runs/<run-id>/report.txt`, `logs/<run-id>/` (all step logs), and

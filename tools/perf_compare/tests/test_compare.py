@@ -4,6 +4,7 @@ from pathlib import Path
 import compare
 import envkey
 import pytest
+from report import MatrixResult
 
 
 def test_parse_source_kinds():
@@ -163,3 +164,61 @@ def test_measure_script_tolerance():
     assert '|| exit 1' in strict
     assert '|| echo "$id" >> "$2"' in tolerant and 'exit 1' not in tolerant
     assert tolerant.endswith('&& touch "$1"')
+
+
+def _ctx(tmp_path, *extra):
+    argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r', *extra]
+    return compare.Ctx(compare.parse_args(argv), 'r')
+
+
+def _collect_argv(monkeypatch, ctx, **kw):
+    seen = []
+
+    def fake_capture(cmd, log, **_):
+        seen.append(cmd)
+        return 'bench/a.py::t[x]\nbench/a.py::t[y]\n'
+
+    monkeypatch.setattr(compare, 'capture', fake_capture)
+    ids, _ = compare.collect_ids(ctx, 'head', Path('/v'), Path('/bw'), kw.pop('expr', None), **kw)
+    return seen[0], ids
+
+
+def test_default_collect_deselects_final_holdout(tmp_path, monkeypatch):
+    cmd, _ = _collect_argv(monkeypatch, _ctx(tmp_path), expr='codec')
+    assert cmd[cmd.index('-m', 3) + 1] == 'not final_holdout'
+    assert cmd[cmd.index('-k') + 1] == 'codec'
+
+
+def test_matrix_ids_bypass_k_and_marker_selection(tmp_path, monkeypatch):
+    cmd, ids = _collect_argv(monkeypatch, _ctx(tmp_path), expr=None, matrix=['bench/a.py::t[y]', 'bench/a.py::nope'])
+    assert '-k' not in cmd and '-m' not in cmd[3:]  # cmd[:3] is `python -m pytest`
+    assert ids == ['bench/a.py::t[y]']
+
+
+def test_matrix_changes_results_key():
+    sels = [compare.matrix_selection(['a', 'b']), compare.matrix_selection(['a', 'c'])]
+    keys = [envkey.results_key('i', 'f', 'b', s, 2) for s in sels]
+    assert keys[0] != keys[1]
+    assert sels[0].startswith('matrix:')
+
+
+def test_matrix_exit_code():
+    ok = MatrixResult([], [], [], None, None)
+    assert compare.matrix_exit_code(ok) == 0
+    assert compare.matrix_exit_code(MatrixResult([], ['a'], [], None, None)) == 3
+    assert compare.matrix_exit_code(MatrixResult([], [], ['a'], None, None)) == 3
+
+
+def test_main_exit_code_3_on_missing_matrix_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(compare, 'pipeline', lambda *_: ('report', 3))
+    argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
+    assert compare.main(argv) == 3
+    assert (tmp_path / 'runs' / 'r' / 'report.txt').read_text() == 'report'
+    assert (tmp_path / 'runs' / 'r' / 'exit_code').read_text().strip() == '3'
+
+
+@pytest.mark.parametrize('extra', [['-k', 'x'], ['--all']])
+def test_main_rejects_matrix_with_k_or_all(extra, tmp_path, no_subprocess, capsys):
+    argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
+    assert compare.main([*argv, '--matrix', 'm.txt', *extra]) == 2
+    assert 'error:' in capsys.readouterr().err

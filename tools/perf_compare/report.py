@@ -1,5 +1,6 @@
 """Compare two sets of callgrind counts and render a text report."""
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -81,16 +82,7 @@ def compare(base: Side, head: Side) -> Comparison:
 
 
 def render(cmp: Comparison, header: Header) -> str:
-    lines = [
-        f'base: {header.base}',
-        f'head: {header.head}',
-        f'python: {header.python}   selection: {header.selection}',
-    ]
-    if header.results:
-        lines.append(f'results: base {header.results[0]}  head {header.results[1]}')
-    if header.mode == 'non-PGO':
-        lines.append('mode: non-PGO (wheels built without profile-guided optimization)')
-    lines += [f'note: {n}' for n in header.notes]
+    lines = _header_lines(header)
     lines.append('')
     if not cmp.rows:
         lines.append('no comparable stable benchmarks')
@@ -122,6 +114,106 @@ def render(cmp: Comparison, header: Header) -> str:
         ('Added (head only)', cmp.added),
         ('Removed (base only)', cmp.removed),
     ):
+        if names:
+            lines += ['', f'{title}:'] + [f'  {n}' for n in names]
+    return '\n'.join(lines) + '\n'
+
+
+@dataclass(frozen=True)
+class MatrixRow:
+    node: str
+    geomean: bool
+
+
+@dataclass
+class MatrixLine:
+    node: str
+    base_ir: list[int]
+    head_ir: list[int]
+    delta_ir_pct: float
+    geomean: bool
+
+
+@dataclass
+class MatrixResult:
+    rows: list[MatrixLine]
+    missing: list[str]
+    unstable: list[str]
+    geomean_ir_pct: float | None
+    worst: MatrixLine | None
+
+
+def parse_matrix(text: str) -> list[MatrixRow]:
+    rows: list[MatrixRow] = []
+    for raw in text.splitlines():
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        node, _, flag = line.rpartition(' ')
+        if node and flag == 'nogeo':
+            rows.append(MatrixRow(node.strip(), False))
+        else:
+            rows.append(MatrixRow(line, True))
+    return rows
+
+
+def matrix_compare(base: Side, head: Side, matrix: list[MatrixRow]) -> MatrixResult:
+    if not base.counts or not head.counts:
+        raise ValueError('each side needs at least one repetition')
+    rows: list[MatrixLine] = []
+    missing: list[str] = []
+    unstable: list[str] = []
+    stable: list[MatrixLine] = []
+    for m in matrix:
+        if any(m.node not in rep for rep in (*base.counts, *head.counts)):
+            missing.append(m.node)
+            continue
+        b = [rep[m.node].ir for rep in base.counts]
+        h = [rep[m.node].ir for rep in head.counts]
+        line = MatrixLine(m.node, b, h, _pct(sum(b) / len(b), sum(h) / len(h)), m.geomean)
+        rows.append(line)
+        if _inconsistent(base, m.node) or _inconsistent(head, m.node):
+            unstable.append(m.node)  # noisy rows stay visible but do not feed the geomean
+        elif m.geomean:
+            stable.append(line)
+    geomean = None
+    if stable:
+        geomean = (math.exp(sum(math.log1p(r.delta_ir_pct / 100) for r in stable) / len(stable)) - 1) * 100
+    worst = max(stable, key=lambda r: r.delta_ir_pct, default=None)
+    return MatrixResult(rows, missing, unstable, geomean, worst)
+
+
+def _header_lines(header: Header) -> list[str]:
+    lines = [
+        f'base: {header.base}',
+        f'head: {header.head}',
+        f'python: {header.python}   selection: {header.selection}',
+    ]
+    if header.results:
+        lines.append(f'results: base {header.results[0]}  head {header.results[1]}')
+    if header.mode == 'non-PGO':
+        lines.append('mode: non-PGO (wheels built without profile-guided optimization)')
+    lines += [f'note: {n}' for n in header.notes]
+    return lines
+
+
+def render_matrix(res: MatrixResult, header: Header) -> str:
+    lines = _header_lines(header) + ['']
+    if res.rows:
+        width = max(len(r.node) for r in res.rows)
+        for r in res.rows:
+            base = ' '.join(f'{v:,}' for v in r.base_ir)
+            head = ' '.join(f'{v:,}' for v in r.head_ir)
+            flag = '' if r.geomean else '  (nogeo)'
+            lines.append(f'{r.node:<{width}}  Ir base [{base}]  Ir head [{head}]  dIr {r.delta_ir_pct:+.2f}%{flag}')
+        lines.append('')
+    if res.geomean_ir_pct is None:
+        lines.append('geomean dIr: n/a')
+    else:
+        lines.append(f'geomean dIr: {res.geomean_ir_pct:+.2f}%')
+    if res.worst:
+        lines.append(f'worst: {res.worst.node} {res.worst.delta_ir_pct:+.2f}%')
+    for title, names in (('MISSING (absent from some repetition)', res.missing), ('UNSTABLE', res.unstable)):
         if names:
             lines += ['', f'{title}:'] + [f'  {n}' for n in names]
     return '\n'.join(lines) + '\n'

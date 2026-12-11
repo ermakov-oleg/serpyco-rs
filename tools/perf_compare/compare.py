@@ -17,7 +17,7 @@ from typing import Literal
 
 import envkey
 from callgrind_out import parse_profile_dirs
-from report import Header, Side, compare, render
+from report import Header, MatrixResult, Side, compare, matrix_compare, parse_matrix, render, render_matrix
 
 
 COMPETITORS = ('mashumaro', 'msgspec', 'orjson', 'ormsgpack', 'pydantic', 'marshmallow')
@@ -47,6 +47,15 @@ def selection_expr(all_: bool, k: str | None) -> str | None:
     if all_:
         return k
     return f'({k}) and {default}' if k else default
+
+
+def matrix_selection(nodes: list[str]) -> str:
+    """Results-cache selection for a matrix run: a different node list must not reuse another run's results."""
+    return 'matrix:' + envkey.cache_key(*nodes)
+
+
+def matrix_exit_code(res: MatrixResult) -> int:
+    return 3 if res.missing or res.unstable else 0
 
 
 def cache_paths(workdir: Path, run_id: str, side: str, wheel_id: str, results_key: str, *, no_cache: bool):
@@ -239,15 +248,27 @@ def base_gaps_note(collection_errors: list[tuple[str, str]], failed: int, failed
 
 
 def collect_ids(
-    ctx: Ctx, side: str, venv: Path, bench_wt: Path, expr: str | None, *, tolerant: bool = False
+    ctx: Ctx,
+    side: str,
+    venv: Path,
+    bench_wt: Path,
+    expr: str | None,
+    *,
+    tolerant: bool = False,
+    matrix: list[str] | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
-    """Node ids and collection errors; `tolerant` keeps going past modules that fail to import."""
+    """Node ids and collection errors; `tolerant` keeps going past modules that fail to import.
+
+    With `matrix`, no -k/-m is applied and only the listed nodes that were collected are returned.
+    """
     cmd = [str(venv / 'bin/python'), '-m', 'pytest', 'bench', '--ignore=bench/compare/test_benchmarks.py']
     cmd += ['--collect-only', '-q', '-p', 'no:cacheprovider']
     if tolerant:
         cmd.append('--continue-on-collection-errors')
-    if expr:
-        cmd += ['-k', expr]
+    if matrix is None:
+        cmd += ['-m', 'not final_holdout']
+        if expr:
+            cmd += ['-k', expr]
     log = ctx.log(f'{side}-collect')
     try:
         out = capture(cmd, log, env=ctx.measure_env(), cwd=bench_wt, inherit=False)
@@ -256,6 +277,9 @@ def collect_ids(
             raise
         out = log.with_suffix('.out').read_text()  # nonzero exit is expected with collection errors
     ids = [line.strip() for line in out.splitlines() if '::' in line]
+    if matrix is not None:
+        wanted = set(matrix)
+        ids = [i for i in ids if i in wanted]
     if not ids:
         raise StepError(log)
     errors = parse_collection_errors(out)
@@ -329,7 +353,9 @@ def load_results(results: Path) -> list[dict]:
     return [parse_profile_dirs(sorted(r.glob('prof-*'))) for r in sorted(results.glob('rep*'))]
 
 
-def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr: str | None):
+def run_side(
+    ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr: str | None, matrix: list[str] | None = None
+):
     """Returns (per-rep counts, serpyco_rs identity info, results dir)."""
     a, side = ctx.args, plan.side
     wheel_dir, results = cache_paths(ctx.workdir, ctx.run_id, side, plan.wheel_id, plan.key, no_cache=a.no_cache)
@@ -349,7 +375,7 @@ def run_side(ctx: Ctx, plan: SidePlan, bench_wt: Path, *, fingerprint: str, expr
     venv = prepare_venv(ctx, side, plan.src, wheel_dir, bench_wt)
     info = verify_install(ctx, side, venv, bench_wt)
     tolerant = side == 'base'
-    ids, collection_errors = collect_ids(ctx, side, venv, bench_wt, expr, tolerant=tolerant)
+    ids, collection_errors = collect_ids(ctx, side, venv, bench_wt, expr, tolerant=tolerant, matrix=matrix)
     ctx.say(f'[{side}] measuring {len(ids)} benchmarks x {a.reps} reps')
 
     loaded: list[dict] = []
@@ -420,7 +446,8 @@ def head_reuses_base(plans: list[SidePlan], no_cache: bool) -> bool:
     return plans[0].key == plans[1].key and not no_cache
 
 
-def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
+def pipeline(ctx: Ctx, base: Source, head: Source) -> tuple[str, int]:
+    """Returns (report text, exit code)."""
     a = ctx.args
     found = shutil.which('codspeed')
     if not found:
@@ -435,6 +462,15 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
     ctx.say(f'bench suite from {bench_sha[:10]}')
     bench_wt = ensure_worktree(ctx, 'bench', bench_sha, ctx.log('bench-worktree'))
     expr = selection_expr(a.all, a.k)
+    matrix_rows = None
+    nodes = None
+    if a.matrix:
+        matrix_path = Path(a.matrix).expanduser()
+        matrix_rows = parse_matrix(matrix_path.read_text())
+        if not matrix_rows:
+            raise ValueError(f'matrix {matrix_path} is empty')
+        nodes = [r.node for r in matrix_rows]
+        expr = matrix_selection(nodes)  # only feeds the results key and header; collection ignores it
     fingerprint = host_fingerprint(ctx)
     rustc = rustc_id(ctx) if 'git' in (base.kind, head.kind) else ''
     bench_content = envkey.bench_content_id(lambda args: ctx.git('bench-content', args), bench_sha)
@@ -465,7 +501,7 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
             'base and head resolve to the same build and results: head reuses base, so a zero delta is trivial'
         )
         ctx.say(f'warning: {ctx.notes[-1]}')
-    results = [run_side(ctx, p, bench_wt, fingerprint=fingerprint, expr=expr) for p in plans]
+    results = [run_side(ctx, p, bench_wt, fingerprint=fingerprint, expr=expr, matrix=nodes) for p in plans]
     kinds = {p.src.kind for p in plans}
     if a.fast and kinds != {'git'}:
         ctx.notes.append('unequal pair: a --fast (non-PGO) build is compared with a published/CI wheel')
@@ -474,18 +510,22 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> str:
         head=describe(plans[1], a.fast, results[1][1]),
         mode='non-PGO' if a.fast and kinds == {'git'} else 'PGO',
         python=a.python,
-        selection=expr or 'all',
+        selection=f'matrix:{matrix_path.name}' if a.matrix else expr or 'all',
         notes=ctx.notes,
         results=None if a.no_cache else (str(results[0][2]), str(results[1][2])),
     )
-    cmp = compare(Side('base', results[0][0]), Side('head', results[1][0]))
+    base_side, head_side = Side('base', results[0][0]), Side('head', results[1][0])
+    cmp = compare(base_side, head_side) if matrix_rows is None else None
+    mres = matrix_compare(base_side, head_side, matrix_rows) if matrix_rows is not None else None
     gaps = results[0][1].get('gaps')
     if gaps:
         errors = [tuple(e) for e in gaps['collection_errors']]
         note = base_gaps_note(errors, gaps['failed'], gaps['failed_file'], gaps['log'])
         if note:
             header.notes.append(note)
-    return render(cmp, header)
+    if mres is not None:
+        return render_matrix(mres, header), matrix_exit_code(mres)
+    return render(cmp, header), 0
 
 
 def finish(rundir: Path, code: int, text: str | None = None) -> int:
@@ -509,6 +549,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument('--fast', action='store_true', help='plain --release build, no PGO')
     p.add_argument('--all', action='store_true', help='include competitor benchmarks')
     p.add_argument('-k', help='pytest -k expression selecting benchmarks')
+    p.add_argument(
+        '--matrix', metavar='FILE', help='fixed node list (one pytest node id per line, `nogeo` suffix); replaces -k'
+    )
     p.add_argument('--reps', type=int, default=2, help='repetitions per side (default: 2)')
     p.add_argument('--jobs', type=int, default=os.cpu_count() or 1, help='parallel measurement shards (default: cpus)')
     p.add_argument('--python', default='3.13', help='Python version for builds and benchmarks (default: 3.13)')
@@ -524,6 +567,9 @@ def main(argv: list[str]) -> int:
     rundir = ctx.workdir / 'runs' / ctx.run_id
     rundir.mkdir(parents=True, exist_ok=True)
     ctx.logs.mkdir(parents=True, exist_ok=True)
+    if a.matrix and (a.k or a.all):
+        sys.stderr.write('error: --matrix cannot be combined with -k or --all\n')
+        return finish(rundir, 2)
     with (ctx.workdir / '.lock').open('w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -534,7 +580,7 @@ def main(argv: list[str]) -> int:
             (rundir / stale).unlink(missing_ok=True)
         try:
             base, head = validate(a)
-            text = pipeline(ctx, base, head)
+            text, code = pipeline(ctx, base, head)
         except StepError as e:
             sys.stderr.write(f'error: {e} (log: {e.log})\n')
             return finish(rundir, 1)
@@ -545,7 +591,7 @@ def main(argv: list[str]) -> int:
             if a.no_cache:
                 shutil.rmtree(rundir / 'work', ignore_errors=True)
     sys.stdout.write(text)
-    return finish(rundir, 0, text)
+    return finish(rundir, code, text)
 
 
 if __name__ == '__main__':
