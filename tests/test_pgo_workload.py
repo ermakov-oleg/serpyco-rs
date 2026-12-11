@@ -98,10 +98,31 @@ def test_coverage_loop_names_unique_and_deterministic():
     assert [repr(c.value) for c in again.COVERAGE + again.FLOOR] == [repr(c.value) for c in COVERAGE + FLOOR]
 
 
-def test_coverage_mass_share():
-    """Coverage-loop share of the frozen training mass (cost x count, wall-time costs)."""
+def test_solve_counts_hits_targets():
+    names = [(n, op) for n in scenario_names('train') for op in load_scenario(n).ops]
+    costs = dict.fromkeys(names, 1.0)
+    counts = pgo_workload.solve_counts(costs, pgo_workload.TARGETS, 10_000.0)
+    assert set(counts) == set(names)
+    assert all(c >= 1 for c in counts.values())
+    report = pgo_workload.mix_report(counts, costs)
+    for dim, shares in pgo_workload.TARGETS.items():
+        for key, want in shares.items():
+            assert abs(report[f'{dim}.{key}'] - want) <= 0.02, (dim, key, report)
+
+
+def test_mix_report_non_ascii_weighted(monkeypatch):
+    sizes = {('a', 'x'): (10, 100), ('b', 'y'): (0, 100)}
+    monkeypatch.setattr(pgo_workload, '_string_bytes', lambda name, op: sizes[(name, op)])
+    assert pgo_workload.non_ascii_weighted({('a', 'x'): 2, ('b', 'y'): 1}) == 20 / 300
+
+
+def test_frozen_tables_match_the_start_mix():
     report = pgo_workload.mix_report(pgo_workload.COUNTS, pgo_workload.COSTS)
-    assert 0.01 <= report['coverage'] <= 0.03
+    assert 0.01 <= report['coverage'] <= 0.02
+    assert report['non_ascii_weighted'] >= 0.10
+    for dim, shares in pgo_workload.TARGETS.items():
+        for key, want in shares.items():
+            assert abs(report[f'{dim}.{key}'] - want) <= 0.02, (dim, key, report)
 
 
 @pytest.mark.parametrize('exit_codes', [[0, 1], [0, 5]])

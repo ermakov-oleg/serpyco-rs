@@ -163,63 +163,63 @@ def _scenario_ops(name: str) -> tuple[str, ...]:
 # Frozen by `python -m bench.pgo_workload --calibrate --costs-from wall --budget 30` (mix `start`).
 # Repetitions of a full pass over a unit's inputs.
 COUNTS: dict[tuple[str, str], int] = {
-    ('adaptive_cards', 'dict_dump'): 2723,
-    ('adaptive_cards', 'dict_load'): 2838,
+    ('adaptive_cards', 'dict_dump'): 2724,
+    ('adaptive_cards', 'dict_load'): 2837,
     ('adaptive_cards', 'json_dump'): 1951,
-    ('adaptive_cards', 'json_load'): 1955,
+    ('adaptive_cards', 'json_load'): 1956,
     ('adaptive_cards', 'msgpack_dump'): 1007,
-    ('adaptive_cards', 'msgpack_load'): 1315,
-    ('github_rest_issues', 'dict_dump'): 2059,
-    ('github_rest_issues', 'dict_load'): 2681,
-    ('github_rest_issues', 'json_dump'): 2007,
-    ('github_rest_issues', 'json_load'): 1151,
-    ('github_rest_issues', 'msgpack_dump'): 1161,
-    ('github_rest_issues', 'msgpack_load'): 772,
-    ('github_rest_pulls', 'dict_dump'): 703,
-    ('github_rest_pulls', 'dict_load'): 772,
-    ('github_rest_pulls', 'json_dump'): 629,
-    ('github_rest_pulls', 'json_load'): 355,
-    ('github_rest_pulls', 'msgpack_dump'): 400,
-    ('github_rest_pulls', 'msgpack_load'): 230,
-    ('github_rest_repo', 'dict_dump'): 21725,
-    ('github_rest_repo', 'dict_load'): 20752,
-    ('github_rest_repo', 'json_dump'): 18809,
-    ('github_rest_repo', 'json_load'): 11013,
-    ('github_rest_repo', 'msgpack_dump'): 11311,
-    ('github_rest_repo', 'msgpack_load'): 7064,
+    ('adaptive_cards', 'msgpack_load'): 1316,
+    ('github_rest_issues', 'dict_dump'): 1545,
+    ('github_rest_issues', 'dict_load'): 2010,
+    ('github_rest_issues', 'json_dump'): 1505,
+    ('github_rest_issues', 'json_load'): 863,
+    ('github_rest_issues', 'msgpack_dump'): 871,
+    ('github_rest_issues', 'msgpack_load'): 579,
+    ('github_rest_pulls', 'dict_dump'): 527,
+    ('github_rest_pulls', 'dict_load'): 579,
+    ('github_rest_pulls', 'json_dump'): 472,
+    ('github_rest_pulls', 'json_load'): 266,
+    ('github_rest_pulls', 'msgpack_dump'): 300,
+    ('github_rest_pulls', 'msgpack_load'): 173,
+    ('github_rest_repo', 'dict_dump'): 16293,
+    ('github_rest_repo', 'dict_load'): 15565,
+    ('github_rest_repo', 'json_dump'): 14106,
+    ('github_rest_repo', 'json_load'): 8260,
+    ('github_rest_repo', 'msgpack_dump'): 8484,
+    ('github_rest_repo', 'msgpack_load'): 5298,
     ('github_webhooks_issues', 'dict_dump'): 2939,
     ('github_webhooks_issues', 'dict_load'): 3378,
     ('github_webhooks_issues', 'json_dump'): 1134,
     ('github_webhooks_issues', 'json_load'): 1166,
     ('github_webhooks_issues', 'msgpack_dump'): 652,
     ('github_webhooks_issues', 'msgpack_load'): 896,
-    ('github_webhooks_pull_request', 'dict_dump'): 1649,
+    ('github_webhooks_pull_request', 'dict_dump'): 1648,
     ('github_webhooks_pull_request', 'dict_load'): 1822,
     ('github_webhooks_pull_request', 'json_dump'): 621,
     ('github_webhooks_pull_request', 'json_load'): 616,
     ('github_webhooks_pull_request', 'msgpack_dump'): 356,
     ('github_webhooks_pull_request', 'msgpack_load'): 485,
-    ('github_webhooks_push', 'dict_dump'): 41147,
-    ('github_webhooks_push', 'dict_load'): 44962,
-    ('github_webhooks_push', 'json_dump'): 33223,
-    ('github_webhooks_push', 'json_load'): 18368,
-    ('github_webhooks_push', 'msgpack_dump'): 20766,
-    ('github_webhooks_push', 'msgpack_load'): 12661,
-    ('listing_search', 'dict_dump'): 1016,
-    ('listing_search', 'dict_load'): 849,
-    ('listing_search', 'json_dump'): 915,
-    ('listing_search', 'json_load'): 280,
-    ('listing_search', 'msgpack_dump'): 524,
-    ('listing_search', 'msgpack_load'): 223,
-    ('openalex_works', 'dict_dump'): 3010,
-    ('openalex_works', 'dict_load'): 3015,
-    ('openalex_works', 'json_dump'): 3209,
-    ('openalex_works', 'json_load'): 1320,
-    ('openalex_works', 'msgpack_dump'): 1665,
-    ('openalex_works', 'msgpack_load'): 861,
-    ('search_query_params', 'query_params'): 40619,
-    ('stripe', 'dict_dump'): 2319,
-    ('stripe', 'dict_load'): 3135,
+    ('github_webhooks_push', 'dict_dump'): 30854,
+    ('github_webhooks_push', 'dict_load'): 33714,
+    ('github_webhooks_push', 'json_dump'): 24923,
+    ('github_webhooks_push', 'json_load'): 13775,
+    ('github_webhooks_push', 'msgpack_dump'): 15575,
+    ('github_webhooks_push', 'msgpack_load'): 9496,
+    ('listing_search', 'dict_dump'): 1906,
+    ('listing_search', 'dict_load'): 1591,
+    ('listing_search', 'json_dump'): 1715,
+    ('listing_search', 'json_load'): 525,
+    ('listing_search', 'msgpack_dump'): 983,
+    ('listing_search', 'msgpack_load'): 418,
+    ('openalex_works', 'dict_dump'): 3385,
+    ('openalex_works', 'dict_load'): 3392,
+    ('openalex_works', 'json_dump'): 3609,
+    ('openalex_works', 'json_load'): 1484,
+    ('openalex_works', 'msgpack_dump'): 1872,
+    ('openalex_works', 'msgpack_load'): 968,
+    ('search_query_params', 'query_params'): 40617,
+    ('stripe', 'dict_dump'): 2320,
+    ('stripe', 'dict_load'): 3136,
     ('stripe', 'json_dump'): 1390,
     ('stripe', 'json_load'): 1087,
     ('stripe', 'msgpack_dump'): 750,
@@ -1039,6 +1039,10 @@ MIXES: dict[str, dict[str, dict[str, float]]] = {
 }
 
 
+# Within-group mass weights (default 1.0); the non-ASCII sources are raised to reach the text target.
+SCENARIO_WEIGHTS: dict[str, float] = {'listing_search': 2.5, 'openalex_works': 1.5}
+
+
 def _scenario_units() -> list[tuple[str, str]]:
     return [(n, op) for n in scenario_names('train') for op in _scenario(n).ops]
 
@@ -1048,11 +1052,13 @@ def solve_counts(
 ) -> dict[tuple[str, str], int]:
     """Repetitions per unit so that cost x count follows `targets`, `budget` being the total scenario mass."""
     names = scenario_names('train')
-    per_group = {g: sum(_scenario(n).group == g for n in names) for g in targets['group']}
+    per_group = {
+        g: sum(SCENARIO_WEIGHTS.get(n, 1.0) for n in names if _scenario(n).group == g) for g in targets['group']
+    }
     out = {}
     for name, op in _scenario_units():
         group = _scenario(name).group
-        share = targets['group'][group] / per_group[group]
+        share = targets['group'][group] * SCENARIO_WEIGHTS.get(name, 1.0) / per_group[group]
         if op != 'query_params':
             path, direction = op.split('_')
             share *= targets['path'][path] * targets['direction'][direction]
