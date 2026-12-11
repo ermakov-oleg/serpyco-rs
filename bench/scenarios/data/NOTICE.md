@@ -146,3 +146,32 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 <!-- end stripe -->
+
+<!-- begin openalex -->
+## OpenAlex works
+
+Files: `openalex_works.jsonl.gz`, `holdout/openalex_ru.jsonl.gz`.
+
+Source: https://api.openalex.org/works, queried on 2026-12-11. Licence: CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/.
+OpenAlex is a live API without revisions; the committed files are the snapshot, a re-run may return other works.
+
+Queries:
+- `openalex_works.jsonl.gz`: https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=4; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=4 (snapshot 2026-12-11)
+- `holdout/openalex_ru.jsonl.gz`: https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=10 (snapshot 2026-12-11)
+
+Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
+unchanged, re-serialized compact with raw UTF-8.
+<!-- end openalex -->
+
+<!-- begin wikidata -->
+## Wikidata entities
+
+Files: `holdout/wikidata_entities.jsonl.gz`.
+
+Source: https://www.wikidata.org/wiki/Special:EntityData/<QID>.json?revision=<REVID>. Licence: CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/.
+Pinned revisions: Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193.
+
+Modifications: labels, descriptions and aliases limited to 36 languages, sitelinks to
+16 sites, claims capped per datatype and to one statement and one reference per property
+(values untouched); re-serialized compact with raw UTF-8.
+<!-- end wikidata -->

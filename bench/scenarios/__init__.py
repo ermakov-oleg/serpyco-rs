@@ -24,6 +24,9 @@ SCENARIOS: dict[str, str] = {
     'adaptive_cards_dev': 'dev',
     'stripe': 'train',
     'stripe_dev': 'dev',
+    'openalex_works': 'train',
+    'openalex_ru': 'final',
+    'wikidata_entities': 'final',
 }
 
 

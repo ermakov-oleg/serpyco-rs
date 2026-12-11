@@ -286,7 +286,8 @@ Modifications: trimmed to example items, re-serialized compact.
 
 
 def fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url) as resp:
+    request = urllib.request.Request(url, headers={'User-Agent': 'serpyco-rs-bench-vendor'})
+    with urllib.request.urlopen(request) as resp:
         return resp.read()
 
 
@@ -502,11 +503,206 @@ bare fixtures and as one-item list envelopes. Re-serialized compact.
     )
 
 
+OPENALEX_API = 'https://api.openalex.org/works'
+OPENALEX_SNAPSHOT = '2026-12-11'
+# The API is live with no revisions: a re-run may return other works, so the committed files are the snapshot.
+OPENALEX_QUERIES = {
+    'openalex_works.jsonl.gz': [
+        'filter=language:ja,publication_year:2024&per_page=4',
+        'filter=language:zh,publication_year:2024&per_page=4',
+    ],
+    'holdout/openalex_ru.jsonl.gz': ['filter=language:ru,publication_year:2024&per_page=10'],
+}
+
+WIKIDATA_URL = 'https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev}'
+WIKIDATA_REVISIONS = {
+    'Q7243': 2578454846,
+    'Q991': 2580219843,
+    'Q7200': 2575163017,
+    'Q656': 2575795359,
+    'Q2280': 2578506802,
+    'Q1524': 2579250469,
+    'Q170591': 2568326193,
+}
+WIKIDATA_LANGUAGES = [
+    'en',
+    'fr',
+    'it',
+    'es',
+    'ru',
+    'ar',
+    'ba',
+    'be',
+    'bg',
+    'cs',
+    'de',
+    'el',
+    'fa',
+    'he',
+    'hi',
+    'hy',
+    'ja',
+    'ka',
+    'kk',
+    'ko',
+    'ky',
+    'mk',
+    'mn',
+    'os',
+    'pl',
+    'sah',
+    'sr',
+    'tg',
+    'tr',
+    'tt',
+    'uk',
+    'vi',
+    'zh',
+    'ce',
+    'be-tarask',
+    'cv',
+]
+WIKIDATA_SITES = [
+    'bewiki',
+    'commonswiki',
+    'dewiki',
+    'elwiki',
+    'enwiki',
+    'frwiki',
+    'hewiki',
+    'jawiki',
+    'kkwiki',
+    'kowiki',
+    'ruwiki',
+    'ruwikiquote',
+    'ruwikisource',
+    'ttwiki',
+    'ukwiki',
+    'zhwiki',
+]
+WIKIDATA_MAX_STATEMENTS_PER_PROPERTY = 1
+WIKIDATA_MAX_REFERENCES = 1
+# Per-datatype property caps; datatypes not listed (time, quantity, monolingualtext, globe-coordinate) are kept whole.
+WIKIDATA_MAX_PROPERTIES = {'external-id': 4, 'wikibase-item': 30, 'string': 4, 'url': 3, 'commonsMedia': 3}
+
+CC0_NOTE = 'Licence: CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/.'
+
+
+def has_non_ascii(text: str | None) -> bool:
+    return any(ord(ch) > 127 for ch in text or '')
+
+
+def vendor_openalex() -> None:
+    entries = {}
+    refs = []
+    for rel, queries in OPENALEX_QUERIES.items():
+        docs = []
+        for query in queries:
+            url = f'{OPENALEX_API}?{query}'
+            doc = json.loads(fetch(url))
+            doc['results'] = [w for w in doc['results'] if has_non_ascii(w['title'])]
+            docs.append(compact(doc))
+        raw = write_jsonl(rel, docs)
+        print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+        upstream_ref = f'{"; ".join(f"{OPENALEX_API}?{q}" for q in queries)} (snapshot {OPENALEX_SNAPSHOT})'
+        refs.append((rel, upstream_ref))
+        entries[rel] = {
+            'source': 'OpenAlex API /works',
+            'upstream_ref': upstream_ref,
+            'licence': 'CC0-1.0',
+            'sha256': hashlib.sha256(raw).hexdigest(),
+        }
+    update_manifest(entries)
+    update_notice(
+        'openalex',
+        f"""## OpenAlex works
+
+Files: {', '.join(f'`{rel}`' for rel in OPENALEX_QUERIES)}.
+
+Source: https://api.openalex.org/works, queried on {OPENALEX_SNAPSHOT}. {CC0_NOTE}
+OpenAlex is a live API without revisions; the committed files are the snapshot, a re-run may return other works.
+
+Queries:
+{chr(10).join(f'- `{rel}`: {ref}' for rel, ref in refs)}
+
+Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
+unchanged, re-serialized compact with raw UTF-8.""",
+    )
+
+
+def wikidata_trim(entity: dict[str, Any]) -> None:
+    entity['labels'] = {k: v for k, v in entity['labels'].items() if k in WIKIDATA_LANGUAGES}
+    entity['descriptions'] = {k: v for k, v in entity['descriptions'].items() if k in WIKIDATA_LANGUAGES}
+    entity['aliases'] = {k: v for k, v in entity['aliases'].items() if k in WIKIDATA_LANGUAGES}
+    entity['sitelinks'] = {k: v for k, v in entity['sitelinks'].items() if k in WIKIDATA_SITES}
+
+    def has_unknown_snak(stmt: dict[str, Any]) -> bool:
+        snaks = [stmt['mainsnak'], *(sn for v in stmt.get('qualifiers', {}).values() for sn in v)]
+        return any(sn['snaktype'] != 'value' for sn in snaks)
+
+    claims: dict[str, Any] = {}
+    seen: dict[str, int] = {}
+    for pid, stmts in entity['claims'].items():
+        datatype = stmts[0]['mainsnak']['datatype']
+        seen[datatype] = seen.get(datatype, 0) + 1
+        if seen[datatype] > WIKIDATA_MAX_PROPERTIES.get(datatype, 10**9):
+            continue
+        kept = stmts[:WIKIDATA_MAX_STATEMENTS_PER_PROPERTY]
+        # Also keep one statement with a somevalue/novalue snak, so every snak kind stays covered.
+        if not any(map(has_unknown_snak, kept)):
+            kept += [s for s in stmts if has_unknown_snak(s)][:1]
+        for s in kept:
+            if 'references' in s:
+                s['references'] = s['references'][:WIKIDATA_MAX_REFERENCES]
+        claims[pid] = kept
+    entity['claims'] = claims
+
+
+def vendor_wikidata() -> None:
+    docs = []
+    for qid, rev in WIKIDATA_REVISIONS.items():
+        doc = json.loads(fetch(WIKIDATA_URL.format(qid=qid, rev=rev)))
+        for entity in doc['entities'].values():
+            if entity['lastrevid'] != rev:
+                raise RuntimeError(f'{qid}: got revision {entity["lastrevid"]}, pinned {rev}')
+            wikidata_trim(entity)
+        docs.append(compact(doc))
+    rel = 'holdout/wikidata_entities.jsonl.gz'
+    raw = write_jsonl(rel, docs)
+    print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+    revisions = ', '.join(f'{q}@{r}' for q, r in WIKIDATA_REVISIONS.items())
+    update_manifest(
+        {
+            rel: {
+                'source': 'Wikidata Special:EntityData',
+                'upstream_ref': f'{WIKIDATA_URL} with {revisions}',
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'wikidata',
+        f"""## Wikidata entities
+
+Files: `{rel}`.
+
+Source: https://www.wikidata.org/wiki/Special:EntityData/<QID>.json?revision=<REVID>. {CC0_NOTE}
+Pinned revisions: {revisions}.
+
+Modifications: labels, descriptions and aliases limited to {len(WIKIDATA_LANGUAGES)} languages, sitelinks to
+{len(WIKIDATA_SITES)} sites, claims capped per datatype and to one statement and one reference per property
+(values untouched); re-serialized compact with raw UTF-8.""",
+    )
+
+
 SOURCES: dict[str, Callable[[], None]] = {
     'github_rest': vendor_github_rest,
     'webhooks': vendor_github_webhooks,
     'adaptive_cards': vendor_adaptive_cards,
     'stripe': vendor_stripe,
+    'openalex': vendor_openalex,
+    'wikidata': vendor_wikidata,
 }
 
 

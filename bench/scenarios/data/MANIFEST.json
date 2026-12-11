@@ -53,11 +53,29 @@
     "licence": "MIT",
     "sha256": "b68a09d5e9acc2fd4f00bf42008ba9c8bf8f17af4dabf7b96f006ebb7e1ce7e0"
   },
+  "holdout/openalex_ru.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=10 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "c735032b234784881dc19c1add070e3fe259485b26de3f1837a83ae5364869a5"
+  },
   "holdout/stripe_dev.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",
     "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
     "licence": "MIT",
     "sha256": "8a82ed52e241da0ab205080150559c13dd66db171a0dc6fb3a93f5084cc47741"
+  },
+  "holdout/wikidata_entities.jsonl.gz": {
+    "source": "Wikidata Special:EntityData",
+    "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193",
+    "licence": "CC0-1.0",
+    "sha256": "26b5aac174981e140bfe319951e85d1ca95aa881606647b4ec9a16bf831d5d1d"
+  },
+  "openalex_works.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=4; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=4 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "d7d9ce3bc9bd174e204e25948db98a3a231bbbc03b738424ae3b848bd72e708a"
   },
   "stripe.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",
