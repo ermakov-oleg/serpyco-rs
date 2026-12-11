@@ -11,6 +11,9 @@ deps, git, tmux, rustup (+ `llvm-tools`), uv, Python and the CodSpeed runner (pi
 uses). `remote.sh` runs it automatically when it changed; it is idempotent. Note that
 `codspeed setup -m simulation` replaces the system valgrind with CodSpeed's fork.
 
+The system `python3` on the host must be >= 3.11 (`compare.py` imports `tomllib`); `prepare_host.sh` fails
+with a clear message otherwise (Ubuntu 22.04 ships 3.10, use 24.04 or newer).
+
 Select the host with `PERF_HOST=user@host` (or `--host`).
 
 ## Usage
@@ -56,8 +59,10 @@ Cached wheels and results are keyed by commit, mode, Python, rustc, host fingerp
 ## Fixed node matrix
 
 `--matrix FILE` (instead of `-k`/`--all`) measures exactly the listed pytest node ids: one per line, `#` starts a
-comment, a trailing ` nogeo` keeps the row in the report but out of the geomean. The report lists every row with
-all repetition Ir values, then `geomean dIr` (stable geomean rows only) and the `worst` row. Nodes absent from
+comment (at line start or after whitespace), a trailing ` nogeo` keeps the row in the report but out of the geomean. The report lists every row with
+all repetition Ir values (unstable rows are marked inline), then `geomean dIr` (stable geomean rows only, with
+the row count) and the `worst` geomean row. A node listed twice is an error. Through `just perf-compare` the
+local file is uploaded to the host with the run. Nodes absent from
 collection or any repetition are `MISSING`, rows whose repetitions disagree are `UNSTABLE`; either makes the
 exit code 3 (the report is still written). Without `--matrix`, benches marked `final_holdout` are deselected.
 

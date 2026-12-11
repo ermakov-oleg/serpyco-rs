@@ -1,6 +1,7 @@
 """Compare two sets of callgrind counts and render a text report."""
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -141,19 +142,25 @@ class MatrixResult:
     unstable: list[str]
     geomean_ir_pct: float | None
     worst: MatrixLine | None
+    geomean_rows: int = 0
+
+
+_COMMENT = re.compile(r'(^|\s)#')  # a `#` inside a node id (no preceding whitespace) is not a comment
 
 
 def parse_matrix(text: str) -> list[MatrixRow]:
     rows: list[MatrixRow] = []
+    seen: set[str] = set()
     for raw in text.splitlines():
-        line = raw.split('#', 1)[0].strip()
+        line = _COMMENT.split(raw, maxsplit=1)[0].strip()
         if not line:
             continue
         node, _, flag = line.rpartition(' ')
-        if node and flag == 'nogeo':
-            rows.append(MatrixRow(node.strip(), False))
-        else:
-            rows.append(MatrixRow(line, True))
+        row = MatrixRow(node.strip(), False) if node and flag == 'nogeo' else MatrixRow(line, True)
+        if row.node in seen:
+            raise ValueError(f'matrix lists {row.node} more than once')
+        seen.add(row.node)
+        rows.append(row)
     return rows
 
 
@@ -180,7 +187,7 @@ def matrix_compare(base: Side, head: Side, matrix: list[MatrixRow]) -> MatrixRes
     if stable:
         geomean = (math.exp(sum(math.log1p(r.delta_ir_pct / 100) for r in stable) / len(stable)) - 1) * 100
     worst = max(stable, key=lambda r: r.delta_ir_pct, default=None)
-    return MatrixResult(rows, missing, unstable, geomean, worst)
+    return MatrixResult(rows, missing, unstable, geomean, worst, len(stable))
 
 
 def _header_lines(header: Header) -> list[str]:
@@ -201,20 +208,21 @@ def _header_lines(header: Header) -> list[str]:
 
 def render_matrix(res: MatrixResult, header: Header) -> str:
     lines = _header_lines(header) + ['']
+    unstable = set(res.unstable)
     if res.rows:
         width = max(len(r.node) for r in res.rows)
         for r in res.rows:
             base = ' '.join(f'{v:,}' for v in r.base_ir)
             head = ' '.join(f'{v:,}' for v in r.head_ir)
-            flag = '' if r.geomean else '  (nogeo)'
+            flag = ('' if r.geomean else '  (nogeo)') + ('  (unstable)' if r.node in unstable else '')
             lines.append(f'{r.node:<{width}}  Ir base [{base}]  Ir head [{head}]  dIr {r.delta_ir_pct:+.2f}%{flag}')
         lines.append('')
     if res.geomean_ir_pct is None:
         lines.append('geomean dIr: n/a')
     else:
-        lines.append(f'geomean dIr: {res.geomean_ir_pct:+.2f}%')
+        lines.append(f'geomean dIr: {res.geomean_ir_pct:+.2f}% over {res.geomean_rows} of {len(res.rows)} rows')
     if res.worst:
-        lines.append(f'worst: {res.worst.node} {res.worst.delta_ir_pct:+.2f}%')
+        lines.append(f'worst (geomean rows): {res.worst.node} {res.worst.delta_ir_pct:+.2f}%')
     for title, names in (('MISSING (absent from some repetition)', res.missing), ('UNSTABLE', res.unstable)):
         if names:
             lines += ['', f'{title}:'] + [f'  {n}' for n in names]

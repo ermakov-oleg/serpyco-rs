@@ -3,14 +3,17 @@
 # SC2329: on_int is invoked by trap.
 # shellcheck disable=SC2029,SC2016,SC2329
 # Run tools/perf_compare/compare.py on an x86 Linux host over ssh and print its report.
-# Usage: remote.sh [--host USER@HOST] [--base SRC] [--head SRC] [--bench-ref REF] [--python VER] [compare.py options...]
+# Usage: remote.sh [--host USER@HOST] [--base SRC] [--head SRC] [--bench-ref REF] [--python VER]
+#        [--matrix FILE] [--base-build pgo|fast] [--head-build pgo|fast] [compare.py options...]
 # SRC: git:<rev> (resolved locally, pushed to the host) | pypi:<version> | ci:<gh-run-id> | wheel:<host-dir>
+# --matrix FILE: local node list, uploaded to the host and passed on (exit 3 = rows missing or unstable).
+# --base-build/--head-build: build mode of a git side (default pgo).
 # Other options (--reps N, --jobs N, --no-cache, --fast, --all, -k EXPR) go to compare.py; see its --help.
 # --dry-run: resolve specs and print the compare.py command; no host access. -h, --help: this text.
 # Defaults: host $PERF_HOST, base git:origin/master, head = snapshot of the working tree.
 set -euo pipefail
 
-HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.13 DRY=0
+HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.13 DRY=0 MATRIX=''
 extra=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -19,6 +22,8 @@ while [ $# -gt 0 ]; do
         --head) HEAD_SPEC="${2:?}"; shift 2 ;;
         --bench-ref) BENCH_REF="${2:?}"; shift 2 ;;
         --python) PYVER="${2:?}"; shift 2 ;;
+        --matrix) MATRIX="${2:?}"; shift 2 ;;
+        --matrix=*) MATRIX="${1#--matrix=}"; shift ;;
         --dry-run) DRY=1; shift ;;
         -h | --help) sed -n '/^# Usage/,/^# Defaults/s/^# \{0,1\}//p' "$0"; exit 0 ;;
         --workdir | --repo | --run-id)
@@ -26,6 +31,7 @@ while [ $# -gt 0 ]; do
         *) extra+=("$1"); shift ;;
     esac
 done
+[ -z "$MATRIX" ] || [ -f "$MATRIX" ] || { echo "error: --matrix file '$MATRIX' not found" >&2; exit 2; }
 [ -n "$HOST" ] || { echo "error: set PERF_HOST or pass --host USER@HOST" >&2; exit 2; }
 [[ "$PYVER" =~ ^[0-9]+\.[0-9]+t?$ ]] || { echo "error: bad --python '$PYVER'" >&2; exit 2; }
 case "$HEAD_SPEC" in
@@ -163,11 +169,20 @@ fi
 RUN_ID="$(date +%Y%m%d-%H%M%S)-${head_sha:0:7}"
 args=(--base "$base_spec" --head "$head_spec" --run-id "$RUN_ID" --python "$PYVER")
 [ -z "$BENCH_REF" ] || args+=(--bench-ref "$BENCH_REF")
+# compare.py runs with cwd ~ on the host, so the local file is shipped into the run dir (basename kept for the header).
+if [ -n "$MATRIX" ]; then
+    matrix_name="${MATRIX##*/}"
+    args+=(--matrix "~/perfcmp/runs/$RUN_ID/$matrix_name")
+fi
 args+=("${extra[@]}")
 
 if [ "$DRY" = 1 ]; then
     printf 'python3 ~/perfcmp/tool/compare.py'; printf ' %q' "${args[@]}"; echo
     exit 0
+fi
+
+if [ -n "$MATRIX" ]; then
+    host_ssh_once "mkdir -p ~/perfcmp/runs/$RUN_ID && cat >~/perfcmp/runs/$RUN_ID/$(printf %q "$matrix_name")" <"$MATRIX"
 fi
 
 # The command goes through a script file so tmux/ssh quoting layers cannot mangle it.
@@ -206,6 +221,9 @@ done
 report="\$HOME/perfcmp/runs/$RUN_ID/report.txt"
 case "$code" in
     0) host_ssh "cat $report" ;;
+    3)
+        echo "matrix rows missing or unstable (exit 3); report:" >&2
+        host_ssh "cat $report" ;;
     *)
         [[ "$code" =~ ^[0-9]+$ ]] || code=1
         echo "run failed (exit $code); log tail:" >&2

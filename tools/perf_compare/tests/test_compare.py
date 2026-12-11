@@ -4,6 +4,7 @@ from pathlib import Path
 import compare
 import envkey
 import pytest
+from callgrind_out import Counts
 from report import MatrixResult
 
 
@@ -218,10 +219,13 @@ def test_main_exit_code_3_on_missing_matrix_row(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('extra', [['-k', 'x'], ['--all']])
-def test_main_rejects_matrix_with_k_or_all(extra, tmp_path, no_subprocess, capsys):
+def test_matrix_with_k_or_all_is_a_usage_error(extra, tmp_path, capsys):
     argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
-    assert compare.main([*argv, '--matrix', 'm.txt', *extra]) == 2
-    assert 'error:' in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        compare.parse_args([*argv, '--matrix', 'm.txt', *extra])
+    assert e.value.code == 2
+    assert '--matrix' in capsys.readouterr().err
+    assert not (tmp_path / 'runs').exists()
 
 
 def test_pgo_sync_groups():
@@ -257,10 +261,26 @@ def test_fast_sets_both_sides_and_published_sides_count_as_pgo(tmp_path):
 
 
 @pytest.mark.parametrize('extra', ['--base-build', '--head-build'])
-def test_fast_conflicts_with_side_build(extra, tmp_path, no_subprocess, capsys):
+def test_fast_conflicts_with_side_build(extra, tmp_path, capsys):
     argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
-    assert compare.main([*argv, '--fast', extra, 'pgo']) == 2
-    assert 'error:' in capsys.readouterr().err
+    with pytest.raises(SystemExit) as e:
+        compare.parse_args([*argv, '--fast', extra, 'pgo'])
+    assert e.value.code == 2
+    assert '--fast' in capsys.readouterr().err
+    assert not (tmp_path / 'runs').exists()
+
+
+@pytest.mark.parametrize(
+    ('argv', 'name'),
+    [
+        (['--base', 'pypi:1.0', '--head', 'git:b', '--base-build', 'fast'], '--base-build'),
+        (['--base', 'git:a', '--head', 'wheel:/w', '--bench-ref', 'x', '--head-build', 'pgo'], '--head-build'),
+    ],
+)
+def test_side_build_rejected_for_non_git_side(argv, name, tmp_path):
+    a = compare.parse_args([*argv, '--workdir', str(tmp_path)])
+    with pytest.raises(ValueError, match=f'{name}.*fixed builds'):
+        compare.validate(a)
 
 
 def test_deterministic_training_detects_workload(tmp_path, monkeypatch):
@@ -313,3 +333,77 @@ def test_build_wheel_groups_and_pgo_flag(tmp_path, monkeypatch):
     sync, build = _build_env(tmp_path, monkeypatch, 'base')
     assert sync[0][sync[0].index('--group') + 1 :][:3] == ['dev', '--group', 'pgo']
     assert '--pgo' in build[0]
+
+
+MATRIX_TEXT = 'bench/a.py::t[x]\nbench/a.py::t[y] nogeo\n'
+
+
+def _main_argv(tmp_path, *extra):
+    return ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r', *extra]
+
+
+@pytest.mark.parametrize(
+    ('text', 'msg'),
+    [(None, 'm.txt'), ('', 'empty'), ('a::t\na::t\n', 'a::t')],
+)
+def test_main_bad_matrix_exits_2_before_taking_the_lock(text, msg, tmp_path, no_subprocess, capsys):
+    m = tmp_path / 'm.txt'
+    if text is not None:
+        m.write_text(text)
+    with (tmp_path / '.lock').open('w') as held:
+        fcntl.flock(held, fcntl.LOCK_EX)  # a lock check would exit 1, not 2
+        assert compare.main(_main_argv(tmp_path, '--matrix', str(m))) == 2
+    assert msg in capsys.readouterr().err
+
+
+def _pipeline_env(tmp_path, monkeypatch, *extra, base='git:aaa', head='git:bbb'):
+    argv = ['--base', base, '--head', head, '--workdir', str(tmp_path), '--run-id', 'r', *extra]
+    if base.startswith('pypi') or head.startswith('pypi'):
+        argv += ['--bench-ref', 'bbb']
+    ctx = compare.Ctx(compare.parse_args(argv), 'r')
+    ctx.logs.mkdir(parents=True)
+    monkeypatch.setattr(compare.shutil, 'which', lambda _: '/bin/codspeed')
+    monkeypatch.setattr(ctx, 'git', lambda name, args: 'c0ffee0000\n' if 'rev-parse' in args else '')
+    monkeypatch.setattr(compare, 'ensure_worktree', lambda *a, **k: tmp_path)
+    monkeypatch.setattr(compare, 'host_fingerprint', lambda _: 'fp')
+    monkeypatch.setattr(compare, 'rustc_id', lambda _: '1')
+    monkeypatch.setattr(compare.envkey, 'bench_content_id', lambda _g, _s: 'bc')
+    monkeypatch.setattr(compare, 'has_deterministic_training', lambda *_: True)
+    return ctx
+
+
+def test_pipeline_matrix_passes_nodes_and_keys_results_by_matrix(tmp_path, monkeypatch):
+    ctx = _pipeline_env(tmp_path, monkeypatch, '--matrix', str(tmp_path / 'dev.txt'))
+    rows = compare.parse_matrix(MATRIX_TEXT)
+    seen = []
+
+    def fake_run_side(ctx_, plan, bench_wt, *, fingerprint, expr, matrix=None):
+        seen.append((plan.key, expr, matrix))
+        counts = [{r.node: Counts(100, 1) for r in rows}] * 2
+        return counts, {'version': '1', 'file': '/f'}, tmp_path / plan.side
+
+    monkeypatch.setattr(compare, 'run_side', fake_run_side)
+    text, code = compare.pipeline(ctx, compare.Source('git', 'aaa'), compare.Source('git', 'bbb'), rows)
+    nodes = ['bench/a.py::t[x]', 'bench/a.py::t[y]']
+    assert all(m == nodes for _, _, m in seen)
+    assert all(e == compare.matrix_selection(nodes) and e.startswith('matrix:') for _, e, _ in seen)
+    assert 'selection: matrix:dev.txt' in text and code == 0
+
+
+def test_pipeline_mixed_header_and_per_side_unequal_pair_note(tmp_path, monkeypatch):
+    ctx = _pipeline_env(tmp_path, monkeypatch, '--base-build', 'fast', base='git:aaa', head='pypi:1.2.3')
+
+    def fake_run_side(ctx_, plan, bench_wt, *, fingerprint, expr, matrix=None):
+        return (
+            [{'bench/a.py::t': Counts(100, 1)}] * 2,
+            {'version': '9.9', 'file': f'/{plan.side}'},
+            tmp_path / plan.side,
+        )
+
+    monkeypatch.setattr(compare, 'run_side', fake_run_side)
+    text, _ = compare.pipeline(ctx, compare.Source('git', 'aaa'), compare.Source('pypi', '1.2.3'), None)
+    assert 'mode: mixed' in text
+    assert 'base: git:c0ffee0000 non-PGO (serpyco_rs 9.9 from /base)' in text
+    assert 'head: pypi:1.2.3 (published wheel) (serpyco_rs 9.9 from /head)' in text
+    assert 'note: unequal pair: the base non-PGO build is compared with a published/CI wheel' in text
+    assert 'head non-PGO' not in text

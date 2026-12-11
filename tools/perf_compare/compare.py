@@ -18,7 +18,7 @@ from typing import Literal
 import envkey
 import tomllib
 from callgrind_out import parse_profile_dirs
-from report import Header, MatrixResult, Side, compare, matrix_compare, parse_matrix, render, render_matrix
+from report import Header, MatrixResult, MatrixRow, Side, compare, matrix_compare, parse_matrix, render, render_matrix
 
 
 COMPETITORS = ('mashumaro', 'msgspec', 'orjson', 'ormsgpack', 'pydantic', 'marshmallow')
@@ -455,6 +455,9 @@ def validate(a: argparse.Namespace) -> tuple[Source, Source]:
         raise ValueError('--head must be git:<rev> unless --bench-ref is given')
     if a.reps < 1 or a.jobs < 1:
         raise ValueError('--reps and --jobs must be >= 1')
+    for side, src in (('base', base), ('head', head)):
+        if getattr(a, f'{side}_build') and src.kind != 'git':
+            raise ValueError(f'--{side}-build needs a git: {side}; published/CI wheels are fixed builds')
     return base, head
 
 
@@ -476,7 +479,7 @@ def head_reuses_base(plans: list[SidePlan], no_cache: bool) -> bool:
     return plans[0].key == plans[1].key and not no_cache
 
 
-def pipeline(ctx: Ctx, base: Source, head: Source) -> tuple[str, int]:
+def pipeline(ctx: Ctx, base: Source, head: Source, matrix_rows: list[MatrixRow] | None) -> tuple[str, int]:
     """Returns (report text, exit code)."""
     a = ctx.args
     found = shutil.which('codspeed')
@@ -492,15 +495,10 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> tuple[str, int]:
     ctx.say(f'bench suite from {bench_sha[:10]}')
     bench_wt = ensure_worktree(ctx, 'bench', bench_sha, ctx.log('bench-worktree'))
     expr = selection_expr(a.all, a.k)
-    matrix_rows = None
     nodes = None
-    if a.matrix:
-        matrix_path = Path(a.matrix).expanduser()
-        matrix_rows = parse_matrix(matrix_path.read_text())
-        if not matrix_rows:
-            raise ValueError(f'matrix {matrix_path} is empty')
+    if matrix_rows is not None:
         nodes = [r.node for r in matrix_rows]
-        expr = matrix_selection(nodes)  # only feeds the results key and header; collection ignores it
+        expr = matrix_selection(nodes)  # results key only: collection gets `matrix=nodes` and applies no -k/-m
     fingerprint = host_fingerprint(ctx)
     rustc = rustc_id(ctx) if 'git' in (base.kind, head.kind) else ''
     bench_content = envkey.bench_content_id(lambda args: ctx.git('bench-content', args), bench_sha)
@@ -541,7 +539,7 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> tuple[str, int]:
         head=describe(plans[1], modes[1], results[1][1]),
         mode=header_mode(modes[0], modes[1]),
         python=a.python,
-        selection=f'matrix:{matrix_path.name}' if a.matrix else expr or 'all',
+        selection=f'matrix:{Path(a.matrix).name}' if matrix_rows is not None else expr or 'all',
         notes=ctx.notes,
         results=None if a.no_cache else (str(results[0][2]), str(results[1][2])),
     )
@@ -591,7 +589,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument('--no-cache', action='store_true', help='build and measure both sides afresh, ignoring caches')
     p.add_argument('--workdir', default='~/perfcmp', help='working directory on this host')
     p.add_argument('--repo', default='~/serpyco-rs', help='git repo holding the commits to build')
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    if a.matrix and (a.k or a.all):
+        p.error('--matrix cannot be combined with -k or --all')
+    if a.fast and (a.base_build or a.head_build):
+        p.error('--fast cannot be combined with --base-build or --head-build')
+    return a
+
+
+def load_matrix(path: str) -> list[MatrixRow]:
+    rows = parse_matrix(Path(path).expanduser().read_text())
+    if not rows:
+        raise ValueError(f'matrix {path} is empty')
+    return rows
 
 
 def main(argv: list[str]) -> int:
@@ -600,12 +610,13 @@ def main(argv: list[str]) -> int:
     rundir = ctx.workdir / 'runs' / ctx.run_id
     rundir.mkdir(parents=True, exist_ok=True)
     ctx.logs.mkdir(parents=True, exist_ok=True)
-    if a.matrix and (a.k or a.all):
-        sys.stderr.write('error: --matrix cannot be combined with -k or --all\n')
-        return finish(rundir, 2)
-    if a.fast and (a.base_build or a.head_build):
-        sys.stderr.write('error: --fast cannot be combined with --base-build or --head-build\n')
-        return finish(rundir, 2)
+    matrix_rows = None
+    if a.matrix:  # read before taking the lock: a bad file fails fast without waiting for a running comparison
+        try:
+            matrix_rows = load_matrix(a.matrix)
+        except (OSError, ValueError) as e:
+            sys.stderr.write(f'error: bad --matrix {a.matrix}: {e}\n')
+            return finish(rundir, 2)
     with (ctx.workdir / '.lock').open('w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -616,7 +627,7 @@ def main(argv: list[str]) -> int:
             (rundir / stale).unlink(missing_ok=True)
         try:
             base, head = validate(a)
-            text, code = pipeline(ctx, base, head)
+            text, code = pipeline(ctx, base, head, matrix_rows)
         except StepError as e:
             sys.stderr.write(f'error: {e} (log: {e.log})\n')
             return finish(rundir, 1)

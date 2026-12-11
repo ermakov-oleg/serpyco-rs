@@ -24,6 +24,12 @@ if ! sudo -n true 2>/dev/null; then
     exit 1
 fi
 
+# compare.py runs under the system python3 and imports tomllib.
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || {
+    echo "error: system python3 >= 3.11 is required on the host (compare.py imports tomllib)" >&2
+    exit 1
+}
+
 echo "== apt packages"
 export DEBIAN_FRONTEND=noninteractive
 sudo -n apt-get update -qq

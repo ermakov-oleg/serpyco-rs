@@ -172,6 +172,16 @@ def test_parse_matrix_inline_comment():
     assert parse_matrix('a::t # why\n') == [MatrixRow('a::t', True)]
 
 
+def test_parse_matrix_rejects_duplicate_node():
+    with pytest.raises(ValueError, match=r'bench/a.py::t\[x\]'):
+        parse_matrix('bench/a.py::t[x]\nbench/a.py::t[x] nogeo\n')
+
+
+def test_parse_matrix_hash_inside_node_id_is_kept():
+    rows = parse_matrix('bench/a.py::t[a#b]\nbench/a.py::t[c] #note\n# whole line\n')
+    assert rows == [MatrixRow('bench/a.py::t[a#b]', True), MatrixRow('bench/a.py::t[c]', True)]
+
+
 def test_matrix_shows_rows_within_noise_and_per_rep_values():
     base = Side('base', [{'a': Counts(1_000_000, 1)}, {'a': Counts(1_000_000, 1)}])
     head = Side('head', [{'a': Counts(1_000_100, 1)}, {'a': Counts(1_000_100, 1)}])
@@ -210,6 +220,21 @@ def test_render_matrix():
     out = render_matrix(res, Header('b', 'h', 'PGO', '3.13', 'matrix:dev.txt', []))
     assert 'selection: matrix:dev.txt' in out
     assert 'Ir base [100,000 100,000]  Ir head [110,000 110,000]  dIr +10.00%' in out
-    assert 'geomean dIr: +10.00%' in out and 'worst: a +10.00%' in out
+    assert 'geomean dIr: +10.00% over 1 of 2 rows' in out
+    assert 'worst (geomean rows): a +10.00%' in out
     assert 'MISSING' in out and '  x' in out
     assert out.index('\na ') < out.index('\nb ')
+
+
+def test_render_matrix_marks_unstable_rows_inline():
+    base = Side(
+        'base', [{'a': Counts(100_000, 1), 'b': Counts(100_000, 1)}, {'a': Counts(102_000, 1), 'b': Counts(100_000, 1)}]
+    )
+    head = Side('head', [{'a': Counts(100_000, 1), 'b': Counts(100_000, 1)}] * 2)
+    out = render_matrix(
+        matrix_compare(base, head, [MatrixRow('a', True), MatrixRow('b', True)]),
+        Header('b', 'h', 'PGO', '3.13', 'm', []),
+    )
+    line_a = next(line for line in out.splitlines() if line.startswith('a '))
+    assert '(unstable)' in line_a
+    assert 'geomean dIr: +0.00% over 1 of 2 rows' in out
