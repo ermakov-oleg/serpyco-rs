@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from pgo_audit import classify, encoder_methods, function_counts, missing, pre_inlined
+from pgo_audit import ALLOWED, Count, audit, classify, encoder_methods, function_counts
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,34 +30,44 @@ def test_audit_covers_all_encoders_in_source():
     assert len(encoder_methods((ROOT / 'src/serializer/encoders.rs').read_text())) >= 27
 
 
-def test_function_counts_and_missing():
+def test_function_counts_and_buckets():
     counts = function_counts(SHOW)
-    assert counts['IntEncoder::load'] > 0
-    assert counts['Checked::dump_format'] == 100100
-    assert counts['BooleanEncoder::dump'] == 0
-    # inlined into Checked<StringEncoder>::load, so the standalone zero record does not count
-    assert counts['StringEncoder::load'] == counts['Checked::load'] > 0
-    assert counts['StringEncoder::dump'] == 3056  # array_dump_items::<StringEncoder>
+    assert counts['IntEncoder::load'].direct > 0
+    assert counts['Checked::dump_format'].direct == 100100
+    assert counts['BooleanEncoder::dump'] == Count(has_record=True, direct=0, credited=0)
+    # standalone body is all-zero, only the copy inlined into Checked<StringEncoder>::load ran
+    assert counts['StringEncoder::load'].direct == 0
+    assert counts['StringEncoder::load'].credited == counts['Checked::load'].direct > 0
+    assert counts['StringEncoder::dump'].credited == 3056  # array_dump_items::<StringEncoder>
     methods = {
         'IntEncoder': {'load'},
-        'StringEncoder': {'load'},
+        'StringEncoder': {'load', 'dump'},
         'BooleanEncoder': {'dump'},
         'NeverEncoder': {'dump'},
+        'NoneEncoder': {'load', 'dump'},
     }
-    assert missing(methods, counts, {'NeverEncoder'}) == ['BooleanEncoder::dump']
+    result = audit(methods, counts, {'NeverEncoder'})
+    assert result.direct == ['IntEncoder::load', 'NoneEncoder::load']
+    assert result.credited_only == ['StringEncoder::load']
+    assert result.missing == ['BooleanEncoder::dump']
+    assert result.no_record == ['NoneEncoder::dump', 'StringEncoder::dump']  # fixture has no standalone records
 
 
-def test_methods_without_a_record_are_pre_inlined_not_missing():
-    counts = {'IntEncoder::load': 5}
-    methods = {'IntEncoder': {'load', 'dump'}}
-    assert missing(methods, counts, set()) == []
-    assert pre_inlined(methods, counts, set()) == ['IntEncoder::dump']
+def test_credited_only_fails_unless_allowed():
+    counts = {'X::load': Count(has_record=True, direct=0, credited=5)}
+    result = audit({'X': {'load'}}, counts, set())
+    assert result.failures({}) == ['X::load (credited-only: standalone body never ran)']
+    assert result.failures({'X::load': 'only reached through the wrapper'}) == []
 
 
-def test_type_without_any_record_is_missing():
-    assert missing({'DeadEncoder': {'load'}}, {}, set()) == [
-        'DeadEncoder (no profile record for any method: new or dead encoder)'
-    ]
+def test_method_without_a_record_fails():
+    result = audit({'X': {'load'}}, {'X::load': Count(credited=5)}, set())
+    assert result.no_record == ['X::load']
+    assert len(result.failures({})) == 1
+
+
+def test_allowed_entries_have_reasons():
+    assert all(reason for reason in ALLOWED.values())
 
 
 def test_unclassifiable_encoder_symbols_fail_loudly():

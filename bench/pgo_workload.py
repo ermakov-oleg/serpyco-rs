@@ -319,6 +319,12 @@ COVERAGE: list[CoverageLoop] = [
     _loop('literal', lambda: Serializer(list[Literal['a', 'b', 'c']]), ['a', 'b', 'c'] * 16 + ['a', 'b'], 1000),
     _loop('bool', lambda: Serializer(list[bool]), [i % 3 == 0 for i in range(50)], 1000),
     _loop('none', lambda: Serializer(list[type(None)]), [None] * 50, 1000),
+    # Root scalars run the standalone leaf bodies; inside containers they are inlined into the container's loop.
+    _loop('root_bool', lambda: Serializer(bool), True, 20_000, items=1),
+    _loop('root_int', lambda: Serializer(int), 12345, 20_000, items=1),
+    _loop('root_float', lambda: Serializer(float), 1.5, 20_000, items=1),
+    _loop('root_str', lambda: Serializer(str), 'string-number-7', 20_000, items=1),
+    _loop('root_none', lambda: Serializer(type(None)), None, 20_000, items=1),
     _loop('typed_dict', lambda: Serializer(list[_TD]), [_TD(foo=i, bar=f'bar-{i}') for i in range(50)], 1000),
     _loop('flatten_struct', lambda: Serializer(list[_FlatStruct]), [_flat_struct(i) for i in range(50)], 1000),
     _loop('flatten_dict', lambda: Serializer(list[_FlatDict]), [_flat_dict(i) for i in range(50)], 1000),

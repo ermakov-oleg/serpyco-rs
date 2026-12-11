@@ -134,9 +134,11 @@ def test_train_fails_when_a_shard_fails(monkeypatch, exit_codes):
     from bench import pgo_train
 
     codes = iter(exit_codes)
+    spawned = []
 
     class FakeProc:
-        def __init__(self, *args, **kwargs):
+        def __init__(self, argv, **kwargs):
+            spawned.append((argv, kwargs))
             self.code = next(codes)
 
         def wait(self):
@@ -145,3 +147,7 @@ def test_train_fails_when_a_shard_fails(monkeypatch, exit_codes):
     monkeypatch.setenv('PGO_TRAIN_JOBS', '2')
     monkeypatch.setattr(pgo_train.subprocess, 'Popen', FakeProc)
     assert pgo_train.main() == 1
+    assert [a for a, _ in spawned] == [
+        [sys.executable, '-m', 'bench.pgo_workload', '--shard', f'{i}/2'] for i in range(2)
+    ]
+    assert all(kw['cwd'] == pgo_train.ROOT for _, kw in spawned)

@@ -1,7 +1,12 @@
-"""Check that PGO training gives a profile count to every method of every encoder (issue #313).
+"""Check that PGO training gives every encoder method its own profile counts (issue #313).
 
-LLVM inlines small callees before instrumenting, so a method may have no profile record at all:
-it is reported as pre-inlined (covered by its caller). A record with a zero count fails.
+Reads `llvm-profdata show --all-functions --counts` (rustc v0 symbols, max of a record's block counts).
+Per `Type::method` of src/serializer/encoders.rs, in four buckets:
+- direct: the standalone record (the vtable body, run by root serializers and dyn leaves) has counts;
+- credited-only: standalone record is zero, only the copies inlined into `Checked<X>` or the `array_*_items::<X>`
+  helpers ran. Those are separate machine code, so it fails unless listed in ALLOWED with a reason;
+- missing: a record with zero counts everywhere;
+- no record: no standalone record at all. Empirically every method has one, so this means classifier drift.
 
 Run: `python tools/pgo_audit.py [--profdata FILE]`; without --profdata it builds an instrumented
 extension into the active venv, runs the training and merges the raw profile.
@@ -14,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -22,6 +28,8 @@ ENCODERS_RS = ROOT / 'src' / 'serializer' / 'encoders.rs'
 METHODS = ('load', 'dump', 'load_format', 'dump_format')
 # Never constructed by serializers built from real types, but trained by an explicit loop.
 EXEMPT: set[str] = set()
+# `Type::method` -> why a credited-only method is acceptable.
+ALLOWED: dict[str, str] = {}
 
 _IMPL = re.compile(r'^impl(?:<[^{]*?>)?\s+Encoder\s+for\s+(\w+)[^{]*\{', re.MULTILINE)
 _FN = re.compile(r'\bfn\s+(load_format|dump_format|load|dump)\b')
@@ -66,11 +74,10 @@ def _last_ident(prefix: str) -> str | None:
     return found
 
 
-def classify(symbol: str) -> tuple[list[str], str] | None:
-    """`([Type, ...], method)` for a serpyco `Encoder` trait method symbol, None for any other symbol.
+def classify(symbol: str) -> tuple[str | None, list[str], str] | None:
+    """`(direct Type, credited Types, method)` for a serpyco `Encoder` trait method symbol, else None.
 
-    `X::m` is also credited by `Checked<X>::m` and by the `array_*_items::<X>` helpers: rustc inlines
-    small methods into them and the standalone `X::m` record stays at zero although the code runs.
+    Helpers and `Checked<X>` credit X; only the standalone `X::m` symbol is direct.
     """
     if 'serpyco_rs' not in symbol:
         return None
@@ -81,7 +88,7 @@ def classify(symbol: str) -> tuple[list[str], str] | None:
         and len(helper.group(2)) == int(helper.group(1))
         and len(helper.group(4)) == int(helper.group(3))
     ):
-        return [helper.group(4)], _HELPERS[helper.group(2)]
+        return None, [helper.group(4)], _HELPERS[helper.group(2)]
     if symbol.startswith('_ZN'):
         if 'Encoder' in symbol:
             raise ValueError(f'legacy-mangled encoder symbol is not supported: {symbol}')
@@ -96,16 +103,23 @@ def classify(symbol: str) -> tuple[list[str], str] | None:
     prefix = symbol[: m.start()]
     if prefix.endswith('E') and _V0_CHECKED.search(prefix):
         inner = _last_ident(prefix[:-1])
-        return (['Checked', inner] if inner else ['Checked']), method
+        return 'Checked', [inner] if inner else [], method
     ty = _last_ident(prefix)
     if ty is None:
         raise ValueError(f'cannot find the self type in encoder symbol: {symbol}')
-    return [ty], method
+    return ty, [], method
 
 
-def function_counts(show_output: str) -> dict[str, int]:
-    """`"<Type>::<method>"` -> executions summed over monomorphizations, from `show --all-functions --counts`."""
-    counts: dict[str, int] = defaultdict(int)
+@dataclass
+class Count:
+    has_record: bool = False
+    direct: int = 0
+    credited: int = 0
+
+
+def function_counts(show_output: str) -> dict[str, Count]:
+    """`"<Type>::<method>"` -> counts summed over monomorphizations, from `show --all-functions --counts`."""
+    counts: dict[str, Count] = defaultdict(Count)
     name = None
     seen_blocks = False
     for line in show_output.splitlines():
@@ -115,36 +129,53 @@ def function_counts(show_output: str) -> dict[str, int]:
             seen_blocks = True
             key = classify(name)
             if key is not None:
+                direct, credited, method = key
                 values = [int(x) for x in line.split('[', 1)[1].rstrip(' ]').split(',') if x.strip()]
-                for ty in key[0]:
-                    counts[f'{ty}::{key[1]}'] += max(values, default=0)
+                top = max(values, default=0)
+                if direct:
+                    c = counts[f'{direct}::{method}']
+                    c.has_record = True
+                    c.direct += top
+                for ty in credited:
+                    counts[f'{ty}::{method}'].credited += top
             name = None
     if not seen_blocks:
         raise ValueError('no "Block counts:" lines: run `llvm-profdata show --all-functions --counts`')
     return dict(counts)
 
 
-def missing(methods: dict[str, set[str]], counts: dict[str, int], exempt: set[str]) -> list[str]:
-    """Methods with a profile record whose summed count is zero; whole types without any record."""
-    bad = []
+@dataclass
+class Audit:
+    direct: list[str]
+    credited_only: list[str]
+    missing: list[str]
+    no_record: list[str]
+
+    def failures(self, allowed: dict[str, str]) -> list[str]:
+        return [
+            *(f'{n} (zero counts everywhere)' for n in self.missing),
+            *(f'{n} (no standalone profile record: classifier drift or dead method)' for n in self.no_record),
+            *(f'{n} (credited-only: standalone body never ran)' for n in self.credited_only if n not in allowed),
+        ]
+
+
+def audit(methods: dict[str, set[str]], counts: dict[str, Count], exempt: set[str]) -> Audit:
+    result = Audit([], [], [], [])
     for ty, ms in sorted(methods.items()):
         if ty in exempt:
             continue
-        recorded = [m for m in sorted(ms) if f'{ty}::{m}' in counts]
-        if ms and not recorded:
-            bad.append(f'{ty} (no profile record for any method: new or dead encoder)')
-        bad += [f'{ty}::{m}' for m in recorded if counts[f'{ty}::{m}'] == 0]
-    return bad
-
-
-def pre_inlined(methods: dict[str, set[str]], counts: dict[str, int], exempt: set[str]) -> list[str]:
-    return [
-        f'{ty}::{m}'
-        for ty, ms in sorted(methods.items())
-        if ty not in exempt
-        for m in sorted(ms)
-        if f'{ty}::{m}' not in counts and any(f'{ty}::{x}' in counts for x in ms)
-    ]
+        for m in sorted(ms):
+            name = f'{ty}::{m}'
+            c = counts.get(name, Count())
+            if not c.has_record:
+                result.no_record.append(name)
+            elif c.direct:
+                result.direct.append(name)
+            elif c.credited:
+                result.credited_only.append(name)
+            else:
+                result.missing.append(name)
+    return result
 
 
 def _llvm_profdata() -> Path:
@@ -177,16 +208,16 @@ def main(argv: list[str] | None = None) -> int:
             capture_output=True,
             text=True,
         ).stdout
-    methods = encoder_methods(ENCODERS_RS.read_text())
-    counts = function_counts(shown)
-    covered = sum(1 for ty, ms in methods.items() for m in ms if counts.get(f'{ty}::{m}'))
-    inlined = pre_inlined(methods, counts, EXEMPT)
-    bad = missing(methods, counts, EXEMPT)
-    print(f'covered: {covered}, pre-inlined (covered by caller): {len(inlined)}, missing: {len(bad)}')
-    for name in inlined:
-        print(f'  pre-inlined: {name}')
-    for name in bad:
-        print(f'  MISSING: {name}')
+    result = audit(encoder_methods(ENCODERS_RS.read_text()), function_counts(shown), EXEMPT)
+    bad = result.failures(ALLOWED)
+    print(
+        f'direct: {len(result.direct)}, credited-only: {len(result.credited_only)}, '
+        f'missing: {len(result.missing)}, no record: {len(result.no_record)}'
+    )
+    for name in result.credited_only:
+        print(f'  credited-only: {name}' + (f' (allowed: {ALLOWED[name]})' if name in ALLOWED else ''))
+    for line in bad:
+        print(f'  FAIL: {line}')
     return 1 if bad else 0
 
 
