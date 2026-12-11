@@ -105,3 +105,14 @@ def test_invalid_kind_or_group_raises(attr, value, monkeypatch):
     monkeypatch.setattr(module, attr, value)
     with pytest.raises(ValueError, match='github_rest_issues'):
         load_scenario('github_rest_issues')
+
+
+def test_scenario_data_budget():
+    total = sum(p.stat().st_size for p in _data.DATA_DIR.rglob('*.jsonl.gz'))
+    assert total <= 2 * 1024 * 1024
+
+
+def test_training_has_non_ascii_bytes():
+    for n in ('listing_search', 'openalex_works'):
+        docs = load_scenario(n).docs
+        assert sum(sum(b > 127 for b in d) for d in docs) > 0.02 * sum(len(d) for d in docs)
