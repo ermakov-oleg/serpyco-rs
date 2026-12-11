@@ -40,6 +40,7 @@ INVALID = 'invalid_load'
 INVALID_SHARE = 0.02
 LOAD_OPS = ('dict_load', 'json_load', 'msgpack_load')
 TIERS = ('scenarios', 'coverage', 'floor')
+DEFAULT_TIER = 'floor'
 
 _ANY: Serializer[Any, Any] = Serializer(Any)
 
@@ -517,7 +518,7 @@ def invalid_calls(sc: Scenario, counts: dict[tuple[str, str], int]) -> int:
     return max(1, round(INVALID_SHARE * calls)) if calls else 0
 
 
-def units(tier: str = 'coverage') -> list[Unit]:
+def units(tier: str = DEFAULT_TIER) -> list[Unit]:
     if tier not in TIERS:
         raise ValueError(f'unknown tier {tier!r}')
     out = []
@@ -750,12 +751,13 @@ COVERAGE: list[CoverageLoop] = [
 _G_STRINGS = [f'string-number-{i}' for i in range(1000)]
 
 # The guard benches' exact shapes and sizes (bench/test_encoders.py, test_codec_encoders.py, test_flatten.py).
+# The four list/dict loops carry 10_000 (the old per-shape weight): at 50 the guard benches regressed +12..27% Ir.
 FLOOR: list[CoverageLoop] = [
     _loop(
         'list_str_pattern',
         lambda: Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]]),
         _G_STRINGS,
-        50,
+        10_000,
     ),
     _loop(
         'list_str_constrained',
@@ -763,19 +765,19 @@ FLOOR: list[CoverageLoop] = [
             Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)]
         ),
         _G_STRINGS,
-        50,
+        10_000,
     ),
     _loop(
         'list_literal',
         lambda: Serializer(list[Literal['foo', 'bar', 1, 2, True]]),
         ['foo', 'bar', 1, 2, True] * 200,
-        50,
+        10_000,
     ),
     _loop(
         'dict_constrained',
         lambda: Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)]),
         {str(i): i for i in range(1000)},
-        50,
+        10_000,
     ),
     _loop('tuple_simple_types', lambda: Serializer(tuple[int, str, bool]), (123, 'foo', True), 50_000, items=1),
     _loop(
@@ -1197,7 +1199,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m bench.pgo_workload')
     parser.add_argument('--shard', default='0/1', metavar='i/n')
     parser.add_argument('--list', action='store_true')
-    parser.add_argument('--tier', choices=TIERS, help='default: $PGO_TIER, else coverage')
+    parser.add_argument('--tier', choices=TIERS, help=f'default: $PGO_TIER, else {DEFAULT_TIER}')
     parser.add_argument('--calibrate', action='store_true', help='print COSTS, COUNTS and the realised mix')
     parser.add_argument(
         '--costs-from', default='wall', metavar='wall|FILE', help='wall, or a JSON {"scenario op": cost}'
@@ -1212,7 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
     i, n = (int(x) for x in args.shard.split('/'))
     if not 0 <= i < n:
         parser.error('--shard must be i/n with 0 <= i < n')
-    tier = args.tier or os.environ.get('PGO_TIER', 'coverage')
+    tier = args.tier or os.environ.get('PGO_TIER', DEFAULT_TIER)
     if tier not in TIERS:
         parser.error(f'PGO_TIER must be one of {TIERS}')
     selected = shard(units(tier), COSTS, i, n)

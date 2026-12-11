@@ -61,13 +61,18 @@ def test_tier_selection():
     assert _prefixes('scenarios') == set()
     assert _prefixes('coverage') == {'coverage'}
     assert _prefixes('floor') == {'coverage', 'floor'}
-    assert units() == units(tier='coverage')
+    assert units() == units(tier='floor')
 
 
 def test_tier_env_and_flag(monkeypatch, capsys):
-    monkeypatch.setenv('PGO_TIER', 'floor')
+    monkeypatch.delenv('PGO_TIER', raising=False)
     pgo_workload.main(['--list'])
     assert 'floor:' in capsys.readouterr().out
+    monkeypatch.setenv('PGO_TIER', 'coverage')
+    pgo_workload.main(['--list'])
+    out = capsys.readouterr().out
+    assert 'coverage:' in out
+    assert 'floor:' not in out
     pgo_workload.main(['--list', '--tier', 'scenarios'])
     assert ':' not in capsys.readouterr().out.replace('PGO', '')
 
@@ -123,6 +128,11 @@ def test_frozen_tables_match_the_start_mix():
     for dim, shares in pgo_workload.TARGETS.items():
         for key, want in shares.items():
             assert abs(report[f'{dim}.{key}'] - want) <= 0.02, (dim, key, report)
+
+
+def test_floor_loops_mass_is_bounded():
+    scenario_mass = sum(pgo_workload.COSTS[k] * c for k, c in pgo_workload.COUNTS.items())
+    assert pgo_workload._loop_costs(pgo_workload.COSTS, 'floor') <= 0.20 * scenario_mass
 
 
 @pytest.mark.parametrize('exit_codes', [[0, 1], [0, 5]])
