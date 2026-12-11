@@ -44,7 +44,7 @@ install-wheel: (_sync "dev") (_install-wheel "wheels")
 
 _run-tests args="tests/":
     {{uv}} run --no-sync pytest -vvs {{args}}
-    {{uv}} run --no-sync pytest -q tools/perf_compare
+    {{uv}} run --no-sync pytest -q tools
 
 _run-lint mode="fix":
     cd python/serpyco_rs && {{uv}} run --no-sync ruff format {{ if mode == "check" { "--check --diff" } else { "" } }} . ../../tests ../../bench ../../tools
@@ -57,6 +57,7 @@ _run-type-check:
 
 _run-bench target="bench":
     {{uv}} run --no-sync pytest {{target}} --verbose \
+        -m "not scenario" \
         --benchmark-min-time=0.5 --benchmark-max-time=1 \
         --benchmark-disable-gc --benchmark-autosave \
         --benchmark-save-data --benchmark-compare
@@ -130,7 +131,7 @@ coverage:
 
 # Reference-count leak detection (requires debug Python build)
 _run-test-rc-leaks target="bench":
-    {{uv}} run --no-sync pytest {{target}} --verbose --debug-refs --debug-refs-gc
+    {{uv}} run --no-sync pytest {{target}} --verbose -m "not scenario" --debug-refs --debug-refs-gc
 
 test-rc-leaks target="bench": build (_sync "bench-compare") (_run-test-rc-leaks target)
 
@@ -143,7 +144,7 @@ _bench-codespeed-setup: (_sync "codspeed")
 # `ci-bench-codespeed-setup` step (CodSpeed action wraps just the runner).
 # Run pytest under pytest-codspeed instrumentation
 bench-codespeed-run:
-    {{uv}} run --no-sync pytest bench --ignore=bench/compare/test_benchmarks.py --codspeed
+    {{uv}} run --no-sync pytest bench --ignore=bench/compare/test_benchmarks.py -m "not final_holdout" --codspeed
 
 bench-codespeed: build _bench-codespeed-setup bench-codespeed-run
 ci-bench-codespeed-setup: (_sync-ci "codspeed") (_install-wheel "wheels") _compile-bytecode

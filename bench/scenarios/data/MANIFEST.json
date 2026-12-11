@@ -1,0 +1,98 @@
+{
+  "adaptive_cards.jsonl.gz": {
+    "source": "microsoft/AdaptiveCards samples/v1.5/Scenarios",
+    "upstream_ref": "fe15495477905d2f83b27cb5a4acc8295da5fdc0",
+    "licence": "MIT",
+    "sha256": "932857f1653b3405e7ea011292f0b3d9f525bd88c803c85f24b3929e577202ff"
+  },
+  "github_rest_issues.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "3d7aac800ed4979d6e8a1d4c116f74930d888f6b8c7b241a6e37428c06f08051"
+  },
+  "github_rest_pulls.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "e38b2604daca4e726422c8a78472fbe9c3cfd8794f57257ff43ad449fb122c76"
+  },
+  "github_rest_repo.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "737825050f6522431d50cbab88c6024571604ddcf88db643b2484cc4b1508877"
+  },
+  "github_webhooks_issues.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/issues",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "f7a0258960f19c53068816788c7c4daee6411a03295fd783b5911aeee87447ea"
+  },
+  "github_webhooks_pull_request.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/pull_request",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "c8ed9127e4f90ce7dac0092522934f08686b80333c9956ada6f26f6624ff73bf"
+  },
+  "github_webhooks_push.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/push",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "8c6ac335019783068d7b458c278361f4d3b2996dbb50a3d678ae33fd34eb2f97"
+  },
+  "holdout/adaptive_cards_dev.jsonl.gz": {
+    "source": "microsoft/AdaptiveCards samples/v1.5/Scenarios",
+    "upstream_ref": "fe15495477905d2f83b27cb5a4acc8295da5fdc0",
+    "licence": "MIT",
+    "sha256": "3dfaffeec0c8d8d4a7016f11b5e7c17086ad8fcf131f14c816eff8e0b753e6a0"
+  },
+  "holdout/cyrillic_strings.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2023&select=title,abstract_inverted_index&per_page=50&page=1..16 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "bb32d2d9bca347fe610c701e637e59cc466eeb8948fe24151eb9938dd83d36ce"
+  },
+  "holdout/github_rest_commits.jsonl.gz": {
+    "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
+    "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
+    "licence": "MIT",
+    "sha256": "b68a09d5e9acc2fd4f00bf42008ba9c8bf8f17af4dabf7b96f006ebb7e1ce7e0"
+  },
+  "holdout/openalex_ru.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=3 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "03f8bd2ef289145e6f48245c3b9201d4e20e545570596b1a1465bd1465213894"
+  },
+  "holdout/stripe_dev.jsonl.gz": {
+    "source": "stripe/openapi openapi/fixtures3.json",
+    "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
+    "licence": "MIT",
+    "sha256": "8a82ed52e241da0ab205080150559c13dd66db171a0dc6fb3a93f5084cc47741"
+  },
+  "holdout/wikidata_entities.jsonl.gz": {
+    "source": "Wikidata Special:EntityData",
+    "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193",
+    "licence": "CC0-1.0",
+    "sha256": "26b5aac174981e140bfe319951e85d1ca95aa881606647b4ec9a16bf831d5d1d"
+  },
+  "listing_words.jsonl.gz": {
+    "source": "written for this repository",
+    "upstream_ref": "n/a",
+    "licence": "MIT",
+    "sha256": "46b260106c0c5fb805900a18d4876f4256a4045940480b76d3571028ba157bb8"
+  },
+  "openalex_works.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=2; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=2 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "766fc04bcbe0a406b67a56b300c1c3dba1e048559631607ea633a720bbbcf22a"
+  },
+  "stripe.jsonl.gz": {
+    "source": "stripe/openapi openapi/fixtures3.json",
+    "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
+    "licence": "MIT",
+    "sha256": "4039e0fd14e0d2665b47e7884f488414d7729799d23bab73a29909930cfab4b4"
+  }
+}

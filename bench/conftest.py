@@ -16,6 +16,11 @@ def pytest_addoption(parser):
     )
 
 
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'scenario: realistic-workload scenario benches')
+    config.addinivalue_line('markers', 'final_holdout: scenarios reserved for the final evaluation')
+
+
 @pytest.fixture
 def debug_refs(request):
     return request.config.getoption('--debug-refs')
