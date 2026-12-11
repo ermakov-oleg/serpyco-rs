@@ -14,10 +14,11 @@ def read_jsonl(rel_path: str) -> list[bytes]:
     with gzip.open(path, 'rb') as f:
         raw = f.read()
     expected = _manifest().get(rel_path)
-    if expected is not None:
-        actual = hashlib.sha256(raw).hexdigest()
-        if actual != expected['sha256']:
-            raise ValueError(f'{rel_path}: sha256 {actual} does not match manifest {expected["sha256"]}')
+    if expected is None:
+        raise ValueError(f'{rel_path}: not listed in MANIFEST.json')
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual != expected['sha256']:
+        raise ValueError(f'{rel_path}: sha256 {actual} does not match manifest {expected["sha256"]}')
     docs = [line for line in raw.split(b'\n') if line.strip()]
     if not docs:
         raise ValueError(f'{rel_path}: no documents')
@@ -27,6 +28,6 @@ def read_jsonl(rel_path: str) -> list[bytes]:
 def _manifest() -> dict[str, dict[str, str]]:
     path = DATA_DIR / 'MANIFEST.json'
     if not path.is_file():
-        return {}
+        raise FileNotFoundError(f'manifest is missing: {path}')
     with open(path, 'rb') as f:
         return json.load(f)

@@ -13,6 +13,11 @@ def _write_gz(path, raw: bytes) -> None:
         f.write(raw)
 
 
+def _write_manifest(root, rel: str, raw: bytes) -> None:
+    entry = {'source': 's', 'upstream_ref': 'r', 'licence': 'MIT', 'sha256': hashlib.sha256(raw).hexdigest()}
+    (root / 'MANIFEST.json').write_text(json.dumps({rel: entry}))
+
+
 def test_query_dict_getall():
     q = QueryDict({'labels': ['a', 'b'], 'state': ['open']})
     assert q.getall('labels') == ['a', 'b']
@@ -44,9 +49,25 @@ def test_manifest_hash_match_reads(tmp_path, monkeypatch):
     assert _data.read_jsonl('x.jsonl.gz') == [b'{"a": 1}', b'{"a": 2}']
 
 
+def test_missing_manifest_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(_data, 'DATA_DIR', tmp_path)
+    _write_gz(tmp_path / 'x.jsonl.gz', b'{"a": 1}\n')
+    with pytest.raises(FileNotFoundError, match=r'MANIFEST\.json'):
+        _data.read_jsonl('x.jsonl.gz')
+
+
+def test_unlisted_file_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(_data, 'DATA_DIR', tmp_path)
+    _write_gz(tmp_path / 'x.jsonl.gz', b'{"a": 1}\n')
+    (tmp_path / 'MANIFEST.json').write_text('{}')
+    with pytest.raises(ValueError, match=r'x\.jsonl\.gz.*not listed'):
+        _data.read_jsonl('x.jsonl.gz')
+
+
 def test_empty_file_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(_data, 'DATA_DIR', tmp_path)
     _write_gz(tmp_path / 'x.jsonl.gz', b'\n')
+    _write_manifest(tmp_path, 'x.jsonl.gz', b'\n')
     with pytest.raises(ValueError, match='no documents'):
         _data.read_jsonl('x.jsonl.gz')
 
@@ -55,6 +76,7 @@ def test_reads_raw_utf8_bytes(tmp_path, monkeypatch):
     monkeypatch.setattr(_data, 'DATA_DIR', tmp_path)
     line = json.dumps({'t': '\u043f\u0440\u0438\u0432\u0435\u0442'}, ensure_ascii=False).encode()
     _write_gz(tmp_path / 'x.jsonl.gz', line + b'\n')
+    _write_manifest(tmp_path, 'x.jsonl.gz', line + b'\n')
     assert _data.read_jsonl('x.jsonl.gz') == [line]
 
 
