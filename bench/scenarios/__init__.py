@@ -8,6 +8,9 @@ from serpyco_rs import MSGPACK, Serializer
 
 ALL_OPS = ('dict_load', 'dict_dump', 'json_load', 'json_dump', 'msgpack_load', 'msgpack_dump')
 
+KINDS = ('train', 'dev', 'final')
+GROUPS = ('flat', 'tagged', 'query', 'strings')
+
 # Name -> kind ('train' | 'dev' | 'final'); the single source of scenario names.
 SCENARIOS: dict[str, str] = {
     'github_rest_issues': 'train',
@@ -51,6 +54,10 @@ def load_scenario(name: str) -> Scenario:
     module = importlib.import_module(f'{__name__}.{name}')
     queries_fn = getattr(module, 'queries', None)
     queries = queries_fn() if queries_fn else []
+    if module.KIND not in KINDS:
+        raise ValueError(f'scenario {name!r}: KIND {module.KIND!r} is not one of {KINDS}')
+    if module.GROUP not in GROUPS:
+        raise ValueError(f'scenario {name!r}: GROUP {module.GROUP!r} is not one of {GROUPS}')
     docs = module.payloads()
     if not docs and not queries:
         raise ValueError(f'scenario {name!r} has neither documents nor queries')

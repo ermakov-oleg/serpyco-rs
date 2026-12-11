@@ -7,7 +7,7 @@ from ._github_rest_models import Commit
 ROOT = list[Commit]
 SERIALIZER_KWARGS: dict = {}
 KIND = 'dev'
-GROUP = 'github_rest'
+GROUP = 'flat'
 
 
 def payloads() -> list[bytes]:

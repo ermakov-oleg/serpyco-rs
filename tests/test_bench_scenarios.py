@@ -1,9 +1,10 @@
 import gzip
 import hashlib
+import importlib
 import json
 
 import pytest
-from bench.scenarios import QueryDict, _data, load_scenario, scenario_names
+from bench.scenarios import GROUPS, KINDS, QueryDict, _data, load_scenario, scenario_names
 from bench.scenarios.check import record_keys, run
 
 
@@ -89,3 +90,18 @@ def test_holdout_records_disjoint():
     train = {d for n in scenario_names('train') for d in record_keys(load_scenario(n))}
     held = {d for k in ('dev', 'final') for n in scenario_names(k) for d in record_keys(load_scenario(n))}
     assert not train & held
+
+
+@pytest.mark.parametrize('name', scenario_names())
+def test_scenario_kind_and_group_valid(name):
+    sc = load_scenario(name)
+    assert sc.kind in KINDS
+    assert sc.group in GROUPS
+
+
+@pytest.mark.parametrize(('attr', 'value'), [('KIND', 'bogus'), ('GROUP', 'github_rest')])
+def test_invalid_kind_or_group_raises(attr, value, monkeypatch):
+    module = importlib.import_module('bench.scenarios.github_rest_issues')
+    monkeypatch.setattr(module, attr, value)
+    with pytest.raises(ValueError, match='github_rest_issues'):
+        load_scenario('github_rest_issues')

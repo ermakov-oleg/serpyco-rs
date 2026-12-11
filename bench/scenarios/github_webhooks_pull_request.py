@@ -116,7 +116,7 @@ PullRequestEvent = Annotated[
 ROOT = PullRequestEvent
 SERIALIZER_KWARGS: dict = {}
 KIND = 'train'
-GROUP = 'github_webhooks'
+GROUP = 'tagged'
 
 
 def payloads() -> list[bytes]:

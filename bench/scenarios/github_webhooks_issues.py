@@ -145,7 +145,7 @@ IssuesEvent = Annotated[
 ROOT = IssuesEvent
 SERIALIZER_KWARGS: dict = {}
 KIND = 'train'
-GROUP = 'github_webhooks'
+GROUP = 'tagged'
 
 
 def payloads() -> list[bytes]:

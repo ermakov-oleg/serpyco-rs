@@ -24,7 +24,7 @@ class PushEvent(WebhookBase):
 ROOT = PushEvent
 SERIALIZER_KWARGS: dict = {}
 KIND = 'train'
-GROUP = 'github_webhooks'
+GROUP = 'flat'
 
 
 def payloads() -> list[bytes]:

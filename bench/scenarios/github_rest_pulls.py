@@ -7,7 +7,7 @@ from ._github_rest_models import PullRequestSimple
 ROOT = list[PullRequestSimple]
 SERIALIZER_KWARGS: dict = {}
 KIND = 'train'
-GROUP = 'github_rest'
+GROUP = 'flat'
 
 
 def payloads() -> list[bytes]:
