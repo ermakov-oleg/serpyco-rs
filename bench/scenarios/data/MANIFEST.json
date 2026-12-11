@@ -55,9 +55,9 @@
   },
   "holdout/openalex_ru.jsonl.gz": {
     "source": "OpenAlex API /works",
-    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=10 (snapshot 2026-12-11)",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=3 (snapshot 2026-12-11)",
     "licence": "CC0-1.0",
-    "sha256": "c735032b234784881dc19c1add070e3fe259485b26de3f1837a83ae5364869a5"
+    "sha256": "865418461ac133b7fe6ebb0e6b2a212864a317c2594d9e820a09cbf4ef7616e6"
   },
   "holdout/stripe_dev.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",
@@ -73,9 +73,9 @@
   },
   "openalex_works.jsonl.gz": {
     "source": "OpenAlex API /works",
-    "upstream_ref": "https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=4; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=4 (snapshot 2026-12-11)",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=2; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=2 (snapshot 2026-12-11)",
     "licence": "CC0-1.0",
-    "sha256": "d7d9ce3bc9bd174e204e25948db98a3a231bbbc03b738424ae3b848bd72e708a"
+    "sha256": "76273a068add1e48eab9eea535a459a45ddc3c30e26807d5f9bf79c0f4f9aeda"
   },
   "stripe.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",

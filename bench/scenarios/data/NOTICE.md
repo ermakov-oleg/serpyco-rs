@@ -156,8 +156,8 @@ Source: https://api.openalex.org/works, queried on 2026-12-11. Licence: CC0 1.0 
 OpenAlex is a live API without revisions; the committed files are the snapshot, a re-run may return other works.
 
 Queries:
-- `openalex_works.jsonl.gz`: https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=4; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=4 (snapshot 2026-12-11)
-- `holdout/openalex_ru.jsonl.gz`: https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=10 (snapshot 2026-12-11)
+- `openalex_works.jsonl.gz`: https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:ja,publication_year:2024&per_page=10&page=2; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=1; https://api.openalex.org/works?filter=language:zh,publication_year:2024&per_page=10&page=2 (snapshot 2026-12-11)
+- `holdout/openalex_ru.jsonl.gz`: https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2024&per_page=12&page=3 (snapshot 2026-12-11)
 
 Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
 unchanged, re-serialized compact with raw UTF-8.

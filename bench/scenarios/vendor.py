@@ -508,10 +508,13 @@ OPENALEX_SNAPSHOT = '2026-12-11'
 # The API is live with no revisions: a re-run may return other works, so the committed files are the snapshot.
 OPENALEX_QUERIES = {
     'openalex_works.jsonl.gz': [
-        'filter=language:ja,publication_year:2024&per_page=4',
-        'filter=language:zh,publication_year:2024&per_page=4',
+        f'filter=language:{lang},publication_year:2024&per_page=10&page={page}'
+        for lang in ('ja', 'zh')
+        for page in (1, 2)
     ],
-    'holdout/openalex_ru.jsonl.gz': ['filter=language:ru,publication_year:2024&per_page=10'],
+    'holdout/openalex_ru.jsonl.gz': [
+        f'filter=language:ru,publication_year:2024&per_page=12&page={page}' for page in (1, 2, 3)
+    ],
 }
 
 WIKIDATA_URL = 'https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev}'
