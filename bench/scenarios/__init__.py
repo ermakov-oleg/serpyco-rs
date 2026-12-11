@@ -27,6 +27,10 @@ SCENARIOS: dict[str, str] = {
     'openalex_works': 'train',
     'openalex_ru': 'final',
     'wikidata_entities': 'final',
+    'listing_search': 'train',
+    'search_query_params': 'train',
+    'query_holdout': 'final',
+    'cyrillic_strings': 'final',
 }
 
 

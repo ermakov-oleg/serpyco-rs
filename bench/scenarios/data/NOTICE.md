@@ -175,3 +175,28 @@ Modifications: labels, descriptions and aliases limited to 36 languages, sitelin
 16 sites, claims capped per datatype and to one statement and one reference per property
 (values untouched); re-serialized compact with raw UTF-8.
 <!-- end wikidata -->
+
+<!-- begin cyrillic_strings -->
+## Cyrillic strings
+
+File: `holdout/cyrillic_strings.jsonl.gz`.
+
+Source: https://api.openalex.org/works, queried on 2026-12-11. Licence: CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/.
+OpenAlex is a live API without revisions; the committed file is the snapshot, a re-run may return other works.
+
+Queries: https://api.openalex.org/works?filter=language:ru,publication_year:2023&select=title,abstract_inverted_index&per_page=50&page=1..16 (snapshot 2026-12-11)
+
+Modifications: titles and abstracts (rebuilt from `abstract_inverted_index` by word position) that contain
+Cyrillic characters, the first 800 distinct ones, as 4 JSON arrays of
+200 strings; raw UTF-8.
+<!-- end cyrillic_strings -->
+
+<!-- begin listing_words -->
+## Listing vocabulary
+
+File: `listing_words.jsonl.gz`.
+
+Source: written for this repository (generic Russian real-estate vocabulary: street and district names, title
+adjectives, description sentences, amenities, first and last names, agency name words). Licence: MIT, same as
+this repository. Nothing is copied from any listing site.
+<!-- end listing_words -->

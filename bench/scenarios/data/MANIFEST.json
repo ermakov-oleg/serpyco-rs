@@ -47,6 +47,12 @@
     "licence": "MIT",
     "sha256": "3dfaffeec0c8d8d4a7016f11b5e7c17086ad8fcf131f14c816eff8e0b753e6a0"
   },
+  "holdout/cyrillic_strings.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2023&select=title,abstract_inverted_index&per_page=50&page=1..16 (snapshot 2026-12-11)",
+    "licence": "CC0-1.0",
+    "sha256": "bb32d2d9bca347fe610c701e637e59cc466eeb8948fe24151eb9938dd83d36ce"
+  },
   "holdout/github_rest_commits.jsonl.gz": {
     "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
     "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
@@ -70,6 +76,12 @@
     "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193",
     "licence": "CC0-1.0",
     "sha256": "26b5aac174981e140bfe319951e85d1ca95aa881606647b4ec9a16bf831d5d1d"
+  },
+  "listing_words.jsonl.gz": {
+    "source": "written for this repository",
+    "upstream_ref": "n/a",
+    "licence": "MIT",
+    "sha256": "46b260106c0c5fb805900a18d4876f4256a4045940480b76d3571028ba157bb8"
   },
   "openalex_works.jsonl.gz": {
     "source": "OpenAlex API /works",

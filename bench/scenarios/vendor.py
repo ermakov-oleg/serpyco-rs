@@ -633,6 +633,69 @@ unchanged, re-serialized compact with raw UTF-8.""",
     )
 
 
+CYRILLIC_STRINGS_PAGES = [
+    f'filter=language:ru,publication_year:2023&select=title,abstract_inverted_index&per_page=50&page={page}'
+    for page in range(1, 17)
+]
+CYRILLIC_STRINGS_DOCS = 4
+CYRILLIC_STRINGS_PER_DOC = 200
+
+
+def has_cyrillic(text: str) -> bool:
+    return any('\u0400' <= ch <= '\u04ff' for ch in text)
+
+
+def abstract_text(inverted: dict[str, list[int]] | None) -> str:
+    words = sorted((pos, word) for word, positions in (inverted or {}).items() for pos in positions)
+    return ' '.join(word for _, word in words)
+
+
+def vendor_cyrillic_strings() -> None:
+    strings: list[str] = []
+    seen: set[str] = set()
+    for query in CYRILLIC_STRINGS_PAGES:
+        for work in json.loads(fetch(f'{OPENALEX_API}?{query}'))['results']:
+            for text in (work['title'] or '', abstract_text(work['abstract_inverted_index'])):
+                if has_cyrillic(text) and text not in seen:
+                    seen.add(text)
+                    strings.append(text)
+    need = CYRILLIC_STRINGS_DOCS * CYRILLIC_STRINGS_PER_DOC
+    if len(strings) < need:
+        raise RuntimeError(f'only {len(strings)} Cyrillic strings fetched, need {need}')
+    n = CYRILLIC_STRINGS_PER_DOC
+    docs = [compact(strings[i * n : (i + 1) * n]) for i in range(CYRILLIC_STRINGS_DOCS)]
+    rel = 'holdout/cyrillic_strings.jsonl.gz'
+    raw = write_jsonl(rel, docs)
+    print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw ({len(strings)} strings fetched)')  # noqa: T201
+    first, last = CYRILLIC_STRINGS_PAGES[0], CYRILLIC_STRINGS_PAGES[-1].rsplit('=', 1)[1]
+    upstream_ref = f'{OPENALEX_API}?{first}..{last} (snapshot {OPENALEX_SNAPSHOT})'
+    update_manifest(
+        {
+            rel: {
+                'source': 'OpenAlex API /works',
+                'upstream_ref': upstream_ref,
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'cyrillic_strings',
+        f"""## Cyrillic strings
+
+File: `{rel}`.
+
+Source: https://api.openalex.org/works, queried on {OPENALEX_SNAPSHOT}. {CC0_NOTE}
+OpenAlex is a live API without revisions; the committed file is the snapshot, a re-run may return other works.
+
+Queries: {upstream_ref}
+
+Modifications: titles and abstracts (rebuilt from `abstract_inverted_index` by word position) that contain
+Cyrillic characters, the first {need} distinct ones, as {CYRILLIC_STRINGS_DOCS} JSON arrays of
+{CYRILLIC_STRINGS_PER_DOC} strings; raw UTF-8.""",
+    )
+
+
 def wikidata_trim(entity: dict[str, Any]) -> None:
     entity['labels'] = {k: v for k, v in entity['labels'].items() if k in WIKIDATA_LANGUAGES}
     entity['descriptions'] = {k: v for k, v in entity['descriptions'].items() if k in WIKIDATA_LANGUAGES}
@@ -706,6 +769,7 @@ SOURCES: dict[str, Callable[[], None]] = {
     'stripe': vendor_stripe,
     'openalex': vendor_openalex,
     'wikidata': vendor_wikidata,
+    'cyrillic_strings': vendor_cyrillic_strings,
 }
 
 
