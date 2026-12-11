@@ -14,6 +14,9 @@ SCENARIOS: dict[str, str] = {
     'github_rest_pulls': 'train',
     'github_rest_repo': 'train',
     'github_rest_commits': 'dev',
+    'github_webhooks_push': 'train',
+    'github_webhooks_issues': 'train',
+    'github_webhooks_pull_request': 'train',
 }
 
 

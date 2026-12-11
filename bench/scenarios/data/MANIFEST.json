@@ -17,6 +17,24 @@
     "licence": "MIT",
     "sha256": "737825050f6522431d50cbab88c6024571604ddcf88db643b2484cc4b1508877"
   },
+  "github_webhooks_issues.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/issues",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "f7a0258960f19c53068816788c7c4daee6411a03295fd783b5911aeee87447ea"
+  },
+  "github_webhooks_pull_request.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/pull_request",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "c8ed9127e4f90ce7dac0092522934f08686b80333c9956ada6f26f6624ff73bf"
+  },
+  "github_webhooks_push.jsonl.gz": {
+    "source": "octokit/webhooks payload-examples/api.github.com/push",
+    "upstream_ref": "aa80c24a3f55354465b8b1438d33dd5602956d0d",
+    "licence": "MIT",
+    "sha256": "8c6ac335019783068d7b458c278361f4d3b2996dbb50a3d678ae33fd34eb2f97"
+  },
   "holdout/github_rest_commits.jsonl.gz": {
     "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
     "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",

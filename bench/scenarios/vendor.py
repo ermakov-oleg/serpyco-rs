@@ -55,6 +55,35 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+WEBHOOKS_MIT = """The MIT License
+
+Copyright (c) 2018 Gregor Martynus
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+"""
+
+WEBHOOKS_REF = 'aa80c24a3f55354465b8b1438d33dd5602956d0d'
+WEBHOOKS_DIR = 'payload-examples/api.github.com'
+WEBHOOKS_EVENTS = ('push', 'issues', 'pull_request')
+WEBHOOKS_RAW = f'https://raw.githubusercontent.com/octokit/webhooks/{WEBHOOKS_REF}'
+WEBHOOKS_TREE = f'https://api.github.com/repos/octokit/webhooks/git/trees/{WEBHOOKS_REF}?recursive=1'
+
 
 def compact(value: Any) -> bytes:
     # json.loads/dumps keep the upstream object key order.
@@ -92,8 +121,7 @@ def update_notice(marker: str, section: str) -> None:
 
 
 def github_examples() -> dict[str, Any]:
-    with urllib.request.urlopen(GITHUB_URL) as resp:
-        return json.loads(resp.read())['components']['examples']
+    return json.loads(fetch(GITHUB_URL))['components']['examples']
 
 
 def harvest(examples: dict[str, Any], item_type: Any, names: set[str]) -> list[dict[str, Any]]:
@@ -197,7 +225,60 @@ Modifications: trimmed to example items, re-serialized compact.
     )
 
 
-SOURCES: dict[str, Callable[[], None]] = {'github_rest': vendor_github_rest}
+def fetch(url: str) -> bytes:
+    with urllib.request.urlopen(url) as resp:
+        return resp.read()
+
+
+def vendor_github_webhooks() -> None:
+    tree = json.loads(fetch(WEBHOOKS_TREE))
+    if tree.get('truncated'):
+        raise RuntimeError('octokit/webhooks tree listing is truncated')
+    paths = sorted(e['path'] for e in tree['tree'] if e['type'] == 'blob')
+    entries = {}
+    for event in WEBHOOKS_EVENTS:
+        prefix = f'{WEBHOOKS_DIR}/{event}/'
+        seen: set[bytes] = set()
+        docs: list[bytes] = []
+        files = [p for p in paths if p.startswith(prefix) and p.endswith('.json')]
+        for path in files:
+            value = json.loads(fetch(f'{WEBHOOKS_RAW}/{path}'))
+            key = json.dumps(value, sort_keys=True).encode()
+            if key not in seen:
+                seen.add(key)
+                docs.append(compact(value))
+        rel = f'github_webhooks_{event}.jsonl.gz'
+        raw = write_jsonl(rel, docs)
+        print(f'{rel}: {len(files)} files, {len(docs)} distinct docs, {len(raw)} bytes raw')  # noqa: T201
+        entries[rel] = {
+            'source': f'octokit/webhooks {WEBHOOKS_DIR}/{event}',
+            'upstream_ref': WEBHOOKS_REF,
+            'licence': 'MIT',
+            'sha256': hashlib.sha256(raw).hexdigest(),
+        }
+    update_manifest(entries)
+    update_notice(
+        'github_webhooks',
+        f"""## GitHub webhook payload examples
+
+Files: `github_webhooks_push.jsonl.gz`, `github_webhooks_issues.jsonl.gz`,
+`github_webhooks_pull_request.jsonl.gz`.
+
+Source: https://github.com/octokit/webhooks at commit `{WEBHOOKS_REF}`,
+directory `{WEBHOOKS_DIR}` (`push`, `issues`, `pull_request`). Licence: MIT.
+
+Modifications: one event per line, identical examples dropped, re-serialized compact.
+
+```
+{WEBHOOKS_MIT.rstrip()}
+```""",
+    )
+
+
+SOURCES: dict[str, Callable[[], None]] = {
+    'github_rest': vendor_github_rest,
+    'webhooks': vendor_github_webhooks,
+}
 
 
 def main() -> None:
