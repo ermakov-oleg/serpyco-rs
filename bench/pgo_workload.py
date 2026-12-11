@@ -8,13 +8,27 @@ import copy
 import functools
 import importlib
 import json
+import os
 import sys
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import time
 from typing import Annotated, Any, Literal, get_args, get_origin, get_type_hints
 
 from serpyco_rs import JSON, MSGPACK, Serializer, ValidationError
-from serpyco_rs.metadata import Discriminator
+from serpyco_rs.metadata import (
+    CustomEncoder,
+    Discriminator,
+    Flatten,
+    Max,
+    MaxLength,
+    Min,
+    MinLength,
+    Pattern,
+    post_load,
+)
+from typing_extensions import Never, TypedDict  # serpyco_rs runtime dependency; typing.Never is 3.11+
 
 from .scenarios import ALL_OPS, Scenario, load_scenario, scenario_names
 
@@ -150,7 +164,9 @@ COUNTS: dict[tuple[str, str], int] = {(n, op): 1 for n in scenario_names('train'
 COSTS: dict[tuple[str, str], float] = {}
 
 
-def units() -> list[Unit]:
+def units(tier: str = 'coverage') -> list[Unit]:
+    if tier not in TIERS:
+        raise ValueError(f'unknown tier {tier!r}')
     out = []
     for name in scenario_names('train'):
         sc = _scenario(name)
@@ -162,6 +178,9 @@ def units() -> list[Unit]:
                 load_calls += count * len(sc.msgpack_docs if op == 'msgpack_load' else sc.docs)
         if load_calls:
             out.append(Unit(name, INVALID, max(1, round(INVALID_SHARE * load_calls))))
+    for prefix, loops, min_tier in (('coverage', COVERAGE, 1), ('floor', FLOOR, 2)):
+        if TIERS.index(tier) >= min_tier:
+            out.extend(Unit(f'{prefix}:{c.name}', op, c.count) for c in loops for op in c.ops)
     return out
 
 
@@ -182,6 +201,9 @@ def shard(units: list[Unit], costs: dict[tuple[str, str], float], i: int, n: int
 
 
 def run_unit(u: Unit) -> None:
+    if u.scenario.startswith(_LOOP_PREFIXES):
+        _run_loop(u)
+        return
     sc = _scenario(u.scenario)
     if u.op == INVALID:
         run_invalid(sc, u.count)
@@ -190,6 +212,287 @@ def run_unit(u: Unit) -> None:
     for _ in range(u.count):
         for x in inputs:
             fn(x)
+
+
+# --- coverage and floor loops ---
+
+
+@dataclass(frozen=True)
+class CoverageLoop:
+    """One serializer exercised over one `value` (valid for dump) with `count` passes per op.
+
+    `items` is the item operations per call (default: len of a list/dict value); `expect_error` marks a load-only
+    loop whose payload `value` (a JSON-compatible object, not dumpable) must fail with `ValidationError` every call.
+    """
+
+    name: str
+    serializer_factory: Callable[[], Serializer]
+    value: Any
+    ops: tuple[str, ...]
+    count: int
+    items: int | None = None
+    expect_error: bool = False
+
+
+def item_count(loop: CoverageLoop) -> int:
+    return loop.items if loop.items is not None else len(loop.value)
+
+
+@dataclass
+class _Tup:
+    t: tuple[int, str, float, bool]
+
+
+class _TD(TypedDict):
+    foo: int
+    bar: str
+
+
+@dataclass
+class _Address:
+    street: str
+    city: str
+    country: str
+
+
+@dataclass
+class _FlatStruct:
+    name: str
+    age: int
+    address: Annotated[_Address, Flatten]
+
+
+@dataclass
+class _FlatDict:
+    name: str
+    age: int
+    metadata: Annotated[dict[str, Any], Flatten]
+
+
+class _AddressTD(TypedDict):
+    street: str
+    city: str
+    country: str
+
+
+class _FlatStructTD(TypedDict):
+    name: str
+    age: int
+    address: Annotated[_AddressTD, Flatten]
+
+
+class _FlatDictTD(TypedDict):
+    name: str
+    age: int
+    metadata: Annotated[dict[str, Any], Flatten]
+
+
+def _flat_struct(i: int) -> _FlatStruct:
+    return _FlatStruct(f'name-{i}', 20 + i, _Address(f'{i} Main St', 'New York', 'USA'))
+
+
+def _flat_dict(i: int) -> _FlatDict:
+    return _FlatDict(f'name-{i}', 20 + i, {'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']})
+
+
+_STRINGS_50 = [f'string-number-{i}' for i in range(50)]
+_ALL_OPS = ('dict_load', 'dict_dump', 'json_load', 'json_dump', 'msgpack_load', 'msgpack_dump')
+_MSGPACK_ONLY = ('msgpack_load', 'msgpack_dump')
+
+
+def _loop(name: str, factory: Callable[[], Serializer], value: Any, count: int, **kw: Any) -> CoverageLoop:
+    return CoverageLoop(name, factory, value, kw.pop('ops', _ALL_OPS), count, **kw)
+
+
+# count x items = 50k item operations per op (never: error construction dominates, so fewer calls).
+COVERAGE: list[CoverageLoop] = [
+    _loop('pattern', lambda: Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]]), _STRINGS_50, 1000),
+    _loop('post_load', lambda: Serializer(list[Annotated[str, post_load(str.strip)]]), _STRINGS_50, 1000),
+    _loop(
+        'tuple',
+        lambda: Serializer(list[_Tup]),
+        [_Tup((i, f'str-{i}', i + 0.5, i % 2 == 0)) for i in range(50)],
+        1000,
+    ),
+    _loop('literal', lambda: Serializer(list[Literal['a', 'b', 'c']]), ['a', 'b', 'c'] * 16 + ['a', 'b'], 1000),
+    _loop('typed_dict', lambda: Serializer(list[_TD]), [_TD(foo=i, bar=f'bar-{i}') for i in range(50)], 1000),
+    _loop('flatten_struct', lambda: Serializer(list[_FlatStruct]), [_flat_struct(i) for i in range(50)], 1000),
+    _loop('flatten_dict', lambda: Serializer(list[_FlatDict]), [_flat_dict(i) for i in range(50)], 1000),
+    _loop(
+        'bytes',
+        lambda: Serializer(list[bytes]),
+        [bytes(range(i, i + 64)) for i in range(50)],
+        1000,
+        ops=_MSGPACK_ONLY,
+    ),
+    _loop(
+        'any',
+        lambda: Serializer(dict[str, Any]),
+        {
+            f'key-{i}': [{'nums': [1.5, i, None], 'ok': i % 2 == 0}, f'text-{i}', i * 0.25, None][i % 4]
+            for i in range(50)
+        },
+        1000,
+    ),
+    _loop(
+        'checked_string',
+        lambda: Serializer(list[Annotated[str, MinLength(1), MaxLength(64)]]),
+        _STRINGS_50,
+        1000,
+    ),
+    _loop(
+        'checked_array',
+        lambda: Serializer(list[Annotated[list[int], MinLength(1), MaxLength(10)]]),
+        [list(range(i % 8 + 1)) for i in range(50)],
+        1000,
+    ),
+    _loop(
+        'checked_dict',
+        lambda: Serializer(list[Annotated[dict[str, int], MinLength(1), MaxLength(100)]]),
+        [{f'k{j}': j for j in range(i % 5 + 1)} for i in range(50)],
+        1000,
+    ),
+    _loop(
+        'bounded_int',
+        lambda: Serializer(list[Annotated[int, Min(0), Max(10_000)]]),
+        [i * 37 % 10_000 for i in range(50)],
+        1000,
+    ),
+    _loop(
+        'bounded_float',
+        lambda: Serializer(list[Annotated[float, Min(0.0), Max(10_000.0)]]),
+        [i * 37.25 % 10_000 for i in range(50)],
+        1000,
+    ),
+    _loop('uuid', lambda: Serializer(list[uuid.UUID]), [uuid.UUID(int=i * 7919 + 1) for i in range(50)], 1000),
+    _loop(
+        'time',
+        lambda: Serializer(list[time]),
+        [time(i % 24, i % 60, (i * 7) % 60, i * 1000) for i in range(50)],
+        1000,
+    ),
+    _loop(
+        'custom_encoder',
+        lambda: Serializer(list[Annotated[str, CustomEncoder[str, str](serialize=str.upper, deserialize=str.lower)]]),
+        _STRINGS_50,
+        1000,
+    ),
+    _loop(
+        'never',
+        lambda: Serializer(list[Never]),
+        [0],
+        10_000,
+        ops=LOAD_OPS,
+        items=1,
+        expect_error=True,
+    ),
+]
+
+_G_STRINGS = [f'string-number-{i}' for i in range(1000)]
+
+# The guard benches' exact shapes and sizes (bench/test_encoders.py, test_codec_encoders.py, test_flatten.py).
+FLOOR: list[CoverageLoop] = [
+    _loop(
+        'list_str_pattern',
+        lambda: Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]]),
+        _G_STRINGS,
+        50,
+    ),
+    _loop(
+        'list_str_constrained',
+        lambda: Serializer(
+            Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)]
+        ),
+        _G_STRINGS,
+        50,
+    ),
+    _loop(
+        'list_literal',
+        lambda: Serializer(list[Literal['foo', 'bar', 1, 2, True]]),
+        ['foo', 'bar', 1, 2, True] * 200,
+        50,
+    ),
+    _loop(
+        'dict_constrained',
+        lambda: Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)]),
+        {str(i): i for i in range(1000)},
+        50,
+    ),
+    _loop('tuple_dataclass', lambda: Serializer(_Tup), _Tup((123, 'foo', 1.5, True)), 50_000, items=1),
+    _loop(
+        'flatten_struct',
+        lambda: Serializer(_FlatStruct),
+        _FlatStruct('John Doe', 30, _Address('123 Main St', 'New York', 'USA')),
+        50_000,
+        items=1,
+    ),
+    _loop(
+        'flatten_dict',
+        lambda: Serializer(_FlatDict),
+        _FlatDict('Jane Smith', 25, {'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']}),
+        50_000,
+        items=1,
+    ),
+    _loop(
+        'flatten_struct_typeddict',
+        lambda: Serializer(_FlatStructTD),
+        _FlatStructTD(
+            name='John Doe', age=30, address=_AddressTD(street='123 Main St', city='New York', country='USA')
+        ),
+        50_000,
+        items=1,
+    ),
+    _loop(
+        'flatten_dict_typeddict',
+        lambda: Serializer(_FlatDictTD),
+        _FlatDictTD(
+            name='Jane Smith',
+            age=25,
+            metadata={'department': 'Engineering', 'level': 'Senior', 'projects': ['A', 'B']},
+        ),
+        50_000,
+        items=1,
+    ),
+]
+
+_LOOP_PREFIXES = ('coverage:', 'floor:')
+
+
+def _find_loop(scenario: str) -> CoverageLoop:
+    prefix, name = scenario.split(':', 1)
+    for c in COVERAGE if prefix == 'coverage' else FLOOR:
+        if c.name == name:
+            return c
+    raise KeyError(scenario)
+
+
+def _loop_payload(loop: CoverageLoop, ser: Serializer, op: str) -> Any:
+    if loop.expect_error:
+        if op == 'dict_load':
+            return loop.value
+        if op == 'json_load':
+            return json.dumps(loop.value).encode()
+        return _ANY.dump(loop.value, codec=MSGPACK)
+    if op.endswith('dump'):
+        return loop.value
+    return ser.dump(loop.value, codec={'dict': None, 'json': JSON, 'msgpack': MSGPACK}[op.split('_', maxsplit=1)[0]])
+
+
+def _run_loop(u: Unit) -> None:
+    loop = _find_loop(u.scenario)
+    ser = loop.serializer_factory()
+    sc = Scenario(u.scenario, 'train', 'flat', loop.ops, ser, [], [], [])
+    payload = _loop_payload(loop, ser, u.op)
+    fn = bound_call(u.op, sc, payload)
+    for _ in range(u.count):
+        if not loop.expect_error:
+            fn()
+            continue
+        try:
+            fn()
+        except ValidationError:
+            continue
+        raise AssertionError(f'{u.scenario}: {u.op} loaded successfully')
 
 
 # --- invalid input ---
@@ -368,12 +671,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m bench.pgo_workload')
     parser.add_argument('--shard', default='0/1', metavar='i/n')
     parser.add_argument('--list', action='store_true')
-    parser.add_argument('--tier', choices=TIERS, default='coverage', help='accepted; tiers are added later')
+    parser.add_argument('--tier', choices=TIERS, help='default: $PGO_TIER, else coverage')
     args = parser.parse_args(argv)
     i, n = (int(x) for x in args.shard.split('/'))
     if not 0 <= i < n:
         parser.error('--shard must be i/n with 0 <= i < n')
-    selected = shard(units(), COSTS, i, n)
+    tier = args.tier or os.environ.get('PGO_TIER', 'coverage')
+    if tier not in TIERS:
+        parser.error(f'PGO_TIER must be one of {TIERS}')
+    selected = shard(units(tier), COSTS, i, n)
     for u in selected:
         if args.list:
             print(f'{u.scenario} {u.op} count={u.count} cost={COSTS.get((u.scenario, u.op), 1.0) * u.count}')  # noqa: T201
