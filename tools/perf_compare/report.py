@@ -17,7 +17,7 @@ class Side:
 class Header:
     base: str
     head: str
-    mode: Literal['PGO', 'non-PGO']
+    mode: Literal['PGO', 'non-PGO', 'mixed']
     python: str
     selection: str
     notes: list[str]
@@ -193,6 +193,8 @@ def _header_lines(header: Header) -> list[str]:
         lines.append(f'results: base {header.results[0]}  head {header.results[1]}')
     if header.mode == 'non-PGO':
         lines.append('mode: non-PGO (wheels built without profile-guided optimization)')
+    if header.mode == 'mixed':
+        lines.append('mode: mixed (one side built with PGO, the other without)')
     lines += [f'note: {n}' for n in header.notes]
     return lines
 

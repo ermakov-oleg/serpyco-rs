@@ -21,6 +21,7 @@ just perf-compare                              # origin/master vs your working t
 just perf-compare --base pypi:<last tag>       # pre-release check against the published wheel
 just perf-compare --head ci:<gh-run-id>        # CI wheel (artifact wheels_ubuntu-latest_<python>)
 just perf-compare --fast -k 'codec and dump'   # plain --release build, pytest -k selection
+just perf-compare --base git:X --base-build fast --head git:X   # PGO vs non-PGO of the same commit
 just perf-compare --no-cache                   # ignore cached builds and measurements
 ```
 
@@ -39,8 +40,9 @@ that is the tolerance for both the base-vs-head delta and the Ir spread between 
 floor is a blind spot of about 12% on ~8K-Ir benchmarks, and a Ct-only change with flat Ir is hidden too.
 "Unstable" lists benches whose Ir spread between repetitions exceeds the tolerance (excluded from the
 table), "Added"/"Removed" are benches present on one side only. The header names both results directories.
-`--fast` builds without PGO, which is not what CI ships; treat small deltas with care. Each bench runs in
-its own process with 2 repetitions, so benches cannot influence each other and instability is visible.
+`--fast` (or `--base-build/--head-build fast` per side) builds without PGO, which is not what CI ships;
+treat small deltas with care. Each bench runs in its own process with 2 repetitions, so benches cannot
+influence each other and instability is visible.
 
 The HEAD bench suite runs against both builds, so an older base may lack what a bench uses. The base side
 tolerates that: modules that fail to import and benches that fail at run time are left out of base's results,

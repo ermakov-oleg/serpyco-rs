@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 import envkey
+import tomllib
 from callgrind_out import parse_profile_dirs
 from report import Header, MatrixResult, Side, compare, matrix_compare, parse_matrix, render, render_matrix
 
@@ -150,20 +151,44 @@ def ensure_worktree(ctx: Ctx, name: str, sha: str, log: Path) -> Path:
     return wt
 
 
-def build_wheel(ctx: Ctx, side: str, sha: str, out: Path) -> None:
+Mode = Literal['pgo', 'fast']
+
+
+def side_mode(a: argparse.Namespace, side: str, src: Source) -> Mode:
+    """Published and CI wheels are PGO builds, so only a git side can be non-PGO."""
+    if src.kind != 'git':
+        return 'pgo'
+    if a.fast:
+        return 'fast'
+    return getattr(a, f'{side}_build') or 'pgo'
+
+
+def header_mode(base: Mode, head: Mode) -> Literal['PGO', 'non-PGO', 'mixed']:
+    if base == head:
+        return 'PGO' if base == 'pgo' else 'non-PGO'
+    return 'mixed'
+
+
+def pgo_sync_groups(pyproject_text: str) -> list[str]:
+    """Dependency groups a PGO build needs: `dev`, plus `pgo` while the commit still defines that group."""
+    groups = tomllib.loads(pyproject_text).get('dependency-groups', {})
+    return ['dev', 'pgo'] if 'pgo' in groups else ['dev']
+
+
+def build_wheel(ctx: Ctx, side: str, sha: str, out: Path, mode: Mode) -> None:
     log = ctx.log(f'{side}-build')
     wt = ensure_worktree(ctx, f'build-{side}', sha, log)
     venv = wt / '.venv'
-    group = 'dev' if ctx.args.fast else 'pgo'
-    run(['uv', 'sync', '--locked', '--group', group, '--no-install-project', '--python', ctx.args.python], log, cwd=wt)
-    mode = 'fast' if ctx.args.fast else 'pgo'
-    env = {
-        'VIRTUAL_ENV': str(venv),
-        'PATH': f'{venv}/bin:{os.environ["PATH"]}',
-        'CARGO_TARGET_DIR': str(ctx.workdir / f'target-{mode}'),
-    }
+    groups = pgo_sync_groups((wt / 'pyproject.toml').read_text()) if mode == 'pgo' else ['dev']
+    sync = ['uv', 'sync', '--locked', '--no-install-project', '--python', ctx.args.python]
+    run(sync + [x for g in groups for x in ('--group', g)], log, cwd=wt)
+    if ctx.args.no_cache:  # a stability check needs each build to start from a clean target dir
+        target = ctx.workdir / 'runs' / ctx.run_id / 'work' / side / 'target'
+    else:
+        target = ctx.workdir / f'target-{mode}'
+    env = {'VIRTUAL_ENV': str(venv), 'PATH': f'{venv}/bin:{os.environ["PATH"]}', 'CARGO_TARGET_DIR': str(target)}
     cmd = [str(venv / 'bin/maturin'), 'build', '--release', '-i', str(venv / 'bin/python'), '--out', str(out)]
-    if not ctx.args.fast:
+    if mode == 'pgo':
         cmd.append('--pgo')
     run(cmd, log, env=env, cwd=wt)
 
@@ -323,23 +348,25 @@ def measure(
     return sorted({i for f in rep_dir.glob('failed-*.txt') for i in f.read_text().split('\n') if i})
 
 
-def has_pgo_fixed(ctx: Ctx, side: str, sha: str) -> bool:
-    try:
-        ctx.git(f'{side}-pgo-check', ['cat-file', '-e', f'{sha}:bench/pgo_fixed.py'])
-    except StepError:
-        return False
-    return True
+def has_deterministic_training(ctx: Ctx, side: str, sha: str) -> bool:
+    for name in ('pgo_fixed', 'pgo_workload'):
+        try:
+            ctx.git(f'{side}-pgo-check', ['cat-file', '-e', f'{sha}:bench/{name}.py'])
+        except StepError:
+            continue
+        return True
+    return False
 
 
 def plan_side(
     ctx: Ctx, side: str, src: Source, sha: str | None, *, fingerprint: str, bench_content: str, expr, rustc: str
 ) -> SidePlan:
     a = ctx.args
-    pgo = src.kind == 'git' and not a.fast
+    mode = side_mode(a, side, src)
     if src.kind == 'git':
-        wheel_id = f'{sha}-{"fast" if a.fast else "pgo"}-py{a.python}-rustc{rustc}'
+        wheel_id = f'{sha}-{mode}-py{a.python}-rustc{rustc}'
         ident = wheel_id
-        if pgo and not has_pgo_fixed(ctx, side, sha):
+        if mode == 'pgo' and not has_deterministic_training(ctx, side, sha):
             ctx.notes.append(f'{side} PGO training is time-based (non-deterministic)')
     elif src.kind == 'pypi':
         wheel_id = ident = f'pypi-{src.value}'
@@ -370,7 +397,10 @@ def run_side(
         else:
             ctx.say(f'[{side}] building wheel for {plan.ident}')
             wheel_dir.parent.mkdir(parents=True, exist_ok=True)
-            atomic_dir(wheel_dir, lambda tmp: (build_wheel(ctx, side, plan.sha, tmp), (tmp / 'ok').touch()))
+            atomic_dir(
+                wheel_dir,
+                lambda tmp: (build_wheel(ctx, side, plan.sha, tmp, side_mode(a, side, plan.src)), (tmp / 'ok').touch()),
+            )
     ctx.say(f'[{side}] preparing venv')
     venv = prepare_venv(ctx, side, plan.src, wheel_dir, bench_wt)
     info = verify_install(ctx, side, venv, bench_wt)
@@ -408,10 +438,10 @@ def run_side(
     return loaded, info, results
 
 
-def describe(plan: SidePlan, fast: bool, info: dict) -> str:
+def describe(plan: SidePlan, mode: Mode, info: dict) -> str:
     src = plan.src
     if src.kind == 'git':
-        what = f'git:{plan.sha[:10]} {"non-PGO" if fast else "PGO"}'
+        what = f'git:{plan.sha[:10]} {"non-PGO" if mode == "fast" else "PGO"}'
     elif src.kind == 'pypi':
         what = f'pypi:{src.value} (published wheel)'
     else:
@@ -502,13 +532,14 @@ def pipeline(ctx: Ctx, base: Source, head: Source) -> tuple[str, int]:
         )
         ctx.say(f'warning: {ctx.notes[-1]}')
     results = [run_side(ctx, p, bench_wt, fingerprint=fingerprint, expr=expr, matrix=nodes) for p in plans]
-    kinds = {p.src.kind for p in plans}
-    if a.fast and kinds != {'git'}:
-        ctx.notes.append('unequal pair: a --fast (non-PGO) build is compared with a published/CI wheel')
+    modes = [side_mode(a, p.side, p.src) for p in plans]
+    for p, m, other in ((plans[0], modes[0], plans[1]), (plans[1], modes[1], plans[0])):
+        if p.src.kind == 'git' and m == 'fast' and other.src.kind != 'git':
+            ctx.notes.append(f'unequal pair: the {p.side} non-PGO build is compared with a published/CI wheel')
     header = Header(
-        base=describe(plans[0], a.fast, results[0][1]),
-        head=describe(plans[1], a.fast, results[1][1]),
-        mode='non-PGO' if a.fast and kinds == {'git'} else 'PGO',
+        base=describe(plans[0], modes[0], results[0][1]),
+        head=describe(plans[1], modes[1], results[1][1]),
+        mode=header_mode(modes[0], modes[1]),
         python=a.python,
         selection=f'matrix:{matrix_path.name}' if a.matrix else expr or 'all',
         notes=ctx.notes,
@@ -546,7 +577,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument('--head', required=True, metavar='SRC', help='same formats as --base')
     p.add_argument('--bench-ref', help='commit whose bench/ is used for both sides (default: head commit)')
     p.add_argument('--run-id', help='run directory name (default: timestamp)')
-    p.add_argument('--fast', action='store_true', help='plain --release build, no PGO')
+    p.add_argument('--fast', action='store_true', help='plain --release build, no PGO (both git sides)')
+    p.add_argument('--base-build', choices=('pgo', 'fast'), help='build mode of a git base (default: pgo)')
+    p.add_argument('--head-build', choices=('pgo', 'fast'), help='build mode of a git head (default: pgo)')
     p.add_argument('--all', action='store_true', help='include competitor benchmarks')
     p.add_argument('-k', help='pytest -k expression selecting benchmarks')
     p.add_argument(
@@ -569,6 +602,9 @@ def main(argv: list[str]) -> int:
     ctx.logs.mkdir(parents=True, exist_ok=True)
     if a.matrix and (a.k or a.all):
         sys.stderr.write('error: --matrix cannot be combined with -k or --all\n')
+        return finish(rundir, 2)
+    if a.fast and (a.base_build or a.head_build):
+        sys.stderr.write('error: --fast cannot be combined with --base-build or --head-build\n')
         return finish(rundir, 2)
     with (ctx.workdir / '.lock').open('w') as lock:
         try:

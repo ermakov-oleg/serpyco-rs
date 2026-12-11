@@ -222,3 +222,94 @@ def test_main_rejects_matrix_with_k_or_all(extra, tmp_path, no_subprocess, capsy
     argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
     assert compare.main([*argv, '--matrix', 'm.txt', *extra]) == 2
     assert 'error:' in capsys.readouterr().err
+
+
+def test_pgo_sync_groups():
+    assert compare.pgo_sync_groups('[dependency-groups]\ndev = []\npgo = ["x"]\n') == ['dev', 'pgo']
+    assert compare.pgo_sync_groups('[dependency-groups]\ndev = []\n') == ['dev']
+    assert compare.pgo_sync_groups('[project]\nname = "x"\n') == ['dev']
+
+
+def _plan_for(ctx, side, sha, monkeypatch):
+    monkeypatch.setattr(ctx, 'git', lambda name, args: '')
+    src = compare.Source('git', sha)
+    return compare.plan_side(ctx, side, src, sha, fingerprint='f', bench_content='b', expr=None, rustc='1')
+
+
+def test_side_build_modes_in_wheel_id(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, '--base-build', 'fast', '--head-build', 'pgo')
+    base = _plan_for(ctx, 'base', 'abc', monkeypatch)
+    head = _plan_for(ctx, 'head', 'abc', monkeypatch)
+    assert base.wheel_id == 'abc-fast-py3.13-rustc1'
+    assert head.wheel_id == 'abc-pgo-py3.13-rustc1'
+    assert base.key != head.key
+    assert compare.header_mode('fast', 'pgo') == 'mixed'
+    assert compare.header_mode('pgo', 'pgo') == 'PGO'
+    assert compare.header_mode('fast', 'fast') == 'non-PGO'
+
+
+def test_fast_sets_both_sides_and_published_sides_count_as_pgo(tmp_path):
+    ctx = _ctx(tmp_path, '--fast')
+    git, pypi = compare.Source('git', 'a'), compare.Source('pypi', '1')
+    assert compare.side_mode(ctx.args, 'base', git) == 'fast'
+    assert compare.side_mode(ctx.args, 'head', pypi) == 'pgo'
+    assert compare.side_mode(_ctx(tmp_path).args, 'head', git) == 'pgo'
+
+
+@pytest.mark.parametrize('extra', ['--base-build', '--head-build'])
+def test_fast_conflicts_with_side_build(extra, tmp_path, no_subprocess, capsys):
+    argv = ['--base', 'git:a', '--head', 'git:b', '--workdir', str(tmp_path), '--run-id', 'r']
+    assert compare.main([*argv, '--fast', extra, 'pgo']) == 2
+    assert 'error:' in capsys.readouterr().err
+
+
+def test_deterministic_training_detects_workload(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path)
+
+    def git(name, args):
+        if args[-1].endswith('pgo_fixed.py'):
+            raise compare.StepError(Path('x.log'))
+        return ''
+
+    monkeypatch.setattr(ctx, 'git', git)
+    assert compare.has_deterministic_training(ctx, 'head', 'abc')
+    monkeypatch.setattr(ctx, 'git', lambda name, args: (_ for _ in ()).throw(compare.StepError(Path('x.log'))))
+    assert not compare.has_deterministic_training(ctx, 'head', 'abc')
+
+
+def test_time_based_note_only_for_pgo_git_side_without_training(tmp_path, monkeypatch):
+    ctx = _ctx(tmp_path, '--base-build', 'fast')
+    monkeypatch.setattr(ctx, 'git', lambda name, args: (_ for _ in ()).throw(compare.StepError(Path('x.log'))))
+    src = compare.Source('git', 'abc')
+    for side in ('base', 'head'):
+        compare.plan_side(ctx, side, src, 'abc', fingerprint='f', bench_content='b', expr=None, rustc='1')
+    assert ctx.notes == ['head PGO training is time-based (non-deterministic)']
+
+
+def _build_env(tmp_path, monkeypatch, side, *extra):
+    ctx = _ctx(tmp_path, *extra)
+    wt = tmp_path / 'wt'
+    wt.mkdir(exist_ok=True)
+    (wt / 'pyproject.toml').write_text('[dependency-groups]\ndev = []\npgo = []\n')
+    monkeypatch.setattr(compare, 'ensure_worktree', lambda *a, **k: wt)
+    calls = []
+    monkeypatch.setattr(compare, 'run', lambda cmd, log, env=None, cwd=None, **k: calls.append((cmd, env)))
+    compare.build_wheel(ctx, side, 'abc', tmp_path / 'out', 'pgo')
+    return calls
+
+
+def test_no_cache_target_dir_per_side(tmp_path, monkeypatch):
+    env = {
+        side: _build_env(tmp_path, monkeypatch, side, '--no-cache')[1][1]['CARGO_TARGET_DIR']
+        for side in ('base', 'head')
+    }
+    assert env['base'] != env['head']
+    assert env['base'].endswith('runs/r/work/base/target')
+    shared = _build_env(tmp_path, monkeypatch, 'base')[1][1]['CARGO_TARGET_DIR']
+    assert shared == str(tmp_path / 'target-pgo')
+
+
+def test_build_wheel_groups_and_pgo_flag(tmp_path, monkeypatch):
+    sync, build = _build_env(tmp_path, monkeypatch, 'base')
+    assert sync[0][sync[0].index('--group') + 1 :][:3] == ['dev', '--group', 'pgo']
+    assert '--pgo' in build[0]
