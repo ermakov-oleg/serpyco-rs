@@ -80,9 +80,24 @@ def _call(op: str, sc: Scenario) -> Callable[[Any], Any]:
     raise ValueError(f'unknown op {op!r}')
 
 
-def op_call(op: str, sc: Scenario) -> Callable[[Any], Any]:
-    """The timed call of `op`, applied to one prepared input."""
-    return _call(op, sc)
+def bound_call(op: str, sc: Scenario, inp: Any) -> Callable[[], Any]:
+    """Zero-arg timed callable for the benches: one Python frame around the bare serializer call."""
+    ser = sc.serializer
+    if op == 'dict_load':
+        return lambda: ser.load(inp)
+    if op == 'dict_dump':
+        return lambda: ser.dump(inp)
+    if op == 'json_load':
+        return lambda: ser.load(inp, codec=JSON)
+    if op == 'json_dump':
+        return lambda: ser.dump(inp, codec=JSON)
+    if op == 'msgpack_load':
+        return lambda: ser.load(inp, codec=MSGPACK)
+    if op == 'msgpack_dump':
+        return lambda: ser.dump(inp, codec=MSGPACK)
+    if op == 'query_params':
+        return lambda: ser.load_query_params(inp)
+    raise ValueError(f'unknown op {op!r}')
 
 
 def prepare_input(op: str, sc: Scenario, raw: Any) -> Any:
@@ -131,7 +146,7 @@ def _scenario_ops(name: str) -> tuple[str, ...]:
 # Repetitions of a full pass over a unit's inputs.
 COUNTS: dict[tuple[str, str], int] = {(n, op): 1 for n in scenario_names('train') for op in _scenario_ops(n)}
 
-# Estimated cost of a whole unit at its frozen count; missing entries weigh 1.0.
+# Cost of ONE pass over a unit's inputs (invalid_load: one call); missing entries weigh 1.0.
 COSTS: dict[tuple[str, str], float] = {}
 
 
@@ -144,7 +159,7 @@ def units() -> list[Unit]:
             count = COUNTS[(name, op)]
             out.append(Unit(name, op, count))
             if op in LOAD_OPS:
-                load_calls += count * len(OPS_IMPL[op](sc)[0])
+                load_calls += count * len(sc.msgpack_docs if op == 'msgpack_load' else sc.docs)
         if load_calls:
             out.append(Unit(name, INVALID, max(1, round(INVALID_SHARE * load_calls))))
     return out
@@ -152,13 +167,17 @@ def units() -> list[Unit]:
 
 def shard(units: list[Unit], costs: dict[tuple[str, str], float], i: int, n: int) -> list[Unit]:
     """Longest-processing-time assignment: heaviest unit first onto the lightest shard."""
-    ordered = sorted(units, key=lambda u: (-costs.get((u.scenario, u.op), 1.0), u.scenario, u.op))
+
+    def weight(u: Unit) -> float:
+        return costs.get((u.scenario, u.op), 1.0) * u.count
+
+    ordered = sorted(units, key=lambda u: (-weight(u), u.scenario, u.op))
     loads = [0.0] * n
     parts: list[list[Unit]] = [[] for _ in range(n)]
     for u in ordered:
         k = loads.index(min(loads))
         parts[k].append(u)
-        loads[k] += costs.get((u.scenario, u.op), 1.0)
+        loads[k] += weight(u)
     return parts[i]
 
 
@@ -357,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     selected = shard(units(), COSTS, i, n)
     for u in selected:
         if args.list:
-            print(f'{u.scenario} {u.op} count={u.count} cost={COSTS.get((u.scenario, u.op), 1.0)}')  # noqa: T201
+            print(f'{u.scenario} {u.op} count={u.count} cost={COSTS.get((u.scenario, u.op), 1.0) * u.count}')  # noqa: T201
         else:
             run_unit(u)
     return 0

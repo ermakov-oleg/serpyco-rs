@@ -30,8 +30,8 @@ def test_invalid_mutation_that_loads_fails(monkeypatch):
 def test_mutations_raise_validation_error():
     for n in scenario_names('train'):
         sc = load_scenario(n)
-        if 'dict_load' in sc.ops:
-            run_invalid(sc, len(mutations(sc)))
+        if {'dict_load', 'json_load', 'msgpack_load'} & set(sc.ops):
+            run_invalid(sc, len(mutations(sc)))  # cycles through every emitted (path, payload) pair
 
 
 def test_run_unit_smoke():

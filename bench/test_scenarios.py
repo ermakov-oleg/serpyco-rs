@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from .pgo_workload import op_call, prepare_input
+from .pgo_workload import bound_call, prepare_input
 from .scenarios import ALL_OPS, SCENARIOS, Scenario, load_scenario
 
 
@@ -35,17 +35,16 @@ def _capped_doc(docs: list[bytes]) -> bytes:
 
 
 def _prepare(sc: Scenario, op: str):
-    fn = op_call(op, sc)
     if op == 'query_params':
+        ser = sc.serializer
         queries = sc.queries
 
         def load_all():
             for q in queries:
-                fn(q)
+                ser.load_query_params(q)
 
         return load_all
-    inp = prepare_input(op, sc, _capped_doc(sc.docs))
-    return lambda: fn(inp)
+    return bound_call(op, sc, prepare_input(op, sc, _capped_doc(sc.docs)))
 
 
 def _params():
