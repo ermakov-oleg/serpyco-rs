@@ -20,6 +20,10 @@ SCENARIOS: dict[str, str] = {
     'github_webhooks_push': 'train',
     'github_webhooks_issues': 'train',
     'github_webhooks_pull_request': 'train',
+    'adaptive_cards': 'train',
+    'adaptive_cards_dev': 'dev',
+    'stripe': 'train',
+    'stripe_dev': 'dev',
 }
 
 

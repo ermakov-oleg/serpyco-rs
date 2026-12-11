@@ -4,6 +4,7 @@ Not used by training or CI. Usage: python bench/scenarios/vendor.py <source>
 """
 
 import argparse
+import copy
 import gzip
 import hashlib
 import io
@@ -83,6 +84,65 @@ WEBHOOKS_DIR = 'payload-examples/api.github.com'
 WEBHOOKS_EVENTS = ('push', 'issues', 'pull_request')
 WEBHOOKS_RAW = f'https://raw.githubusercontent.com/octokit/webhooks/{WEBHOOKS_REF}'
 WEBHOOKS_TREE = f'https://api.github.com/repos/octokit/webhooks/git/trees/{WEBHOOKS_REF}?recursive=1'
+
+ADAPTIVE_REF = 'fe15495477905d2f83b27cb5a4acc8295da5fdc0'
+ADAPTIVE_DIR = 'samples/v1.5/Scenarios'
+ADAPTIVE_API = f'https://api.github.com/repos/microsoft/AdaptiveCards/contents/{ADAPTIVE_DIR}?ref={ADAPTIVE_REF}'
+ADAPTIVE_RAW = f'https://raw.githubusercontent.com/microsoft/AdaptiveCards/{ADAPTIVE_REF}/{ADAPTIVE_DIR}'
+# Dev split by name: `Input.Time`/`Input.Number`, the RTL form, a Table and a large ColumnSet card.
+ADAPTIVE_DEV = ('InputsWithValidation', 'InputFormWithRTL', 'FlightUpdateTable', 'WeatherLarge')
+
+ADAPTIVE_MIT = """MIT License
+
+Copyright (c) 2017 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+STRIPE_REF = 'b24b692a59cb9a8f5924a17858b1a138784b8f46'
+STRIPE_PATH = 'openapi/fixtures3.json'
+STRIPE_URL = f'https://raw.githubusercontent.com/stripe/openapi/{STRIPE_REF}/{STRIPE_PATH}'
+
+STRIPE_MIT = """The MIT License
+
+Copyright (c) 2011- Stripe, Inc. (https://stripe.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+"""
+# Dev split by object type: none of these is a training root (nor nested in one).
+STRIPE_DEV_TYPES = ('account', 'bank_account', 'person', 'coupon', 'refund')
 
 
 def compact(value: Any) -> bytes:
@@ -275,9 +335,178 @@ Modifications: one event per line, identical examples dropped, re-serialized com
     )
 
 
+def vendor_adaptive_cards() -> None:
+    names = sorted(e['name'] for e in json.loads(fetch(ADAPTIVE_API)) if e['name'].endswith('.json'))
+    train: list[bytes] = []
+    dev: list[bytes] = []
+    for name in names:
+        doc = compact(json.loads(fetch(f'{ADAPTIVE_RAW}/{name}')))
+        (dev if name[: -len('.json')] in ADAPTIVE_DEV else train).append(doc)
+    if len(dev) != len(ADAPTIVE_DEV):
+        raise RuntimeError(f'dev cards not all found upstream: {ADAPTIVE_DEV}')
+    entries = {}
+    for rel, docs in (('adaptive_cards.jsonl.gz', train), ('holdout/adaptive_cards_dev.jsonl.gz', dev)):
+        raw = write_jsonl(rel, docs)
+        print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+        entries[rel] = {
+            'source': f'microsoft/AdaptiveCards {ADAPTIVE_DIR}',
+            'upstream_ref': ADAPTIVE_REF,
+            'licence': 'MIT',
+            'sha256': hashlib.sha256(raw).hexdigest(),
+        }
+    update_manifest(entries)
+    update_notice(
+        'adaptive_cards',
+        f"""## Adaptive Cards samples
+
+Files: `adaptive_cards.jsonl.gz`, `holdout/adaptive_cards_dev.jsonl.gz` (dev cards: {', '.join(ADAPTIVE_DEV)}).
+
+Source: https://github.com/microsoft/AdaptiveCards at commit `{ADAPTIVE_REF}`,
+directory `{ADAPTIVE_DIR}`. Licence: MIT.
+
+Modifications: one card per line, re-serialized compact.
+
+```
+{ADAPTIVE_MIT.rstrip()}
+```""",
+    )
+
+
+def _vary(obj: dict[str, Any], i: int) -> dict[str, Any]:
+    """Copy of a fixture object with a distinct id (the last two chars replaced)."""
+    o = copy.deepcopy(obj)
+    o['id'] = f'{o["id"][:-2]}{i:02d}'
+    return o
+
+
+def _stripe_list(url: str, items: list[Any]) -> dict[str, Any]:
+    return {'object': 'list', 'data': items, 'has_more': len(items) >= 10, 'url': url}
+
+
+def stripe_training_docs(fx: dict[str, Any]) -> list[dict[str, Any]]:
+    """List envelopes of varied fixture objects (distinct ids, expanded/collapsed links) plus the bare fixtures."""
+    cus, ch, pi, prod, price = fx['customer'], fx['charge'], fx['payment_intent'], fx['product'], fx['price']
+    txn, pm, disc, deleted_cus = fx['balance_transaction'], fx['payment_method'], fx['discount'], fx['deleted_customer']
+
+    customers = []
+    for i in range(12):
+        c = _vary(cus, i)
+        if i % 3 == 1:
+            c['address'] = pm['billing_details']['address']
+            c['email'], c['phone'], c['name'] = (
+                pm['billing_details']['email'],
+                pm['billing_details']['phone'],
+                'Jenny Rosen',
+            )
+            c['metadata'] = pm['metadata']
+            c['discount'] = disc
+        if i % 4 == 3:
+            c['discount'] = None
+            c['preferred_locales'] = ['en', 'fr']
+        customers.append(c)
+
+    charges = []
+    for i in range(15):
+        c = _vary(ch, i)
+        if i % 3 == 0:
+            c['customer'] = cus['id']
+        elif i % 3 == 1:
+            c['customer'] = customers[i % len(customers)]
+        if i % 5 == 2:
+            c['customer'] = deleted_cus
+        if i % 2:
+            c['balance_transaction'] = _vary(txn, i)
+        if i % 4 == 0:
+            c['payment_intent'] = pi['id']
+        charges.append(c)
+
+    intents = []
+    for i in range(10):
+        p = _vary(pi, i)
+        if i % 2:
+            p['payment_method'] = _vary(pm, i)
+            p['latest_charge'] = ch['id']
+        if i % 3 == 2:
+            p['latest_charge'] = _vary(ch, i)
+            p['customer'] = cus['id']
+        intents.append(p)
+
+    products, prices = [], []
+    for i in range(15):
+        pr = _vary(prod, i)
+        if i % 3 == 0:
+            pr['default_price'] = _vary(price, i)
+        if i % 4 == 1:
+            pr['images'] = ['https://example.com/t-shirt.png']
+            pr['marketing_features'] = [{'name': 'Organic cotton'}]
+        products.append(pr)
+    for i in range(20):
+        p = _vary(price, i)
+        if i % 4 == 0:
+            p['product'] = products[i % len(products)]
+        elif i % 7 == 3:
+            p['product'] = fx['deleted_product']
+        if i % 5 == 4:
+            p['type'], p['recurring'], p['unit_amount'], p['unit_amount_decimal'] = 'one_time', None, 1099, '1099'
+        prices.append(p)
+
+    return [
+        _stripe_list('/v1/customers', customers),
+        _stripe_list('/v1/charges', charges),
+        _stripe_list('/v1/payment_intents', intents),
+        _stripe_list('/v1/products', products),
+        _stripe_list('/v1/prices', prices),
+        _stripe_list('/v1/balance_transactions', [_vary(txn, i) for i in range(10)]),
+        cus,
+        ch,
+        pi,
+        prod,
+        price,
+        txn,
+        pm,
+    ]
+
+
+def vendor_stripe() -> None:
+    fx = json.loads(fetch(STRIPE_URL))['resources']
+    train = stripe_training_docs(fx)
+    dev = [_stripe_list(f'/v1/{t}s', [fx[t]]) for t in STRIPE_DEV_TYPES] + [fx[t] for t in STRIPE_DEV_TYPES]
+    entries = {}
+    for rel, docs in (('stripe.jsonl.gz', train), ('holdout/stripe_dev.jsonl.gz', dev)):
+        raw = write_jsonl(rel, [compact(d) for d in docs])
+        print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+        entries[rel] = {
+            'source': f'stripe/openapi {STRIPE_PATH}',
+            'upstream_ref': STRIPE_REF,
+            'licence': 'MIT',
+            'sha256': hashlib.sha256(raw).hexdigest(),
+        }
+    update_manifest(entries)
+    update_notice(
+        'stripe',
+        f"""## Stripe API object fixtures
+
+Files: `stripe.jsonl.gz`, `holdout/stripe_dev.jsonl.gz`.
+
+Source: https://github.com/stripe/openapi at commit `{STRIPE_REF}`,
+file `{STRIPE_PATH}`. Licence: MIT.
+
+Modifications: training documents are list envelopes of fixture objects copied with distinct ids, a few
+fields filled from other fixtures and some links expanded, plus the bare fixtures (deterministic, no
+randomness). The dev file holds object types absent from training ({', '.join(STRIPE_DEV_TYPES)}), as the
+bare fixtures and as one-item list envelopes. Re-serialized compact.
+
+```
+{STRIPE_MIT.rstrip()}
+```""",
+    )
+
+
 SOURCES: dict[str, Callable[[], None]] = {
     'github_rest': vendor_github_rest,
     'webhooks': vendor_github_webhooks,
+    'adaptive_cards': vendor_adaptive_cards,
+    'stripe': vendor_stripe,
 }
 
 

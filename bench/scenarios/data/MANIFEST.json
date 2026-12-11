@@ -1,4 +1,10 @@
 {
+  "adaptive_cards.jsonl.gz": {
+    "source": "microsoft/AdaptiveCards samples/v1.5/Scenarios",
+    "upstream_ref": "fe15495477905d2f83b27cb5a4acc8295da5fdc0",
+    "licence": "MIT",
+    "sha256": "932857f1653b3405e7ea011292f0b3d9f525bd88c803c85f24b3929e577202ff"
+  },
   "github_rest_issues.jsonl.gz": {
     "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
     "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
@@ -35,10 +41,28 @@
     "licence": "MIT",
     "sha256": "8c6ac335019783068d7b458c278361f4d3b2996dbb50a3d678ae33fd34eb2f97"
   },
+  "holdout/adaptive_cards_dev.jsonl.gz": {
+    "source": "microsoft/AdaptiveCards samples/v1.5/Scenarios",
+    "upstream_ref": "fe15495477905d2f83b27cb5a4acc8295da5fdc0",
+    "licence": "MIT",
+    "sha256": "3dfaffeec0c8d8d4a7016f11b5e7c17086ad8fcf131f14c816eff8e0b753e6a0"
+  },
   "holdout/github_rest_commits.jsonl.gz": {
     "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
     "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
     "licence": "MIT",
     "sha256": "b68a09d5e9acc2fd4f00bf42008ba9c8bf8f17af4dabf7b96f006ebb7e1ce7e0"
+  },
+  "holdout/stripe_dev.jsonl.gz": {
+    "source": "stripe/openapi openapi/fixtures3.json",
+    "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
+    "licence": "MIT",
+    "sha256": "8a82ed52e241da0ab205080150559c13dd66db171a0dc6fb3a93f5084cc47741"
+  },
+  "stripe.jsonl.gz": {
+    "source": "stripe/openapi openapi/fixtures3.json",
+    "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
+    "licence": "MIT",
+    "sha256": "4039e0fd14e0d2665b47e7884f488414d7729799d23bab73a29909930cfab4b4"
   }
 }
