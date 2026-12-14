@@ -19,7 +19,7 @@ _sync-ci group:
 
 # Install a pre-built wheel into the project virtualenv created by uv sync.
 _install-wheel wheel_dir="wheels":
-    {{uv}} pip install --python {{venv}} --no-index --no-deps --find-links {{wheel_dir}} --reinstall serpyco-rs
+    {{uv}} pip install --python {{venv}} --no-index --no-deps --find-links {{wheel_dir}} --only-binary serpyco-rs --reinstall serpyco-rs
 
 # === Setup ===
 
@@ -88,6 +88,21 @@ rust-lint: (_rust-fmt "fix") _rust-clippy
 # === CI entry points (use pre-built wheel, no auto-fix) ===
 
 ci-test args="tests/": (_sync-ci "dev") (_install-wheel "wheels") (_run-tests args)
+
+ci-test-versions +versions:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    # No -e: keep going so one run reports every broken interpreter.
+    failed=()
+    for v in {{versions}}; do
+        echo "::group::Python $v"
+        UV_PYTHON="$v" {{just_executable()}} ci-test || failed+=("$v")
+        echo "::endgroup::"
+    done
+    if [ ${#failed[@]} -gt 0 ]; then
+        echo "::error::Tests failed on Python: ${failed[*]}"
+        exit 1
+    fi
 
 ci-lint: (_sync-ci "lint") (_run-lint "check")
 
