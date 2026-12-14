@@ -9,6 +9,7 @@ exclude = [
     { path = "bench/scenarios/**", format = "sdist" },
     { path = "bench/test_scenarios.py", format = "sdist" },
     { path = "tests/test_bench_scenarios.py", format = "sdist" },
+    { path = "tests/test_pgo_workload.py", format = "sdist" },
 ]
 # Kept quote-free: maturin runs it via `cmd /C` on Windows. See bench/pgo_train.py.
 pgo-command = 'python bench/pgo_train.py'

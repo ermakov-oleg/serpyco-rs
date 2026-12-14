@@ -3,7 +3,7 @@ import itertools
 import sys
 
 import pytest
-from bench import pgo_workload
+from bench import pgo_train, pgo_workload
 from bench.pgo_workload import COVERAGE, FLOOR, Unit, mutations, run_invalid, run_unit, shard, units
 from bench.scenarios import load_scenario, scenario_names
 
@@ -135,25 +135,45 @@ def test_floor_loops_mass_is_bounded():
     assert pgo_workload._loop_costs(pgo_workload.COSTS, 'floor') <= 0.20 * scenario_mass
 
 
-@pytest.mark.parametrize('exit_codes', [[0, 1], [0, 5]])
+class _FakeProcs:
+    def __init__(self, exit_codes):
+        self.codes = iter(exit_codes)
+        self.spawned = []
+        self.live = 0
+        self.max_live = 0
+
+    def popen(self, argv, **kwargs):
+        self.spawned.append((argv, kwargs))
+        self.live += 1
+        self.max_live = max(self.max_live, self.live)
+        outer = self
+
+        class Proc:
+            def wait(self):
+                outer.live -= 1
+                return next(outer.codes)
+
+        return Proc()
+
+
+@pytest.mark.parametrize('exit_codes', [[0] * 7 + [1], [5] + [0] * 7])
 def test_train_fails_when_a_shard_fails(monkeypatch, exit_codes):
-    from bench import pgo_train
-
-    codes = iter(exit_codes)
-    spawned = []
-
-    class FakeProc:
-        def __init__(self, argv, **kwargs):
-            spawned.append((argv, kwargs))
-            self.code = next(codes)
-
-        def wait(self):
-            return self.code
-
+    fake = _FakeProcs(exit_codes)
     monkeypatch.setenv('PGO_TRAIN_JOBS', '2')
-    monkeypatch.setattr(pgo_train.subprocess, 'Popen', FakeProc)
+    monkeypatch.setattr(pgo_train.subprocess, 'Popen', fake.popen)
     assert pgo_train.main() == 1
-    assert [a for a, _ in spawned] == [
-        [sys.executable, '-m', 'bench.pgo_workload', '--shard', f'{i}/2'] for i in range(2)
+    assert len(fake.spawned) == 8  # every shard runs even after a failure
+
+
+@pytest.mark.parametrize(('jobs', 'cpus', 'expected_live'), [('2', 14, 2), ('', 3, 3), ('', 64, 8), ('100', 4, 8)])
+def test_train_shards_are_fixed_and_pinned(monkeypatch, jobs, cpus, expected_live):
+    fake = _FakeProcs([0] * 8)
+    monkeypatch.setenv('PGO_TRAIN_JOBS', jobs)
+    monkeypatch.setattr(pgo_train.os, 'cpu_count', lambda: cpus)
+    monkeypatch.setattr(pgo_train.subprocess, 'Popen', fake.popen)
+    assert pgo_train.main() == 0
+    assert [a for a, _ in fake.spawned] == [
+        [sys.executable, '-m', 'bench.pgo_workload', '--shard', f'{i}/8'] for i in range(8)
     ]
-    assert all(kw['cwd'] == pgo_train.ROOT for _, kw in spawned)
+    assert all(kw['cwd'] == pgo_train.ROOT and kw['env']['PYTHONHASHSEED'] == '0' for _, kw in fake.spawned)
+    assert fake.max_live == expected_live

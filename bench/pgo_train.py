@@ -1,7 +1,8 @@
 """PGO training run (`pgo-command` in pyproject.toml).
 
 A script rather than an inline command: maturin runs it through `cmd /C` on Windows,
-which mangles quotes. Shards bench/pgo_workload.py over PGO_TRAIN_JOBS processes.
+which mangles quotes. Splits bench/pgo_workload.py into a fixed number of shards and runs at most
+PGO_TRAIN_JOBS of them at a time.
 """
 
 import os
@@ -11,15 +12,24 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Fixed, so the shard split (and the profile) does not depend on the machine's cpu count.
+SHARDS = 8
 
 
 def main() -> int:
-    jobs = max(1, min(8, int(os.environ.get('PGO_TRAIN_JOBS') or os.cpu_count() or 1)))
-    procs = [
-        subprocess.Popen([sys.executable, '-m', 'bench.pgo_workload', '--shard', f'{i}/{jobs}'], cwd=ROOT)
-        for i in range(jobs)
-    ]
-    codes = [p.wait() for p in procs]  # wait for all shards, no short-circuit
+    jobs = max(1, min(SHARDS, int(os.environ.get('PGO_TRAIN_JOBS') or os.cpu_count() or 1)))
+    env = {**os.environ, 'PYTHONHASHSEED': '0'}
+    codes = []
+    running: list[subprocess.Popen] = []
+    for i in range(SHARDS):
+        if len(running) == jobs:
+            codes.append(running.pop(0).wait())
+        running.append(
+            subprocess.Popen(
+                [sys.executable, '-m', 'bench.pgo_workload', '--shard', f'{i}/{SHARDS}'], cwd=ROOT, env=env
+            )
+        )
+    codes += [p.wait() for p in running]  # wait for all shards, no short-circuit
     return 1 if any(codes) else 0
 
 
