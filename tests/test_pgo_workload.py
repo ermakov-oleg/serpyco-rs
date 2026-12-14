@@ -147,7 +147,11 @@ def test_non_ascii_bytes_counts_valid_json_loads_only(monkeypatch):
 def test_loop_string_bytes_counts_utf8_bytes_of_keys_and_values(monkeypatch):
     loop = CoverageLoop('x', lambda: Serializer(dict[str, str]), {'k\u00e9': 'ab'}, ('json_load',), 1)
     monkeypatch.setattr(pgo_workload, '_find_loop', lambda scenario: loop)
-    assert pgo_workload._loop_string_bytes.__wrapped__('coverage:x') == (3, 5)
+    assert pgo_workload._loop_string_bytes.__wrapped__('coverage:x') == (2, 5)
+
+
+def test_high_bit_bytes_counts_bytes_not_strings():
+    assert pgo_workload._high_bit_bytes(iter(['ab', '\u0430\u0431'])) == (4, 6)
 
 
 def test_frozen_tables_match_the_start_mix():

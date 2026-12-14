@@ -901,7 +901,7 @@ def _text_items() -> list[str]:
 
 
 # Frozen by `text_count_for`: the smallest count that lifts `non_ascii_bytes` to that percent, all else unchanged.
-TEXT_COUNTS: dict[int, int] = {10: 238, 25: 3873, 40: 9325}
+TEXT_COUNTS: dict[int, int] = {10: 474, 25: 4920, 40: 12197}
 TEXT: list[CoverageLoop] = [
     _loop(
         'sentences',
@@ -1193,20 +1193,24 @@ def non_ascii_weighted(counts: dict[tuple[str, str], int]) -> float:
     return non_ascii / total if total else 0.0
 
 
+def _high_bit_bytes(strings: Iterator[str]) -> tuple[int, int]:
+    """(bytes >= 0x80, all bytes) of the UTF-8 encoding: jiter's x86 string decode branches per byte."""
+    encoded = [s.encode() for s in strings]
+    return sum(sum(b >= 0x80 for b in e) for e in encoded), sum(len(e) for e in encoded)
+
+
 @functools.cache
 def _doc_string_bytes(name: str) -> tuple[int, int]:
-    """(non-ASCII, all) UTF-8 string bytes of one pass over a scenario's JSON documents."""
-    sizes = [(len(s.encode()), s.isascii()) for d in _scenario(name).docs for s in _strings(json.loads(d))]
-    return sum(n for n, ascii_ in sizes if not ascii_), sum(n for n, _ in sizes)
+    """(high-bit, all) UTF-8 string bytes of one pass over a scenario's JSON documents."""
+    return _high_bit_bytes(s for d in _scenario(name).docs for s in _strings(json.loads(d)))
 
 
 @functools.cache
 def _loop_string_bytes(scenario: str) -> tuple[int, int]:
-    """(non-ASCII, all) UTF-8 string bytes of one `json_load` payload of a coverage or floor loop."""
+    """(high-bit, all) UTF-8 string bytes of one `json_load` payload of a coverage, floor or text loop."""
     loop = _find_loop(scenario)
     payload = _loop_payload(loop, loop.serializer_factory(), 'json_load')
-    sizes = [(len(s.encode()), s.isascii()) for s in _strings(json.loads(payload))]
-    return sum(n for n, ascii_ in sizes if not ascii_), sum(n for n, _ in sizes)
+    return _high_bit_bytes(_strings(json.loads(payload)))
 
 
 def _non_ascii_totals(counts: dict[tuple[str, str], int], tier: str, text_share: int) -> tuple[int, int, int, int]:
@@ -1233,7 +1237,7 @@ def _non_ascii_totals(counts: dict[tuple[str, str], int], tier: str, text_share:
 def non_ascii_bytes(
     counts: dict[tuple[str, str], int], tier: str = DEFAULT_TIER, text_share: int = DEFAULT_TEXT_SHARE
 ) -> float:
-    """Non-ASCII share of the string bytes the valid JSON-load calls parse, weighted by repetitions."""
+    """High-bit (>= 0x80) share of the string bytes the valid JSON-load calls parse, weighted by repetitions."""
     n, t, tn, tt = _non_ascii_totals(counts, tier, text_share)
     return (n + tn) / (t + tt) if t + tt else 0.0
 
