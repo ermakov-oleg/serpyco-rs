@@ -288,6 +288,18 @@ COSTS: dict[tuple[str, str], float] = {
     ('coverage:custom_encoder', 'json_load'): 5.311e04,
     ('coverage:custom_encoder', 'msgpack_dump'): 3.552e04,
     ('coverage:custom_encoder', 'msgpack_load'): 4.363e04,
+    ('coverage:dict_bool', 'dict_dump'): 1.885e04,
+    ('coverage:dict_bool', 'dict_load'): 2.024e04,
+    ('coverage:dict_bool', 'json_dump'): 2.827e04,
+    ('coverage:dict_bool', 'json_load'): 6.819e04,
+    ('coverage:dict_bool', 'msgpack_dump'): 1.727e04,
+    ('coverage:dict_bool', 'msgpack_load'): 4.622e04,
+    ('coverage:dict_float', 'dict_dump'): 1.857e04,
+    ('coverage:dict_float', 'dict_load'): 2.193e04,
+    ('coverage:dict_float', 'json_dump'): 6.856e04,
+    ('coverage:dict_float', 'json_load'): 8.491e04,
+    ('coverage:dict_float', 'msgpack_dump'): 2.179e04,
+    ('coverage:dict_float', 'msgpack_load'): 5.544e04,
     ('coverage:flatten_dict', 'dict_dump'): 1.891e05,
     ('coverage:flatten_dict', 'dict_load'): 2.776e05,
     ('coverage:flatten_dict', 'json_dump'): 3.704e05,
@@ -414,6 +426,18 @@ COSTS: dict[tuple[str, str], float] = {
     ('floor:flatten_struct_typeddict', 'json_load'): 1.129e04,
     ('floor:flatten_struct_typeddict', 'msgpack_dump'): 8.758e03,
     ('floor:flatten_struct_typeddict', 'msgpack_load'): 1.030e04,
+    ('floor:list_bool', 'dict_dump'): 2.838e04,
+    ('floor:list_bool', 'dict_load'): 6.714e04,
+    ('floor:list_bool', 'json_dump'): 1.012e05,
+    ('floor:list_bool', 'json_load'): 1.702e05,
+    ('floor:list_bool', 'msgpack_dump'): 3.282e04,
+    ('floor:list_bool', 'msgpack_load'): 6.532e04,
+    ('floor:list_float', 'dict_dump'): 3.402e04,
+    ('floor:list_float', 'dict_load'): 7.998e04,
+    ('floor:list_float', 'json_dump'): 8.089e05,
+    ('floor:list_float', 'json_load'): 6.621e05,
+    ('floor:list_float', 'msgpack_dump'): 9.090e04,
+    ('floor:list_float', 'msgpack_load'): 2.924e05,
     ('floor:list_literal', 'dict_dump'): 2.086e05,
     ('floor:list_literal', 'dict_load'): 2.068e05,
     ('floor:list_literal', 'json_dump'): 3.359e05,
@@ -669,6 +693,8 @@ COVERAGE: list[CoverageLoop] = [
     _loop('literal', lambda: Serializer(list[Literal['a', 'b', 'c']]), ['a', 'b', 'c'] * 16 + ['a', 'b'], 1000),
     _loop('bool', lambda: Serializer(list[bool]), [i % 3 == 0 for i in range(50)], 1000),
     _loop('none', lambda: Serializer(list[type(None)]), [None] * 50, 1000),
+    _loop('dict_float', lambda: Serializer(dict[str, float]), {f'key-{i}': i * 1.5 for i in range(50)}, 1000),
+    _loop('dict_bool', lambda: Serializer(dict[str, bool]), {f'key-{i}': i % 3 == 0 for i in range(50)}, 1000),
     # Root scalars run the standalone leaf bodies; inside containers they are inlined into the container's loop.
     _loop('root_bool', lambda: Serializer(bool), True, 20_000, items=1),
     _loop('root_int', lambda: Serializer(int), 12345, 20_000, items=1),
@@ -751,13 +777,16 @@ COVERAGE: list[CoverageLoop] = [
 _G_STRINGS = [f'string-number-{i}' for i in range(1000)]
 
 # The guard benches' exact shapes and sizes (bench/test_encoders.py, test_codec_encoders.py, test_flatten.py).
-# The four list/dict loops carry 10_000 (the old per-shape weight): at 50 the guard benches regressed +12..27% Ir.
+# The big list/dict loops carry FLOOR_COUNT (the old per-shape weight): at 50 the guard benches regressed +12..27% Ir.
+FLOOR_COUNT = 10_000
+# list[float] / list[bool] at FLOOR_COUNT would push the floor tier past its mass bound.
+SCALAR_FLOOR_COUNT = 3_000
 FLOOR: list[CoverageLoop] = [
     _loop(
         'list_str_pattern',
         lambda: Serializer(list[Annotated[str, Pattern(r'^string-number-\d+$')]]),
         _G_STRINGS,
-        10_000,
+        FLOOR_COUNT,
     ),
     _loop(
         'list_str_constrained',
@@ -765,19 +794,21 @@ FLOOR: list[CoverageLoop] = [
             Annotated[list[Annotated[str, MinLength(1), MaxLength(64)]], MinLength(1), MaxLength(10_000)]
         ),
         _G_STRINGS,
-        10_000,
+        FLOOR_COUNT,
     ),
     _loop(
         'list_literal',
         lambda: Serializer(list[Literal['foo', 'bar', 1, 2, True]]),
         ['foo', 'bar', 1, 2, True] * 200,
-        10_000,
+        FLOOR_COUNT,
     ),
+    _loop('list_float', lambda: Serializer(list[float]), [i * 1.5 for i in range(1000)], SCALAR_FLOOR_COUNT),
+    _loop('list_bool', lambda: Serializer(list[bool]), [True, False] * 500, SCALAR_FLOOR_COUNT),
     _loop(
         'dict_constrained',
         lambda: Serializer(Annotated[dict[str, int], MinLength(1), MaxLength(10_000)]),
         {str(i): i for i in range(1000)},
-        10_000,
+        FLOOR_COUNT,
     ),
     _loop('tuple_simple_types', lambda: Serializer(tuple[int, str, bool]), (123, 'foo', True), 50_000, items=1),
     _loop(
@@ -1099,6 +1130,39 @@ def non_ascii_weighted(counts: dict[tuple[str, str], int]) -> float:
     return non_ascii / total if total else 0.0
 
 
+@functools.cache
+def _doc_string_bytes(name: str) -> tuple[int, int]:
+    """(non-ASCII, all) UTF-8 string bytes of one pass over a scenario's JSON documents."""
+    sizes = [(len(s.encode()), s.isascii()) for d in _scenario(name).docs for s in _strings(json.loads(d))]
+    return sum(n for n, ascii_ in sizes if not ascii_), sum(n for n, _ in sizes)
+
+
+@functools.cache
+def _loop_string_bytes(scenario: str) -> tuple[int, int]:
+    """(non-ASCII, all) UTF-8 string bytes of one `json_load` payload of a coverage or floor loop."""
+    loop = _find_loop(scenario)
+    payload = _loop_payload(loop, loop.serializer_factory(), 'json_load')
+    sizes = [(len(s.encode()), s.isascii()) for s in _strings(json.loads(payload))]
+    return sum(n for n, ascii_ in sizes if not ascii_), sum(n for n, _ in sizes)
+
+
+def non_ascii_bytes(counts: dict[tuple[str, str], int], tier: str = DEFAULT_TIER) -> float:
+    """Non-ASCII share of the string bytes the valid JSON-load calls parse, weighted by repetitions."""
+    non_ascii = total = 0
+    for (name, op), count in counts.items():
+        if op == 'json_load':
+            n, t = _doc_string_bytes(name)
+            non_ascii += n * count
+            total += t * count
+    for u in units(tier):
+        loop = _find_loop(u.scenario) if u.scenario.startswith(_LOOP_PREFIXES) else None
+        if loop is not None and u.op == 'json_load' and not loop.expect_error:
+            n, t = _loop_string_bytes(u.scenario)
+            non_ascii += n * u.count
+            total += t * u.count
+    return non_ascii / total if total else 0.0
+
+
 def _loop_costs(costs: dict[tuple[str, str], float], tier: str) -> float:
     loops = COVERAGE if tier == 'coverage' else FLOOR
     return sum(costs.get((f'{tier}:{c.name}', op), 1.0) * c.count for c in loops for op in c.ops)
@@ -1132,6 +1196,7 @@ def mix_report(counts: dict[tuple[str, str], int], costs: dict[tuple[str, str], 
     out['coverage'] = coverage_mass / (scenario_mass + invalid_mass + coverage_mass)
     out['invalid_load_calls'] = invalid_calls_total / load_calls_total if load_calls_total else 0.0
     out['non_ascii_weighted'] = non_ascii_weighted(counts)
+    out['non_ascii_bytes'] = non_ascii_bytes(counts)
     return out
 
 

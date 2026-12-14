@@ -4,8 +4,9 @@ import sys
 
 import pytest
 from bench import pgo_train, pgo_workload
-from bench.pgo_workload import COVERAGE, FLOOR, Unit, mutations, run_invalid, run_unit, shard, units
+from bench.pgo_workload import COVERAGE, FLOOR, CoverageLoop, Unit, mutations, run_invalid, run_unit, shard, units
 from bench.scenarios import load_scenario, scenario_names
+from serpyco_rs import Serializer
 
 
 def test_units_cover_every_training_scenario_op():
@@ -121,8 +122,35 @@ def test_mix_report_non_ascii_weighted(monkeypatch):
     assert pgo_workload.non_ascii_weighted({('a', 'x'): 2, ('b', 'y'): 1}) == 20 / 300
 
 
+def test_non_ascii_bytes_counts_valid_json_loads_only(monkeypatch):
+    loops = {
+        'coverage:x': CoverageLoop('x', lambda: None, [], ('json_load',), 3),
+        'coverage:bad': CoverageLoop('bad', lambda: None, [], ('json_load',), 1, expect_error=True),
+    }
+    monkeypatch.setattr(pgo_workload, '_doc_string_bytes', lambda name: {'a': (10, 100)}[name])
+    monkeypatch.setattr(pgo_workload, '_loop_string_bytes', lambda scenario: (20, 50))
+    monkeypatch.setattr(pgo_workload, '_find_loop', lambda scenario: loops[scenario])
+    monkeypatch.setattr(
+        pgo_workload,
+        'units',
+        lambda tier=None: (
+            [Unit('coverage:x', 'json_load', 3), Unit('coverage:bad', 'json_load', 1)]
+            + [Unit('coverage:x', 'dict_load', 9)]
+        ),
+    )
+    counts = {('a', 'json_load'): 2, ('a', 'dict_load'): 5, ('a', 'invalid_load'): 7}
+    assert pgo_workload.non_ascii_bytes(counts) == (10 * 2 + 20 * 3) / (100 * 2 + 50 * 3)
+
+
+def test_loop_string_bytes_counts_utf8_bytes_of_keys_and_values(monkeypatch):
+    loop = CoverageLoop('x', lambda: Serializer(dict[str, str]), {'k\u00e9': 'ab'}, ('json_load',), 1)
+    monkeypatch.setattr(pgo_workload, '_find_loop', lambda scenario: loop)
+    assert pgo_workload._loop_string_bytes.__wrapped__('coverage:x') == (3, 5)
+
+
 def test_frozen_tables_match_the_start_mix():
     report = pgo_workload.mix_report(pgo_workload.COUNTS, pgo_workload.COSTS)
+    assert 0 < report['non_ascii_bytes'] < report['non_ascii_weighted']
     assert 0.01 <= report['coverage'] <= 0.02
     assert report['non_ascii_weighted'] >= 0.10
     for dim, shares in pgo_workload.TARGETS.items():
@@ -133,6 +161,26 @@ def test_frozen_tables_match_the_start_mix():
 def test_floor_loops_mass_is_bounded():
     scenario_mass = sum(pgo_workload.COSTS[k] * c for k, c in pgo_workload.COUNTS.items())
     assert pgo_workload._loop_costs(pgo_workload.COSTS, 'floor') <= 0.20 * scenario_mass
+
+
+def test_scalar_loops_cover_the_guard_bench_shapes():
+    loops = {c.name: c for c in FLOOR}
+    assert loops['list_float'].value == [i * 1.5 for i in range(1000)]
+    assert loops['list_bool'].value == [True, False] * 500
+    assert {'dict_float', 'dict_bool'} <= {c.name for c in COVERAGE}
+    for name in ('list_float', 'list_bool'):
+        assert set(loops[name].ops) == set(pgo_workload.ALL_OPS) - {'query_params'}
+
+
+def test_every_loop_has_costs():
+    missing = [
+        (f'{p}:{c.name}', op)
+        for p, loops in (('coverage', COVERAGE), ('floor', FLOOR))
+        for c in loops
+        for op in c.ops
+        if (f'{p}:{c.name}', op) not in pgo_workload.COSTS
+    ]
+    assert not missing
 
 
 class _FakeProcs:
