@@ -98,7 +98,8 @@ ci-test-versions +versions:
         echo "::group::Python $v"
         # A bare "3.14" may resolve to a free-threaded build; pin the GIL one.
         py="$v"; [[ "$v" == *t ]] || py="$v+gil"
-        UV_PYTHON="$py" "{{just_executable()}}" ci-test || failed+=("$v")
+        # uv does not auto-download for a "+gil" request, so install first.
+        {{uv}} python install "$v" && UV_PYTHON="$py" "{{just_executable()}}" ci-test || failed+=("$v")
         echo "::endgroup::"
     done
     if [ ${#failed[@]} -gt 0 ]; then
