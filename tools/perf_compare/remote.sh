@@ -106,7 +106,8 @@ resolve() { # name spec
             local id="${spec#ci:}" dest="$TMP/ci-$name"
             [[ "$id" =~ ^[0-9]+$ ]] || { echo "error: bad CI run id '$id'" >&2; exit 2; }
             mkdir -p "$dest"
-            gh run download "$id" -n "wheels_ubuntu-latest_$PYVER" -D "$dest" >&2
+            local suffix=gil; [ "$PYVER" = 3.13 ] && suffix=3.13; [[ "$PYVER" == *t ]] && suffix=ft
+            gh run download "$id" -n "wheels_ubuntu-latest_$suffix" -D "$dest" >&2
             sha="$(gh run view "$id" --json headSha -q .headSha)"
             git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" >&2
             echo "$name: $spec -> wheel from CI run, commit ${sha:0:10}" >&2

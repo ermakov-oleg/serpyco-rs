@@ -33,18 +33,23 @@ jobs:
             interpreters: "3.13"
             pgo: true
             wheels: 1
-          - name: rest
+          - name: gil
             python: |
               3.10
               3.11
               3.12
               3.14
-              3.14t
               3.15
-              3.15t
-            interpreters: "3.10 3.11 3.12 3.14 3.14t 3.15 3.15t"
+            interpreters: "3.10 3.11 3.12 3.14 3.15"
             pgo: false
-            wheels: 7
+            wheels: 5
+          - name: ft
+            python: |
+              3.14t
+              3.15t
+            interpreters: "3.14t 3.15t"
+            pgo: false
+            wheels: 2
         include:
           - os: macos-latest
             target: universal2-apple-darwin
@@ -359,7 +364,7 @@ jobs:
     name: release
     runs-on: ubuntu-latest
     if: startsWith(github.event.ref, 'refs/tags')
-    needs: [build, linux-cross, test]
+    needs: [build, linux-cross, test, lint]
     permissions: {}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

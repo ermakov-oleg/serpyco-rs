@@ -96,7 +96,9 @@ ci-test-versions +versions:
     failed=()
     for v in {{versions}}; do
         echo "::group::Python $v"
-        UV_PYTHON="$v" "{{just_executable()}}" ci-test || failed+=("$v")
+        # A bare "3.14" may resolve to a free-threaded build; pin the GIL one.
+        py="$v"; [[ "$v" == *t ]] || py="$v+gil"
+        UV_PYTHON="$py" "{{just_executable()}}" ci-test || failed+=("$v")
         echo "::endgroup::"
     done
     if [ ${#failed[@]} -gt 0 ]; then
