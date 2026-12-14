@@ -55,7 +55,7 @@ def test_tagged_scenarios_have_a_wrong_discriminator_mutation():
 
 
 def _prefixes(tier):
-    return {u.scenario.split(':')[0] for u in units(tier=tier) if ':' in u.scenario}
+    return {u.scenario.split(':')[0] for u in units(tier=tier) if ':' in u.scenario} - {'text'}
 
 
 def test_tier_selection():
@@ -63,6 +63,8 @@ def test_tier_selection():
     assert _prefixes('coverage') == {'coverage'}
     assert _prefixes('floor') == {'coverage', 'floor'}
     assert units() == units(tier='floor')
+    for tier in pgo_workload.TIERS:
+        assert {u.scenario for u in units(tier) if u.scenario.startswith('text:')} == {'text:sentences'}
 
 
 def test_tier_env_and_flag(monkeypatch, capsys):
@@ -75,7 +77,7 @@ def test_tier_env_and_flag(monkeypatch, capsys):
     assert 'coverage:' in out
     assert 'floor:' not in out
     pgo_workload.main(['--list', '--tier', 'scenarios'])
-    assert ':' not in capsys.readouterr().out.replace('PGO', '')
+    assert ':' not in capsys.readouterr().out.replace('text:', '')
 
 
 def test_coverage_loops_run():
@@ -133,7 +135,7 @@ def test_non_ascii_bytes_counts_valid_json_loads_only(monkeypatch):
     monkeypatch.setattr(
         pgo_workload,
         'units',
-        lambda tier=None: (
+        lambda tier=None, text_share=None: (
             [Unit('coverage:x', 'json_load', 3), Unit('coverage:bad', 'json_load', 1)]
             + [Unit('coverage:x', 'dict_load', 9)]
         ),
@@ -175,12 +177,53 @@ def test_scalar_loops_cover_the_guard_bench_shapes():
 def test_every_loop_has_costs():
     missing = [
         (f'{p}:{c.name}', op)
-        for p, loops in (('coverage', COVERAGE), ('floor', FLOOR))
+        for p, loops in (('coverage', COVERAGE), ('floor', FLOOR), ('text', pgo_workload.TEXT))
         for c in loops
         for op in c.ops
         if (f'{p}:{c.name}', op) not in pgo_workload.COSTS
     ]
     assert not missing
+
+
+@pytest.mark.parametrize('percent', pgo_workload.TEXT_SHARES)
+def test_frozen_text_counts_hit_their_target(percent):
+    counts = pgo_workload.COUNTS
+    got = pgo_workload.non_ascii_bytes(counts, text_share=percent) * 100
+    assert percent <= got <= percent + 1
+    assert pgo_workload.TEXT_COUNTS[percent] == pgo_workload.text_count_for(percent)
+
+
+def test_text_loop_is_free_text_from_training_words():
+    (loop,) = pgo_workload.TEXT
+    assert len(loop.value) == 1000
+    sizes = [len(s.encode()) for s in loop.value]
+    assert 40 <= min(sizes) and max(sizes) <= 500
+    assert sum(not s.isascii() for s in loop.value) > 950
+    assert set(loop.ops) == {'json_load', 'msgpack_load', 'json_dump', 'msgpack_dump'}
+
+
+def test_text_share_env_and_flag(monkeypatch, capsys):
+    def count(*argv):
+        pgo_workload.main(['--list', '--tier', 'scenarios', *argv])
+        return {
+            line.split()[2]
+            for line in capsys.readouterr().out.splitlines()
+            if line.startswith('text:sentences json_load')
+        }
+
+    monkeypatch.delenv('PGO_TEXT_SHARE', raising=False)
+    assert count() == {f'count={pgo_workload.TEXT_COUNTS[pgo_workload.DEFAULT_TEXT_SHARE]}'}
+    monkeypatch.setenv('PGO_TEXT_SHARE', '25')
+    assert count() == {f'count={pgo_workload.TEXT_COUNTS[25]}'}
+    assert count('--text-share', '40') == {f'count={pgo_workload.TEXT_COUNTS[40]}'}
+
+
+def test_train_passes_text_share_env_to_every_shard(monkeypatch):
+    procs = _FakeProcs([0] * pgo_train.SHARDS)
+    monkeypatch.setenv('PGO_TEXT_SHARE', '40')
+    monkeypatch.setattr(pgo_train.subprocess, 'Popen', procs.popen)
+    assert pgo_train.main() == 0
+    assert {kw['env']['PGO_TEXT_SHARE'] for _, kw in procs.spawned} == {'40'}
 
 
 class _FakeProcs:

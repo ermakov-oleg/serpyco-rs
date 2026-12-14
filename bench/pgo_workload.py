@@ -10,6 +10,7 @@ import importlib
 import json
 import math
 import os
+import random
 import statistics
 import sys
 import time as _time
@@ -34,6 +35,7 @@ from serpyco_rs.metadata import (
 from typing_extensions import Never, TypedDict  # serpyco_rs runtime dependency; typing.Never is 3.11+
 
 from .scenarios import ALL_OPS, Scenario, load_scenario, scenario_names
+from .scenarios._data import read_jsonl
 
 
 INVALID = 'invalid_load'
@@ -41,6 +43,8 @@ INVALID_SHARE = 0.02
 LOAD_OPS = ('dict_load', 'json_load', 'msgpack_load')
 TIERS = ('scenarios', 'coverage', 'floor')
 DEFAULT_TIER = 'floor'
+TEXT_SHARES = (10, 25, 40)
+DEFAULT_TEXT_SHARE = 10
 
 _ANY: Serializer[Any, Any] = Serializer(Any)
 
@@ -526,6 +530,10 @@ COSTS: dict[tuple[str, str], float] = {
     ('stripe', 'json_load'): 1.086e07,
     ('stripe', 'msgpack_dump'): 6.568e06,
     ('stripe', 'msgpack_load'): 6.256e06,
+    ('text:sentences', 'json_dump'): 8.742e05,
+    ('text:sentences', 'json_load'): 1.246e07,
+    ('text:sentences', 'msgpack_dump'): 3.539e05,
+    ('text:sentences', 'msgpack_load'): 3.952e06,
 }
 
 
@@ -542,9 +550,11 @@ def invalid_calls(sc: Scenario, counts: dict[tuple[str, str], int]) -> int:
     return max(1, round(INVALID_SHARE * calls)) if calls else 0
 
 
-def units(tier: str = DEFAULT_TIER) -> list[Unit]:
+def units(tier: str = DEFAULT_TIER, text_share: int = DEFAULT_TEXT_SHARE) -> list[Unit]:
     if tier not in TIERS:
         raise ValueError(f'unknown tier {tier!r}')
+    if text_share not in TEXT_COUNTS:
+        raise ValueError(f'unknown text share {text_share!r}')
     out = []
     for name in scenario_names('train'):
         sc = _scenario(name)
@@ -555,6 +565,7 @@ def units(tier: str = DEFAULT_TIER) -> list[Unit]:
     for prefix, loops, min_tier in (('coverage', COVERAGE, 1), ('floor', FLOOR, 2)):
         if TIERS.index(tier) >= min_tier:
             out.extend(Unit(f'{prefix}:{c.name}', op, c.count) for c in loops for op in c.ops)
+    out.extend(Unit(f'text:{c.name}', op, TEXT_COUNTS[text_share]) for c in TEXT for op in c.ops)
     return out
 
 
@@ -849,12 +860,64 @@ FLOOR: list[CoverageLoop] = [
     ),
 ]
 
-_LOOP_PREFIXES = ('coverage:', 'floor:')
+
+def _text_items() -> list[str]:
+    """1000 free-text strings (titles and descriptions, 60-400 bytes) from the training vocabulary."""
+    vocab = {}
+    for line in read_jsonl('listing_words.jsonl.gz'):
+        doc = json.loads(line)
+        vocab[doc['category']] = doc['items']
+    frag = vocab['fragments']
+    rng = random.Random(31_913)
+    latin = ['WiFi', 'Smart TV', 'LED', 'ID', 'SPA', 'NEW']
+    out = []
+    for _ in range(1000):
+        if rng.random() < 0.3:
+            text = (
+                f'{rng.choice(vocab["title_adjectives"])} {rng.choice(vocab["property_nouns"])}, '
+                f'{rng.randint(1, 4)} {frag["rooms_word"]}, {rng.randint(18, 140)} {frag["area_unit"]}, '
+                f'{frag["street_prefix"]} {rng.choice(vocab["streets"])}, {frag["house_prefix"]} {rng.randint(1, 120)}'
+            )
+        else:
+            target = rng.randint(120, 400)
+            parts: list[str] = []
+            size = 0
+            while True:
+                sentence = rng.choice(vocab['sentences'])
+                if size + len(sentence.encode()) > target and parts:
+                    break
+                parts.append(sentence)
+                size += len(sentence.encode()) + 1
+            text = ' '.join(parts)
+            if rng.random() < 0.3:
+                name = rng.choice(vocab['agency_words'])
+                text += (
+                    f' {frag["complex_prefix"]} \u00ab{name}\u00bb \u2014 {rng.randint(2, 40)} {frag["floor_word"]}.'
+                )
+        if rng.random() < 0.35:
+            text += f' {rng.choice(latin)} {rng.randint(1, 9999)}'
+        out.append(text)
+    return out
+
+
+# Frozen by `text_count_for`: the smallest count that lifts `non_ascii_bytes` to that percent, all else unchanged.
+TEXT_COUNTS: dict[int, int] = {10: 238, 25: 3873, 40: 9325}
+TEXT: list[CoverageLoop] = [
+    _loop(
+        'sentences',
+        lambda: Serializer(list[str]),
+        _text_items(),
+        TEXT_COUNTS[DEFAULT_TEXT_SHARE],
+        ops=('json_load', 'msgpack_load', 'json_dump', 'msgpack_dump'),
+    )
+]
+
+_LOOP_PREFIXES = ('coverage:', 'floor:', 'text:')
 
 
 def _find_loop(scenario: str) -> CoverageLoop:
     prefix, name = scenario.split(':', 1)
-    for c in COVERAGE if prefix == 'coverage' else FLOOR:
+    for c in {'coverage': COVERAGE, 'floor': FLOOR, 'text': TEXT}[prefix]:
         if c.name == name:
             return c
     raise KeyError(scenario)
@@ -1146,21 +1209,45 @@ def _loop_string_bytes(scenario: str) -> tuple[int, int]:
     return sum(n for n, ascii_ in sizes if not ascii_), sum(n for n, _ in sizes)
 
 
-def non_ascii_bytes(counts: dict[tuple[str, str], int], tier: str = DEFAULT_TIER) -> float:
-    """Non-ASCII share of the string bytes the valid JSON-load calls parse, weighted by repetitions."""
-    non_ascii = total = 0
+def _non_ascii_totals(counts: dict[tuple[str, str], int], tier: str, text_share: int) -> tuple[int, int, int, int]:
+    """(non-ASCII, all) string bytes of the valid JSON loads, without and with the text loop."""
+    non_ascii = total = text_non_ascii = text_total = 0
     for (name, op), count in counts.items():
         if op == 'json_load':
             n, t = _doc_string_bytes(name)
             non_ascii += n * count
             total += t * count
-    for u in units(tier):
+    for u in units(tier, text_share):
         loop = _find_loop(u.scenario) if u.scenario.startswith(_LOOP_PREFIXES) else None
         if loop is not None and u.op == 'json_load' and not loop.expect_error:
             n, t = _loop_string_bytes(u.scenario)
-            non_ascii += n * u.count
-            total += t * u.count
-    return non_ascii / total if total else 0.0
+            if u.scenario.startswith('text:'):
+                text_non_ascii += n * u.count
+                text_total += t * u.count
+            else:
+                non_ascii += n * u.count
+                total += t * u.count
+    return non_ascii, total, text_non_ascii, text_total
+
+
+def non_ascii_bytes(
+    counts: dict[tuple[str, str], int], tier: str = DEFAULT_TIER, text_share: int = DEFAULT_TEXT_SHARE
+) -> float:
+    """Non-ASCII share of the string bytes the valid JSON-load calls parse, weighted by repetitions."""
+    n, t, tn, tt = _non_ascii_totals(counts, tier, text_share)
+    return (n + tn) / (t + tt) if t + tt else 0.0
+
+
+def text_count_for(percent: int, counts: dict[tuple[str, str], int] = COUNTS, tier: str = DEFAULT_TIER) -> int:
+    """Smallest text-loop count that brings `non_ascii_bytes` to `percent` (integer byte arithmetic, no timing)."""
+    n, t, _, _ = _non_ascii_totals(counts, tier, DEFAULT_TEXT_SHARE)
+    text_n, text_t = _loop_string_bytes('text:sentences')
+    # (n + k * text_n) * 100 >= percent * (t + k * text_t), solved for k
+    need = percent * t - 100 * n
+    gain = 100 * text_n - percent * text_t
+    if gain <= 0:
+        raise ValueError(f'text loop cannot reach {percent}%')
+    return max(1, -(-need // gain))
 
 
 def _loop_costs(costs: dict[tuple[str, str], float], tier: str) -> float:
@@ -1230,7 +1317,7 @@ def measure_wall_costs() -> dict[tuple[str, str], float]:
         if any(op in LOAD_OPS for op in sc.ops):
             n = len(mutations(sc))
             costs[(name, INVALID)] = _median_seconds(functools.partial(run_invalid, sc, n)) / n
-    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR)):
+    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR), ('text', TEXT)):
         for loop in loops:
             for op in loop.ops:
                 u = Unit(f'{prefix}:{loop.name}', op, loop.count)
@@ -1265,6 +1352,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--shard', default='0/1', metavar='i/n')
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--tier', choices=TIERS, help=f'default: $PGO_TIER, else {DEFAULT_TIER}')
+    parser.add_argument(
+        '--text-share', type=int, choices=TEXT_SHARES, help=f'default: $PGO_TEXT_SHARE, else {DEFAULT_TEXT_SHARE}'
+    )
     parser.add_argument('--calibrate', action='store_true', help='print COSTS, COUNTS and the realised mix')
     parser.add_argument(
         '--costs-from', default='wall', metavar='wall|FILE', help='wall, or a JSON {"scenario op": cost}'
@@ -1282,7 +1372,10 @@ def main(argv: list[str] | None = None) -> int:
     tier = args.tier or os.environ.get('PGO_TIER', DEFAULT_TIER)
     if tier not in TIERS:
         parser.error(f'PGO_TIER must be one of {TIERS}')
-    selected = shard(units(tier), COSTS, i, n)
+    text_share = args.text_share or int(os.environ.get('PGO_TEXT_SHARE') or DEFAULT_TEXT_SHARE)
+    if text_share not in TEXT_SHARES:
+        parser.error(f'PGO_TEXT_SHARE must be one of {TEXT_SHARES}')
+    selected = shard(units(tier, text_share), COSTS, i, n)
     for u in selected:
         if args.list:
             print(f'{u.scenario} {u.op} count={u.count} cost={COSTS.get((u.scenario, u.op), 1.0) * u.count}')  # noqa: T201
