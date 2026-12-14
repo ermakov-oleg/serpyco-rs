@@ -6,7 +6,7 @@ from ._openalex_models import WorksResponse
 
 ROOT = WorksResponse
 SERIALIZER_KWARGS: dict = {}
-KIND = 'final'
+KIND = 'dev'
 GROUP = 'flat'
 
 

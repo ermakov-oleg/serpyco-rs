@@ -53,6 +53,12 @@
     "licence": "CC0-1.0",
     "sha256": "bb32d2d9bca347fe610c701e637e59cc466eeb8948fe24151eb9938dd83d36ce"
   },
+  "holdout/cyrillic_strings_v2.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "derived from holdout/openalex_ru_v2.jsonl.gz (snapshot 2026-12-14)",
+    "licence": "CC0-1.0",
+    "sha256": "ef475af122be842bac8e49012e2d5f8fcdd7cbce5f05ec2a96e9969666f8b363"
+  },
   "holdout/github_rest_commits.jsonl.gz": {
     "source": "github/rest-api-description descriptions/api.github.com/api.github.com.json (components.examples)",
     "upstream_ref": "2a0af4bcc7183515b69db7843201f3b3fd08c844",
@@ -65,6 +71,12 @@
     "licence": "CC0-1.0",
     "sha256": "03f8bd2ef289145e6f48245c3b9201d4e20e545570596b1a1465bd1465213894"
   },
+  "holdout/openalex_ru_v2.jsonl.gz": {
+    "source": "OpenAlex API /works",
+    "upstream_ref": "https://api.openalex.org/works?filter=language:ru,publication_year:2022&per_page=12&page=1; https://api.openalex.org/works?filter=language:ru,publication_year:2022&per_page=12&page=2; https://api.openalex.org/works?filter=language:ru,publication_year:2022&per_page=12&page=3 (snapshot 2026-12-14)",
+    "licence": "CC0-1.0",
+    "sha256": "ec8a9e451c2606bd12fd8fb6d98dfd95a2c8e35c54cda837b26fc8a138dde127"
+  },
   "holdout/stripe_dev.jsonl.gz": {
     "source": "stripe/openapi openapi/fixtures3.json",
     "upstream_ref": "b24b692a59cb9a8f5924a17858b1a138784b8f46",
@@ -76,6 +88,18 @@
     "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with Q7243@2578454846, Q991@2580219843, Q7200@2575163017, Q656@2575795359, Q2280@2578506802, Q1524@2579250469, Q170591@2568326193",
     "licence": "CC0-1.0",
     "sha256": "26b5aac174981e140bfe319951e85d1ca95aa881606647b4ec9a16bf831d5d1d"
+  },
+  "holdout/wikidata_lexemes_ru.jsonl.gz": {
+    "source": "Wikidata Special:EntityData (lexemes)",
+    "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with L1415126@2504663448, L1414230@2316429474, L1416997@2321859715, L310766@2314342130, L656138@2236690419, L448252@2434624114, L59518@1821657931, L1508706@2450521060, L448249@2236793874, L54123@2553635834, L6718@2236952414, L301348@2236760034, L448255@2236791949, L2120@2472186047, L705754@2530204587, L34013@2313469808, L579893@2236981563, L18775@2312672033, L448253@2236901615, L4744@2237017976, L1567957@2504589701, L2111@2568027987, L4852@2236794965, L1567358@2514011018, L1567359@2514010778, L1567352@2514011312, L1567350@2514011626, L2119@2397987319, L584583@2468476133, L582822@2502265857",
+    "licence": "CC0-1.0",
+    "sha256": "a031a22b8524dbb2fc43863da98d9558177015406f84ca8c0c4b9aff2a1dff5a"
+  },
+  "holdout/wikidata_v2.jsonl.gz": {
+    "source": "Wikidata Special:EntityData",
+    "upstream_ref": "https://www.wikidata.org/wiki/Special:EntityData/{qid}.json?revision={rev} with Q649@2582174356, Q835@2582114706, Q626@2578524821, Q172241@2582125919, Q141336@2534565341, Q7186@2582386119, Q95@2582093666",
+    "licence": "CC0-1.0",
+    "sha256": "ade64da7e712100236064cb33f3498768ecc0fb8beae704cc85e848c5f717ea0"
   },
   "listing_words.jsonl.gz": {
     "source": "written for this repository",

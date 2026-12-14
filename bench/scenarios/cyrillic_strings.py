@@ -5,7 +5,7 @@ from ._data import read_jsonl
 
 ROOT = list[str]
 SERIALIZER_KWARGS: dict = {}
-KIND = 'final'
+KIND = 'dev'
 GROUP = 'strings'
 OPS = ('json_load', 'msgpack_load')
 
