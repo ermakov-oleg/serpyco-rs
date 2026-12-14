@@ -140,3 +140,45 @@ def test_training_has_non_ascii_bytes():
     for n in ('listing_search', 'openalex_works'):
         docs = load_scenario(n).docs
         assert sum(sum(b > 127 for b in d) for d in docs) > 0.02 * sum(len(d) for d in docs)
+
+
+def _record_ids(name: str) -> set[str]:
+    ids: set[str] = set()
+    for doc in load_scenario(name).docs:
+        value = json.loads(doc)
+        if not isinstance(value, dict):
+            continue
+        ids.update(w['id'] for w in value.get('results') or [] if isinstance(w, dict) and 'id' in w)
+        if isinstance(value.get('entities'), dict):
+            ids.update(value['entities'])
+    return ids
+
+
+def test_record_ids_unique_across_scenarios():
+    seen: dict[str, str] = {}
+    for name in scenario_names():
+        for record_id in _record_ids(name):
+            assert record_id not in seen, f'{record_id} is in both {seen[record_id]} and {name}'
+            seen[record_id] = name
+
+
+def test_final_set_is_second_held_out_set():
+    assert scenario_names('final') == ['openalex_ru_v2', 'wikidata_v2', 'wikidata_lexemes_ru', 'cyrillic_strings_v2']
+    for name in ('openalex_ru', 'wikidata_entities', 'query_holdout', 'cyrillic_strings'):
+        assert SCENARIOS[name] == 'dev'
+
+
+def test_lexemes_are_russian_with_forms_and_senses():
+    lexemes = [e for d in load_scenario('wikidata_lexemes_ru').docs for e in json.loads(d)['entities'].values()]
+    assert len(lexemes) >= 30
+    assert {e['language'] for e in lexemes} == {'Q7737'}
+    assert all(e['id'].startswith('L') and e['forms'] and e['senses'] for e in lexemes)
+    assert max(len(d) for d in load_scenario('wikidata_lexemes_ru').docs) <= 20 * 1024
+
+
+def test_cyrillic_strings_v2_come_from_openalex_ru_v2():
+    works = [w for d in load_scenario('openalex_ru_v2').docs for w in json.loads(d)['results']]
+    titles = {w['title'] for w in works}
+    strings = [s for d in load_scenario('cyrillic_strings_v2').docs for s in json.loads(d)]
+    assert strings
+    assert sum(s in titles for s in strings) >= len(titles) // 2

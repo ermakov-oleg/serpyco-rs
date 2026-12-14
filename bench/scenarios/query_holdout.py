@@ -36,7 +36,7 @@ class RepoSearch:
 
 ROOT = RepoSearch
 SERIALIZER_KWARGS: dict = {}
-KIND = 'final'
+KIND = 'dev'
 GROUP = 'query'
 OPS = ('query_params',)
 

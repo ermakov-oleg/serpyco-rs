@@ -9,9 +9,10 @@ exclude = [
     { path = "bench/scenarios/**", format = "sdist" },
     { path = "bench/test_scenarios.py", format = "sdist" },
     { path = "tests/test_bench_scenarios.py", format = "sdist" },
+    { path = "tests/test_pgo_workload.py", format = "sdist" },
 ]
 # Kept quote-free: maturin runs it via `cmd /C` on Windows. See bench/pgo_train.py.
-pgo-command = 'uv sync --active --locked --group pgo --no-install-project --inexact && python bench/pgo_train.py'
+pgo-command = 'python bench/pgo_train.py'
 
 [project]
 name = "serpyco-rs"
@@ -63,12 +64,6 @@ bench = [
     { include-group = "dev" },
     "pytest-benchmark[histogram]",
     "tabulate",
-]
-# Installed in every PGO build-matrix job (3.10 … 3.15t), so it must stay light: libs
-# like orjson lack wheels for some of those interpreters and would build from source.
-pgo = [
-    { include-group = "bench" },
-    "mashumaro",
 ]
 codspeed = [
     { include-group = "bench-compare" },

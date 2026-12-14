@@ -51,6 +51,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
 
+      # maturin creates the PGO training venv with uv; on macOS universal2 it has no interpreter path for the venv fallback.
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.11.19"
@@ -69,10 +70,8 @@ jobs:
           target: ${{ matrix.target }}
           sccache: "true"
           rustup-components: llvm-tools
-          before-script-linux: ${{ env.PGO == 'true' && 'curl -LsSf https://astral.sh/uv/0.11.19/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh' || '' }}
           args: >
             --release
-            --sdist
             --interpreter ${{ matrix.python-version }}
             --out dist
             ${{ env.PGO == 'true' && '--pgo' || '' }}
@@ -292,6 +291,22 @@ jobs:
           token: ${{ secrets.CODSPEED_TOKEN }}
           mode: ${{ matrix.mode }}
           run: just bench-codespeed-run
+
+  pgo-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.11.19"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.13"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          components: llvm-tools
+      - run: just ci-pgo-audit
 
   fmt:
     name: rustfmt

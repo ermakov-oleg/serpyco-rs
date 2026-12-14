@@ -27,6 +27,8 @@ class DataType(Enum):
     WIKIBASE_ITEM = 'wikibase-item'
     WIKIBASE_PROPERTY = 'wikibase-property'
     WIKIBASE_LEXEME = 'wikibase-lexeme'
+    WIKIBASE_FORM = 'wikibase-form'
+    WIKIBASE_SENSE = 'wikibase-sense'
     EXTERNAL_ID = 'external-id'
     STRING = 'string'
     URL = 'url'
@@ -189,7 +191,7 @@ class EntitiesResponse:
 
 ROOT = EntitiesResponse
 SERIALIZER_KWARGS: dict = {}
-KIND = 'final'
+KIND = 'dev'
 GROUP = 'tagged'
 
 
