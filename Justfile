@@ -96,7 +96,7 @@ ci-test-versions +versions:
     failed=()
     for v in {{versions}}; do
         echo "::group::Python $v"
-        UV_PYTHON="$v" {{just_executable()}} ci-test || failed+=("$v")
+        UV_PYTHON="$v" "{{just_executable()}}" ci-test || failed+=("$v")
         echo "::endgroup::"
     done
     if [ ${#failed[@]} -gt 0 ]; then
