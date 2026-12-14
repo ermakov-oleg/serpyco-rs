@@ -81,7 +81,7 @@ def test_tier_env_and_flag(monkeypatch, capsys):
 
 
 def test_coverage_loops_run():
-    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR)):
+    for prefix, loops in (('coverage', COVERAGE), ('floor', FLOOR), ('text', pgo_workload.TEXT)):
         for loop, op in ((c, op) for c in loops for op in c.ops):
             run_unit(Unit(f'{prefix}:{loop.name}', op, 1))
 

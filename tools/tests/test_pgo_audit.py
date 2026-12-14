@@ -6,11 +6,11 @@ from pgo_audit import ALLOWED, Count, audit, classify, cold_helpers, encoder_met
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(__file__).parent / 'data'
-SHOW = (DATA / 'profdata_show.txt').read_text()
+SHOW = (DATA / 'profdata_show.txt').read_text(encoding='utf-8')
 # `llvm-profdata show` records of the scalar helper monomorphizations (block counts trimmed), after a training
 # that never ran float lists / bool dicts, and after the current one.
-COLD_HELPERS = (DATA / 'profdata_show_cold_scalar_helpers.txt').read_text()
-HOT_HELPERS = (DATA / 'profdata_show_hot_scalar_helpers.txt').read_text()
+COLD_HELPERS = (DATA / 'profdata_show_cold_scalar_helpers.txt').read_text(encoding='utf-8')
+HOT_HELPERS = (DATA / 'profdata_show_hot_scalar_helpers.txt').read_text(encoding='utf-8')
 
 SRC = """
 impl Encoder for IntEncoder {
@@ -31,8 +31,20 @@ def test_encoder_methods():
     assert encoder_methods(SRC) == {'IntEncoder': {'load', 'dump', 'dump_format'}, 'Checked': {'load_format'}}
 
 
+def test_encoder_methods_ignore_braces_in_literals_and_comments():
+    src = r"""
+impl<'a> Encoder for IntEncoder {
+    fn load(&self, s: &'a str) { let _ = "}"; let _ = r#"} " }"#; let _ = '}'; }
+    // a stray { in a comment
+    fn dump(&self) { let _ = '{'; let _ = '\\'; /* { */ }
+    fn load_format(&self) {}
+}
+"""
+    assert encoder_methods(src) == {'IntEncoder': {'load', 'dump', 'load_format'}}
+
+
 def test_audit_covers_all_encoders_in_source():
-    assert len(encoder_methods((ROOT / 'src/serializer/encoders.rs').read_text())) >= 27
+    assert len(encoder_methods((ROOT / 'src/serializer/encoders.rs').read_text(encoding='utf-8'))) >= 27
 
 
 def test_function_counts_and_buckets():

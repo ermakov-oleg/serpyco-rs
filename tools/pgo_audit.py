@@ -35,10 +35,69 @@ EXEMPT: set[str] = set()
 ALLOWED: dict[str, str] = {}
 
 _IMPL = re.compile(r'^impl(?:<[^{]*?>)?\s+Encoder\s+for\s+(\w+)[^{]*\{', re.MULTILINE)
+_RAW_OPEN = re.compile(r'r(#*)"')
+_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'")
 _FN = re.compile(r'\bfn\s+(load_format|dump_format|load|dump)\b')
 
 
+def mask_literals(src: str) -> str:
+    """Blank out comments and string/char literals (same length), so braces inside them are not counted."""
+    out = list(src)
+    i, n = 0, len(src)
+
+    def blank(a: int, b: int) -> None:
+        for k in range(a, b):
+            if out[k] != '\n':
+                out[k] = ' '
+
+    while i < n:
+        c = src[i]
+        if src.startswith('//', i):
+            j = src.find('\n', i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+        elif src.startswith('/*', i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith('/*', j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith('*/', j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif (
+            c == 'r'
+            and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == '_') or src[i - 1] == 'b')
+            and (m := _RAW_OPEN.match(src, i))
+        ):
+            end = src.find('"' + '#' * len(m.group(1)), m.end())
+            j = n if end < 0 else end + 1 + len(m.group(1))
+            blank(i, j)
+            i = j
+        elif c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == '\\' else 1
+            blank(i, j + 1)
+            i = j + 1
+        elif c == "'":
+            # `'x'` and `'\n'` are chars; anything else (`'a`, `'static`) is a lifetime.
+            m = _CHAR.match(src, i)
+            if m:
+                blank(i, m.end())
+                i = m.end()
+            else:
+                i += 1
+        else:
+            i += 1
+    return ''.join(out)
+
+
 def encoder_methods(src: str) -> dict[str, set[str]]:
+    src = mask_literals(src)
     result: dict[str, set[str]] = {}
     for m in _IMPL.finditer(src):
         depth, i = 1, m.end()
@@ -247,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
             capture_output=True,
             text=True,
         ).stdout
-    result = audit(encoder_methods(ENCODERS_RS.read_text()), function_counts(shown), EXEMPT)
+    result = audit(encoder_methods(ENCODERS_RS.read_text(encoding='utf-8')), function_counts(shown), EXEMPT)
     bad = [*result.failures(ALLOWED), *cold_helpers(helper_counts(shown))]
     print(
         f'direct: {len(result.direct)}, credited-only: {len(result.credited_only)}, '

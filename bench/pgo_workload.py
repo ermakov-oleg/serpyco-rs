@@ -232,6 +232,7 @@ COUNTS: dict[tuple[str, str], int] = {
 }
 
 # Cost of ONE pass over a unit's inputs in callgrind Ir (invalid_load, coverage and floor loops: one call).
+# The scalar floor and text rows are wall-derived estimates, not callgrind Ir; re-measure before re-freezing COUNTS.
 COSTS: dict[tuple[str, str], float] = {
     ('adaptive_cards', 'dict_dump'): 3.921e06,
     ('adaptive_cards', 'dict_load'): 4.508e06,
@@ -862,7 +863,7 @@ FLOOR: list[CoverageLoop] = [
 
 
 def _text_items() -> list[str]:
-    """1000 free-text strings (titles and descriptions, 60-400 bytes) from the training vocabulary."""
+    """1000 free-text strings (titles and descriptions, 70-437 bytes) from the training vocabulary."""
     vocab = {}
     for line in read_jsonl('listing_words.jsonl.gz'):
         doc = json.loads(line)
