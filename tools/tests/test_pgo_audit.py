@@ -1,11 +1,16 @@
 from pathlib import Path
 
 import pytest
-from pgo_audit import ALLOWED, Count, audit, classify, encoder_methods, function_counts
+from pgo_audit import ALLOWED, Count, audit, classify, cold_helpers, encoder_methods, function_counts, helper_counts
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOW = (Path(__file__).parent / 'data' / 'profdata_show.txt').read_text()
+DATA = Path(__file__).parent / 'data'
+SHOW = (DATA / 'profdata_show.txt').read_text()
+# `llvm-profdata show` records of the scalar helper monomorphizations (block counts trimmed), after a training
+# that never ran float lists / bool dicts, and after the current one.
+COLD_HELPERS = (DATA / 'profdata_show_cold_scalar_helpers.txt').read_text()
+HOT_HELPERS = (DATA / 'profdata_show_hot_scalar_helpers.txt').read_text()
 
 SRC = """
 impl Encoder for IntEncoder {
@@ -80,3 +85,36 @@ def test_unclassifiable_encoder_symbols_fail_loudly():
 def test_function_counts_rejects_output_without_counts():
     with pytest.raises(ValueError):
         function_counts('Counters:\n  _RNvfoo:\n    Hash: 0x1\n    Counters: 1\n')
+
+
+def test_cold_scalar_helpers_fail():
+    assert cold_helpers(helper_counts(COLD_HELPERS)) == [
+        f'{name}<{ty}> (zero counts: the training never runs this instantiation)'
+        for name, ty in [
+            ('array_dump_items', 'FloatEncoder'),
+            ('array_load_items', 'FloatEncoder'),
+            ('array_dump_format_items', 'FloatEncoder'),
+            ('array_load_format_items', 'FloatEncoder'),
+            ('dict_load_format_entries', 'FloatEncoder'),
+            ('dict_load_format_entries', 'BooleanEncoder'),
+        ]
+    ]
+
+
+def test_hot_scalar_helpers_pass():
+    counts = helper_counts(HOT_HELPERS)
+    assert len(counts) == 20
+    assert cold_helpers(counts) == []
+    # the first counter of a hot record can be 0 (pruned counters), so the max decides
+    assert 'array_load_format_items<StringEncoder>' in counts
+    assert counts['array_load_format_items<StringEncoder>'] > 0
+
+
+def test_scalar_helper_without_a_record_fails():
+    counts = helper_counts(HOT_HELPERS)
+    del counts['array_dump_items<IntEncoder>']
+    assert cold_helpers(counts) == ['array_dump_items<IntEncoder> (no profile record: helper inlined away or renamed)']
+
+
+def test_helper_counts_ignore_dyn_and_non_helper_records():
+    assert helper_counts(SHOW) == {'array_dump_items<StringEncoder>': 3056}

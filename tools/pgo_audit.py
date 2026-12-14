@@ -7,6 +7,8 @@ Per `Type::method` of src/serializer/encoders.rs, in four buckets:
   helpers ran. Those are separate machine code, so it fails unless listed in ALLOWED with a reason;
 - missing: a record with zero counts everywhere;
 - no record: no standalone record at all. Empirically every method has one, so this means classifier drift.
+Separately, every monomorphization of the generic array/dict helpers over Int/Float/String/Boolean must have run:
+plain scalar items dispatch through them, so a zero there is a hole the buckets above do not see.
 
 Run: `python tools/pgo_audit.py [--profdata FILE]`; without --profdata it builds an instrumented
 extension into the active venv, runs the training and merges the raw profile.
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,6 +65,7 @@ _HELPERS = {
     'array_load_format_items': 'load_format',
     'dict_load_format_entries': 'load_format',
 }
+SCALAR_ENCODERS = ('IntEncoder', 'FloatEncoder', 'StringEncoder', 'BooleanEncoder')
 _V0_HELPER = re.compile(r'^_RINv\w*?8encoders(\d+)([a-z_]+)NtB[0-9A-Za-z]*_(\d+)([A-Za-z]+)E')
 
 
@@ -74,6 +78,14 @@ def _last_ident(prefix: str) -> str | None:
     return found
 
 
+def _helper_instance(symbol: str) -> tuple[str, str] | None:
+    """`(helper, Type)` for a `helper::<Type>` monomorphization symbol of the generic array/dict helpers."""
+    m = _V0_HELPER.match(symbol)
+    if m and m.group(2) in _HELPERS and len(m.group(2)) == int(m.group(1)) and len(m.group(4)) == int(m.group(3)):
+        return m.group(2), m.group(4)
+    return None
+
+
 def classify(symbol: str) -> tuple[str | None, list[str], str] | None:
     """`(direct Type, credited Types, method)` for a serpyco `Encoder` trait method symbol, else None.
 
@@ -81,14 +93,9 @@ def classify(symbol: str) -> tuple[str | None, list[str], str] | None:
     """
     if 'serpyco_rs' not in symbol:
         return None
-    helper = _V0_HELPER.match(symbol)
-    if (
-        helper
-        and helper.group(2) in _HELPERS
-        and len(helper.group(2)) == int(helper.group(1))
-        and len(helper.group(4)) == int(helper.group(3))
-    ):
-        return None, [helper.group(4)], _HELPERS[helper.group(2)]
+    helper = _helper_instance(symbol)
+    if helper:
+        return None, [helper[1]], _HELPERS[helper[0]]
     if symbol.startswith('_ZN'):
         if 'Encoder' in symbol:
             raise ValueError(f'legacy-mangled encoder symbol is not supported: {symbol}')
@@ -117,31 +124,63 @@ class Count:
     credited: int = 0
 
 
-def function_counts(show_output: str) -> dict[str, Count]:
-    """`"<Type>::<method>"` -> counts summed over monomorphizations, from `show --all-functions --counts`."""
-    counts: dict[str, Count] = defaultdict(Count)
+def _block_counts(show_output: str) -> Iterator[tuple[str, list[int]]]:
+    """`(symbol, block counts)` per function record of `show --all-functions --counts`."""
     name = None
-    seen_blocks = False
     for line in show_output.splitlines():
         if line.startswith('  ') and not line.startswith('    ') and line.endswith(':'):
             name = line.strip()[:-1].rsplit(';', 1)[-1]
         elif name is not None and line.strip().startswith('Block counts:'):
-            seen_blocks = True
-            key = classify(name)
-            if key is not None:
-                direct, credited, method = key
-                values = [int(x) for x in line.split('[', 1)[1].rstrip(' ]').split(',') if x.strip()]
-                top = max(values, default=0)
-                if direct:
-                    c = counts[f'{direct}::{method}']
-                    c.has_record = True
-                    c.direct += top
-                for ty in credited:
-                    counts[f'{ty}::{method}'].credited += top
+            yield name, [int(x) for x in line.split('[', 1)[1].rstrip(' ]').split(',') if x.strip()]
             name = None
+
+
+def function_counts(show_output: str) -> dict[str, Count]:
+    """`"<Type>::<method>"` -> counts summed over monomorphizations, from `show --all-functions --counts`."""
+    counts: dict[str, Count] = defaultdict(Count)
+    seen_blocks = False
+    for name, values in _block_counts(show_output):
+        seen_blocks = True
+        key = classify(name)
+        if key is not None:
+            direct, credited, method = key
+            top = max(values, default=0)
+            if direct:
+                c = counts[f'{direct}::{method}']
+                c.has_record = True
+                c.direct += top
+            for ty in credited:
+                counts[f'{ty}::{method}'].credited += top
     if not seen_blocks:
         raise ValueError('no "Block counts:" lines: run `llvm-profdata show --all-functions --counts`')
     return dict(counts)
+
+
+def helper_counts(show_output: str) -> dict[str, int]:
+    """`"<helper><<Type>>"` -> max block count over the records of one helper monomorphization.
+
+    The max, not the first counter: with spanning-tree counter pruning the first counter of a hot function can be 0.
+    """
+    result: dict[str, int] = {}
+    for name, values in _block_counts(show_output):
+        helper = _helper_instance(name) if 'serpyco_rs' in name else None
+        if helper:
+            key = f'{helper[0]}<{helper[1]}>'
+            result[key] = max(result.get(key, 0), max(values, default=0))
+    return result
+
+
+def cold_helpers(helpers: dict[str, int]) -> list[str]:
+    """Failures for scalar helper instantiations that never ran, or that have no record at all."""
+    failures = []
+    for helper in _HELPERS:
+        for ty in SCALAR_ENCODERS:
+            key = f'{helper}<{ty}>'
+            if key not in helpers:
+                failures.append(f'{key} (no profile record: helper inlined away or renamed)')
+            elif not helpers[key]:
+                failures.append(f'{key} (zero counts: the training never runs this instantiation)')
+    return failures
 
 
 @dataclass
@@ -209,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
             text=True,
         ).stdout
     result = audit(encoder_methods(ENCODERS_RS.read_text()), function_counts(shown), EXEMPT)
-    bad = result.failures(ALLOWED)
+    bad = [*result.failures(ALLOWED), *cold_helpers(helper_counts(shown))]
     print(
         f'direct: {len(result.direct)}, credited-only: {len(result.credited_only)}, '
         f'missing: {len(result.missing)}, no record: {len(result.no_record)}'
