@@ -128,7 +128,7 @@ impl<'a> MsgpackParser<'a> {
                 self.number_text.push_str(buf.format(value));
             }
             Number::F64(value) => {
-                let mut buf = ryu::Buffer::new();
+                let mut buf = zmij::Buffer::new();
                 self.number_text.push_str(buf.format(value));
             }
         }
