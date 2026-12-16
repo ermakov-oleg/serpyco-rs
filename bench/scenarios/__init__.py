@@ -25,12 +25,16 @@ SCENARIOS: dict[str, str] = {
     'stripe': 'train',
     'stripe_dev': 'dev',
     'openalex_works': 'train',
-    'openalex_ru': 'final',
-    'wikidata_entities': 'final',
+    'openalex_ru': 'dev',
+    'wikidata_entities': 'dev',
     'listing_search': 'train',
     'search_query_params': 'train',
-    'query_holdout': 'final',
-    'cyrillic_strings': 'final',
+    'query_holdout': 'dev',
+    'cyrillic_strings': 'dev',
+    'openalex_ru_v2': 'final',
+    'wikidata_v2': 'final',
+    'wikidata_lexemes_ru': 'final',
+    'cyrillic_strings_v2': 'final',
 }
 
 

@@ -634,6 +634,47 @@ unchanged apart from the removed `meta.notice` (a transient server message), re-
     )
 
 
+OPENALEX_V2_FILE = 'holdout/openalex_ru_v2.jsonl.gz'
+OPENALEX_V2_QUERIES = [f'filter=language:ru,publication_year:2022&per_page=12&page={page}' for page in (1, 2, 3)]
+OPENALEX_V2_SNAPSHOT = '2026-12-14'
+
+
+def vendor_openalex_v2() -> None:
+    docs = []
+    for query in OPENALEX_V2_QUERIES:
+        doc = json.loads(fetch(f'{OPENALEX_API}?{query}'))
+        doc['meta'].pop('notice', None)
+        doc['results'] = [w for w in doc['results'] if has_non_ascii(w['title'])]
+        docs.append(compact(doc))
+    raw = write_jsonl(OPENALEX_V2_FILE, docs)
+    print(f'{OPENALEX_V2_FILE}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+    upstream_ref = f'{"; ".join(f"{OPENALEX_API}?{q}" for q in OPENALEX_V2_QUERIES)} (snapshot {OPENALEX_V2_SNAPSHOT})'
+    update_manifest(
+        {
+            OPENALEX_V2_FILE: {
+                'source': 'OpenAlex API /works',
+                'upstream_ref': upstream_ref,
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'openalex_v2',
+        f"""## OpenAlex works, second held-out set
+
+Files: `{OPENALEX_V2_FILE}`.
+
+Source: https://api.openalex.org/works, queried on {OPENALEX_V2_SNAPSHOT}. {CC0_NOTE}
+OpenAlex is a live API without revisions; the committed file is the snapshot, a re-run may return other works.
+
+Queries: {upstream_ref}
+
+Modifications: only works whose title contains non-ASCII characters are kept; responses are otherwise
+unchanged apart from the removed `meta.notice` (a transient server message), re-serialized compact with raw UTF-8.""",
+    )
+
+
 CYRILLIC_STRINGS_PAGES = [
     f'filter=language:ru,publication_year:2023&select=title,abstract_inverted_index&per_page=50&page={page}'
     for page in range(1, 17)
@@ -697,6 +738,49 @@ Cyrillic characters, the first {need} distinct ones, as {CYRILLIC_STRINGS_DOCS} 
     )
 
 
+CYRILLIC_STRINGS_V2_FILE = 'holdout/cyrillic_strings_v2.jsonl.gz'
+CYRILLIC_STRINGS_V2_DOCS = 4
+
+
+def vendor_cyrillic_strings_v2() -> None:
+    """Titles and abstracts of the `openalex_ru_v2` works only, read back from the vendored file."""
+    strings: list[str] = []
+    seen: set[str] = set()
+    with gzip.open(DATA_DIR / OPENALEX_V2_FILE, 'rb') as f:
+        for line in f:
+            for work in json.loads(line)['results']:
+                for text in (work['title'] or '', abstract_text(work['abstract_inverted_index'])):
+                    if has_cyrillic(text) and text not in seen:
+                        seen.add(text)
+                        strings.append(text)
+    n = len(strings) // CYRILLIC_STRINGS_V2_DOCS
+    docs = [compact(strings[i * n : (i + 1) * n]) for i in range(CYRILLIC_STRINGS_V2_DOCS)]
+    raw = write_jsonl(CYRILLIC_STRINGS_V2_FILE, docs)
+    print(f'{CYRILLIC_STRINGS_V2_FILE}: {len(docs)} docs of {n} strings, {len(raw)} bytes raw')  # noqa: T201
+    upstream_ref = f'derived from {OPENALEX_V2_FILE} (snapshot {OPENALEX_V2_SNAPSHOT})'
+    update_manifest(
+        {
+            CYRILLIC_STRINGS_V2_FILE: {
+                'source': 'OpenAlex API /works',
+                'upstream_ref': upstream_ref,
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'cyrillic_strings_v2',
+        f"""## Cyrillic strings, second held-out set
+
+File: `{CYRILLIC_STRINGS_V2_FILE}`.
+
+Source: the works of `{OPENALEX_V2_FILE}` (OpenAlex, queried on {OPENALEX_V2_SNAPSHOT}). {CC0_NOTE}
+
+Modifications: titles and abstracts (rebuilt from `abstract_inverted_index` by word position) that contain
+Cyrillic characters, all distinct ones, as {CYRILLIC_STRINGS_V2_DOCS} JSON arrays of {n} strings; raw UTF-8.""",
+    )
+
+
 def wikidata_trim(entity: dict[str, Any]) -> None:
     entity['labels'] = {k: v for k, v in entity['labels'].items() if k in WIKIDATA_LANGUAGES}
     entity['descriptions'] = {k: v for k, v in entity['descriptions'].items() if k in WIKIDATA_LANGUAGES}
@@ -725,15 +809,20 @@ def wikidata_trim(entity: dict[str, Any]) -> None:
     entity['claims'] = claims
 
 
-def vendor_wikidata() -> None:
+def wikidata_docs(revisions: dict[str, int], trim: Callable[[dict[str, Any]], None]) -> list[bytes]:
     docs = []
-    for qid, rev in WIKIDATA_REVISIONS.items():
+    for qid, rev in revisions.items():
         doc = json.loads(fetch(WIKIDATA_URL.format(qid=qid, rev=rev)))
         for entity in doc['entities'].values():
             if entity['lastrevid'] != rev:
                 raise RuntimeError(f'{qid}: got revision {entity["lastrevid"]}, pinned {rev}')
-            wikidata_trim(entity)
+            trim(entity)
         docs.append(compact(doc))
+    return docs
+
+
+def vendor_wikidata() -> None:
+    docs = wikidata_docs(WIKIDATA_REVISIONS, wikidata_trim)
     rel = 'holdout/wikidata_entities.jsonl.gz'
     raw = write_jsonl(rel, docs)
     print(f'{rel}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
@@ -764,6 +853,127 @@ compact with raw UTF-8.""",
     )
 
 
+WIKIDATA_V2_FILE = 'holdout/wikidata_v2.jsonl.gz'
+# City, person, river, film, organisation, scientist, company: none of them is in WIKIDATA_REVISIONS.
+WIKIDATA_V2_REVISIONS = {
+    'Q649': 2582174356,
+    'Q835': 2582114706,
+    'Q626': 2578524821,
+    'Q172241': 2582125919,
+    'Q141336': 2534565341,
+    'Q7186': 2582386119,
+    'Q95': 2582093666,
+}
+
+
+def vendor_wikidata_v2() -> None:
+    docs = wikidata_docs(WIKIDATA_V2_REVISIONS, wikidata_trim)
+    raw = write_jsonl(WIKIDATA_V2_FILE, docs)
+    print(f'{WIKIDATA_V2_FILE}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+    revisions = ', '.join(f'{q}@{r}' for q, r in WIKIDATA_V2_REVISIONS.items())
+    update_manifest(
+        {
+            WIKIDATA_V2_FILE: {
+                'source': 'Wikidata Special:EntityData',
+                'upstream_ref': f'{WIKIDATA_URL} with {revisions}',
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'wikidata_v2',
+        f"""## Wikidata entities, second held-out set
+
+Files: `{WIKIDATA_V2_FILE}`.
+
+Source: https://www.wikidata.org/wiki/Special:EntityData/<QID>.json?revision=<REVID>. {CC0_NOTE}
+Pinned revisions: {revisions}.
+
+Modifications: the same trimming as the first set (languages, sitelinks, claims and references capped);
+re-serialized compact with raw UTF-8.""",
+    )
+
+
+WIKIDATA_LEXEMES_FILE = 'holdout/wikidata_lexemes_ru.jsonl.gz'
+# Russian (Q7737) nouns, verbs and adjectives with forms and at least one sense.
+WIKIDATA_LEXEME_REVISIONS = {
+    'L1415126': 2504663448,
+    'L1414230': 2316429474,
+    'L1416997': 2321859715,
+    'L310766': 2314342130,
+    'L656138': 2236690419,
+    'L448252': 2434624114,
+    'L59518': 1821657931,
+    'L1508706': 2450521060,
+    'L448249': 2236793874,
+    'L54123': 2553635834,
+    'L6718': 2236952414,
+    'L301348': 2236760034,
+    'L448255': 2236791949,
+    'L2120': 2472186047,
+    'L705754': 2530204587,
+    'L34013': 2313469808,
+    'L579893': 2236981563,
+    'L18775': 2312672033,
+    'L448253': 2236901615,
+    'L4744': 2237017976,
+    'L1567957': 2504589701,
+    'L2111': 2568027987,
+    'L4852': 2236794965,
+    'L1567358': 2514011018,
+    'L1567359': 2514010778,
+    'L1567352': 2514011312,
+    'L1567350': 2514011626,
+    'L2119': 2397987319,
+    'L584583': 2468476133,
+    'L582822': 2502265857,
+}
+WIKIDATA_LEXEME_MAX_STATEMENTS_PER_PROPERTY = 3
+
+
+def lexeme_trim(lexeme: dict[str, Any]) -> None:
+    def trim_claims(claims: dict[str, Any]) -> None:
+        for pid, stmts in claims.items():
+            claims[pid] = stmts[:WIKIDATA_LEXEME_MAX_STATEMENTS_PER_PROPERTY]
+            for st in claims[pid]:
+                if 'references' in st:
+                    st['references'] = st['references'][:WIKIDATA_MAX_REFERENCES]
+
+    trim_claims(lexeme['claims'])
+    for part in (*lexeme['forms'], *lexeme['senses']):
+        trim_claims(part['claims'])
+
+
+def vendor_wikidata_lexemes_ru() -> None:
+    docs = wikidata_docs(WIKIDATA_LEXEME_REVISIONS, lexeme_trim)
+    raw = write_jsonl(WIKIDATA_LEXEMES_FILE, docs)
+    print(f'{WIKIDATA_LEXEMES_FILE}: {len(docs)} docs, {len(raw)} bytes raw')  # noqa: T201
+    revisions = ', '.join(f'{q}@{r}' for q, r in WIKIDATA_LEXEME_REVISIONS.items())
+    update_manifest(
+        {
+            WIKIDATA_LEXEMES_FILE: {
+                'source': 'Wikidata Special:EntityData (lexemes)',
+                'upstream_ref': f'{WIKIDATA_URL} with {revisions}',
+                'licence': 'CC0-1.0',
+                'sha256': hashlib.sha256(raw).hexdigest(),
+            }
+        }
+    )
+    update_notice(
+        'wikidata_lexemes_ru',
+        f"""## Wikidata lexemes (Russian)
+
+Files: `{WIKIDATA_LEXEMES_FILE}`.
+
+Source: https://www.wikidata.org/wiki/Special:EntityData/<LID>.json?revision=<REVID>. {CC0_NOTE}
+Pinned revisions: {revisions}.
+
+Modifications: at most {WIKIDATA_LEXEME_MAX_STATEMENTS_PER_PROPERTY} statements per property and one reference per
+statement (values untouched); one lexeme per line; re-serialized compact with raw UTF-8.""",
+    )
+
+
 SOURCES: dict[str, Callable[[], None]] = {
     'github_rest': vendor_github_rest,
     'webhooks': vendor_github_webhooks,
@@ -772,6 +982,10 @@ SOURCES: dict[str, Callable[[], None]] = {
     'openalex': vendor_openalex,
     'wikidata': vendor_wikidata,
     'cyrillic_strings': vendor_cyrillic_strings,
+    'openalex_v2': vendor_openalex_v2,
+    'wikidata_v2': vendor_wikidata_v2,
+    'wikidata_lexemes_ru': vendor_wikidata_lexemes_ru,
+    'cyrillic_strings_v2': vendor_cyrillic_strings_v2,
 }
 
 

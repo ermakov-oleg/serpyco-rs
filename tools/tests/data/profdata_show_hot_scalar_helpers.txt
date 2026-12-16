@@ -1,0 +1,81 @@
+Counters:
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders24dict_load_format_entriesNtB2_12FloatEncoderEB6_:
+    Hash: 0x0f86d3841210a28c
+    Counters: 12
+    Block counts: [0, 0, 0, 0, 0, 0, 0, 0, 580000, 0, 0, 100000]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_dump_format_itemsNtB2_12FloatEncoderEB6_:
+    Hash: 0x02bd8f74e9b9f597
+    Counters: 12
+    Block counts: [6002000, 3001000, 3001000, 6002000, 0, 3001000, 4, 0, 6002, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_load_format_itemsNtB2_13StringEncoderEB6_:
+    Hash: 0x0a2e44a09674d041
+    Counters: 12
+    Block counts: [0, 0, 0, 45328, 0, 1941018, 20492, 5843186, 0, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders24dict_load_format_entriesNtB2_14BooleanEncoderEB6_:
+    Hash: 0x0f1980a1adf581f8
+    Counters: 12
+    Block counts: [33000, 0, 0, 0, 0, 0, 0, 0, 0, 580000, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_load_itemsNtB2_12FloatEncoderEB6_:
+    Hash: 0x05763c664f94304a
+    Counters: 12
+    Block counts: [3000000, 3000000, 3000000, 0, 3000, 0, 0, 0, 0, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_load_format_itemsNtB2_14BooleanEncoderEB6_:
+    Hash: 0x0834c8003b6ebd98
+    Counters: 13
+    Block counts: [1533000, 24000, 0, 3050000, 0, 0, 0, 0, 3050000, 3050000, 0, 3046000, 6100000]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_dump_format_itemsNtB2_14BooleanEncoderEB6_:
+    Hash: 0x0713fe343dae25d3
+    Counters: 12
+    Block counts: [0, 0, 3051050, 0, 0, 0, 0, 0, 3051050, 0, 3051050, 3051050]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_dump_itemsNtB2_12FloatEncoderEB6_:
+    Hash: 0x056e49bf202a11b9
+    Counters: 6
+    Block counts: [3001000, 3001000, 3001000, 3001000, 0, 3001]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_dump_format_itemsNtB2_13StringEncoderEB6_:
+    Hash: 0x04b9380d7ac7a5f4
+    Counters: 12
+    Block counts: [0, 0, 12727086, 0, 7965322, 12727086, 0, 0, 0, 0, 12727086, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_load_format_itemsNtB2_10IntEncoderEB6_:
+    Hash: 0x08ab94de4d5d6187
+    Counters: 12
+    Block counts: [33469, 1412758, 0, 0, 0, 2173511, 657952, 754806, 0, 0, 1958553, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders24dict_load_format_entriesNtB2_13StringEncoderEB6_:
+    Hash: 0x029624292e868a48
+    Counters: 13
+    Block counts: [0, 0, 0, 0, 0, 0, 0, 0, 26484, 0, 0, 0, 192852]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_dump_itemsNtB2_14BooleanEncoderEB6_:
+    Hash: 0x056e49bf202a11b9
+    Counters: 6
+    Block counts: [3051050, 0, 0, 0, 0, 4002]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_dump_itemsNtB2_13StringEncoderEB6_:
+    Hash: 0x056e49bf202a11b9
+    Counters: 6
+    Block counts: [7094816, 7094816, 7094816, 7094816, 0, 4023466]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_dump_format_itemsNtB2_10IntEncoderEB6_:
+    Hash: 0x02bd8f74e9b9f597
+    Counters: 12
+    Block counts: [1817992, 5630058, 5630058, 1817992, 0, 3397268, 0, 0, 5168636, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders23array_load_format_itemsNtB2_12FloatEncoderEB6_:
+    Hash: 0x08ab94de4d5d6187
+    Counters: 12
+    Block counts: [21000, 3000000, 0, 0, 0, 3000000, 2997000, 3000, 0, 0, 6000, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_dump_itemsNtB2_10IntEncoderEB6_:
+    Hash: 0x056e49bf202a11b9
+    Counters: 6
+    Block counts: [4466868, 899091, 899091, 899091, 0, 2556703]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_load_itemsNtB2_14BooleanEncoderEB6_:
+    Hash: 0x05763c664f94304a
+    Counters: 12
+    Block counts: [3050000, 0, 0, 0, 4000, 0, 0, 0, 0, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_load_itemsNtB2_10IntEncoderEB6_:
+    Hash: 0x05763c664f94304a
+    Counters: 12
+    Block counts: [3689211, 733819, 733819, 0, 2097927, 0, 0, 0, 0, 0, 0, 0]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders24dict_load_format_entriesNtB2_10IntEncoderEB6_:
+    Hash: 0x0f86d3841210a28c
+    Counters: 12
+    Block counts: [0, 0, 0, 0, 0, 0, 0, 0, 58400000, 0, 0, 20300000]
+  serpyco_rs.6d6e3a7747a46f7f-cgu.0;_RINvNtNtCs9ouMbOns0ih_10serpyco_rs10serializer8encoders16array_load_itemsNtB2_13StringEncoderEB6_:
+    Hash: 0x0a557f0b104ba78a
+    Counters: 12
+    Block counts: [8469304, 7122072, 45, 7122072, 7122072, 0, 45, 0, 0, 0, 0, 4415567]

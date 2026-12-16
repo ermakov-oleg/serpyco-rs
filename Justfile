@@ -171,6 +171,14 @@ ci-bench-codespeed-setup: (_sync-ci "codspeed") (_install-wheel "wheels") _compi
 _compile-bytecode:
     {{uv}} run --no-sync python -m compileall -q -j0 {{venv}}/lib bench
 
+# Instrumented build + training, fails if an encoder method gets no profile counts (needs `rustup component add llvm-tools`).
+# Rebuilds the plain release extension afterwards.
+pgo-audit: (_sync "dev")
+    {{uv}} run --no-sync python tools/pgo_audit.py && rc=0 || rc=$?; {{uv}} run --no-sync maturin develop --release; exit $rc
+
+ci-pgo-audit: (_sync-ci "dev")
+    {{uv}} run --no-sync python tools/pgo_audit.py
+
 # Remove build artifacts
 clean:
     rm -rf target/ coverage/ .pytest_cache/ .ruff_cache/
