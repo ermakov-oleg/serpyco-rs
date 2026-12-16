@@ -19,6 +19,7 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     config.addinivalue_line('markers', 'scenario: realistic-workload scenario benches')
     config.addinivalue_line('markers', 'final_holdout: scenarios reserved for the final evaluation')
+    config.addinivalue_line('markers', 'competitor: runs no serpyco_rs code, kept out of CodSpeed')
 
 
 @pytest.fixture

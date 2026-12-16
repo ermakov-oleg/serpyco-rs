@@ -291,7 +291,7 @@ def collect_ids(
     if tolerant:
         cmd.append('--continue-on-collection-errors')
     if matrix is None:
-        cmd += ['-m', 'not final_holdout']
+        cmd += ['-m', 'not final_holdout and not competitor']
         if expr:
             cmd += ['-k', expr]
     log = ctx.log(f'{side}-collect')
