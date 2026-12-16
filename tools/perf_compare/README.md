@@ -22,7 +22,7 @@ Select the host with `PERF_HOST=user@host` (or `--host`).
 export PERF_HOST=user@host
 just perf-compare                              # origin/master vs your working tree (PGO builds)
 just perf-compare --base pypi:<last tag>       # pre-release check against the published wheel
-just perf-compare --head ci:<gh-run-id>        # CI wheel (artifact wheels_ubuntu-latest_<python>)
+just perf-compare --head ci:<gh-run-id>        # CI wheel (artifact wheels_ubuntu-latest_{3.13,gil,ft})
 just perf-compare --fast -k 'codec and dump'   # plain --release build, pytest -k selection
 just perf-compare --base git:X --base-build fast --head git:X   # PGO vs non-PGO of the same commit
 just perf-compare --no-cache                   # ignore cached builds and measurements
