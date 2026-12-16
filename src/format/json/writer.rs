@@ -102,7 +102,7 @@ impl JsonWriter {
         if !v.is_finite() {
             return Err("NaN and Infinity are not allowed in JSON");
         }
-        let mut b = ryu::Buffer::new();
+        let mut b = zmij::Buffer::new();
         self.buf.extend_from_slice(b.format_finite(v).as_bytes());
         Ok(())
     }

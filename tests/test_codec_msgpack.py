@@ -1,5 +1,6 @@
 import math
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Optional
 
 import pytest
@@ -103,6 +104,23 @@ def test_msgpack_supports_non_finite_floats(value):
         assert math.isnan(loaded)
     else:
         assert loaded == value
+
+
+@pytest.mark.parametrize(
+    ('value', 'expected'),
+    [
+        (1.5, Decimal('1.5')),
+        (1e16, Decimal('1e16')),
+        (1.5e300, Decimal('1.5e300')),
+        (2.5e-8, Decimal('2.5e-8')),
+        (-0.0, Decimal('-0.0')),
+    ],
+)
+def test_msgpack_float_wire_loads_as_decimal(value, expected):
+    raw = Serializer(float, codec=MSGPACK).dump(value)
+    loaded = Serializer(Decimal, codec=MSGPACK).load(raw)
+    assert loaded == expected
+    assert str(loaded) == str(expected)
 
 
 @pytest.mark.parametrize(

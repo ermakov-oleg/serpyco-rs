@@ -152,7 +152,7 @@ PARITY_CASES: list[tuple[Any, Any]] = [
     (int, -(2**63)),  # i64 lower boundary
     (Any, 2**63),  # exercises MessagePack's unsigned-integer range
     (float, 1.5),
-    (float, 3.14),  # ryu shortest repr must round-trip bit-identically
+    (float, 3.14),  # shortest repr must round-trip bit-identically
     (str, 'hello "world"\n'),
     (str, 'cyrillic ш and control \x1f'),
     (bool, True),
@@ -1292,6 +1292,36 @@ def test_nan_raises():
     s = Serializer(float, codec=JSON)
     with pytest.raises(ValidationError):
         s.dump(float('nan'))
+
+
+@pytest.mark.parametrize(
+    ('value', 'expected'),
+    [
+        (0.0, b'0.0'),
+        (-0.0, b'-0.0'),
+        (1.0, b'1.0'),
+        (-2.0, b'-2.0'),
+        (0.1, b'0.1'),
+        (3.14, b'3.14'),
+        (123456789.0, b'123456789.0'),
+        (1e15, b'1000000000000000.0'),
+        (9999999999999998.0, b'9999999999999998.0'),
+        (1e16, b'1e+16'),
+        (-1e16, b'-1e+16'),
+        (1e22, b'1e+22'),
+        (1.5e300, b'1.5e+300'),
+        (1.7976931348623157e308, b'1.7976931348623157e+308'),
+        (1e-5, b'0.00001'),
+        (1e-6, b'1e-6'),
+        (2.5e-8, b'2.5e-8'),
+        (5e-324, b'5e-324'),
+        (2.2250738585072014e-308, b'2.2250738585072014e-308'),
+    ],
+)
+@pytest.mark.parametrize('typ', [float, Any])
+def test_float_dump_bytes_json(typ, value, expected):
+    # Positive exponents render as `1e+16`, matching stdlib json and orjson.
+    assert Serializer(typ, codec=JSON).dump(value) == expected
 
 
 def test_scalar_edges_json_specific():
