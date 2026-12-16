@@ -3,6 +3,7 @@ import orjson
 import ormsgpack
 import pytest
 
+from . import lib_params
 from .libs import msgspec_struct, serpyco_rs, serpyco_rs_codec, serpyco_rs_codec_msgpack
 
 
@@ -65,7 +66,7 @@ CONTENDERS = {
 }
 
 
-@pytest.mark.parametrize('lib', CONTENDERS.keys())
+@pytest.mark.parametrize('lib', lib_params(CONTENDERS))
 def test_dump_to_bytes(bench_or_check_refcount, lib):
     contender = CONTENDERS[lib]
     dump, load, obj = contender['dump'], contender['load'], contender['obj']
@@ -79,7 +80,7 @@ def test_dump_to_bytes(bench_or_check_refcount, lib):
     bench_or_check_refcount(dump, obj)
 
 
-@pytest.mark.parametrize('lib', CONTENDERS.keys())
+@pytest.mark.parametrize('lib', lib_params(CONTENDERS))
 def test_load_from_bytes(bench_or_check_refcount, lib):
     contender = CONTENDERS[lib]
     dump, load, obj = contender['dump'], contender['load'], contender['obj']

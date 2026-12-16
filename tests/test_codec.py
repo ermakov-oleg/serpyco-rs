@@ -1324,6 +1324,149 @@ def test_float_dump_bytes_json(typ, value, expected):
     assert Serializer(typ, codec=JSON).dump(value) == expected
 
 
+NUMBER_TOKENS = [
+    '0',
+    '-0',
+    '-0.0',
+    '1.5',
+    '0.5',
+    '-0.5',
+    '4503599627370495.5',
+    '4503599627370496.5',
+    '1E5',
+    '1e+0',
+    '1E-2',
+    '2e3',
+    '1e400',
+    '-1e400',
+    '5e-324',
+    '1e-400',
+    '-1e-400',
+    '9007199254740991',
+    '-9007199254740991',
+    '9007199254740992',
+    '-9007199254740992',
+    '9007199254740993',
+    '-9007199254740993',
+    '9223372036854775807',
+    '9223372036854775808',
+    '-9223372036854775808',
+    '-9223372036854775809',
+    '1234567',
+    '12345678',
+    '123456789',
+    '1234567.5',
+    '12345678.5',
+    '-12345678e2',
+    '123456789E-3',
+    '123456789012345678901234567890',
+    '1234567890123456789.5',
+    '0.1234567890123456789012345',
+    '3.141592653589793238462643383279',
+]
+
+
+@pytest.mark.parametrize('typ', [float, Any])
+@pytest.mark.parametrize('token', NUMBER_TOKENS)
+def test_number_load_matches_stdlib_json(typ, token):
+    # Integer-shaped tokens stay int (also on a float field); everything else is a float.
+    expected = json.loads(token)
+    loaded = Serializer(typ, codec=JSON).load(token.encode())
+    assert type(loaded) is type(expected)
+    assert repr(loaded) == repr(expected)
+
+
+@pytest.mark.parametrize(
+    'raw',
+    ['[1,2.5]', '[-1,2e3]', '[2.5,1]', '[1.25,-0,7]', '[ 1 , 2.0 ,3.5 ]', '[12345678,1234567.5,-1234567e1,7]'],
+)
+def test_number_list_load_matches_stdlib_json(raw):
+    expected = json.loads(raw)
+    loaded = Serializer(list[float], codec=JSON).load(raw.encode())
+    assert [(type(v), repr(v)) for v in loaded] == [(type(v), repr(v)) for v in expected]
+
+
+@pytest.mark.parametrize(
+    ('token', 'ok'),
+    [
+        ('1' * 4300 + '.5', True),
+        ('1' * 4301 + '.5', False),
+        ('-' + '1' * 4300 + 'e1', False),
+        ('1' * 4300, True),
+        ('1' * 4301, False),
+    ],
+)
+def test_float_load_integer_part_length_limit(token, ok):
+    # Same 4300-byte integer-part cap as jiter's int and range scans, including before a `.`/exponent.
+    s = Serializer(float, codec=JSON)
+    if ok:
+        assert s.load(token.encode()) == json.loads(token)
+    else:
+        with pytest.raises(serpyco_rs.DecodeError, match='position 4301'):
+            s.load(token.encode())
+
+
+@pytest.mark.parametrize(
+    'token',
+    [
+        '1' + '0' * 4300 + 'e-4300',
+        '1' * 4301 + 'e-4300',
+        '1' * 4301 + 'e-5000',
+        '-' + '1' * 4300 + 'e-4300',
+        '0.' + '0' * 5000 + '1',
+        '1e' + '0' * 5000,
+        '1' + '0' * 4300 + 'e-4301',
+        '-' + '1' * 4300 + '.5e-9999',
+        '1' * 4300 + '.' + '1' * 5000,
+        '-' + '1' * 4299 + 'e1',
+    ],
+)
+def test_float_load_integer_part_limit_matches_any(token):
+    # A negative exponent can bring an over-long integer part back into range; the cap must still apply.
+    raw = b'[ 7, \t' + token.encode() + b']'
+
+    def outcome(typ):
+        try:
+            return Serializer(typ, codec=JSON).load(raw)
+        except serpyco_rs.DecodeError as e:
+            return str(e)
+
+    assert outcome(list[float]) == outcome(list[Any])
+
+
+@pytest.mark.parametrize(
+    'token',
+    [
+        '01',
+        '-01',
+        '00',
+        '1.',
+        '1.e5',
+        '1e',
+        '1e+',
+        '-',
+        '-x',
+        '-.5',
+        '-Infinity',
+        'Infinity',
+        'NaN',
+        '1.5.2',
+        '1e2e3',
+        '0x1',
+    ],
+)
+def test_float_load_malformed_number_matches_any(token):
+    raw = b'[ 7, ' + token.encode() + b']'
+
+    def outcome(typ):
+        try:
+            return Serializer(typ, codec=JSON).load(raw)
+        except serpyco_rs.DecodeError as e:
+            return str(e)
+
+    assert outcome(list[float]) == outcome(list[Any])
+
+
 def test_scalar_edges_json_specific():
     # Pieces of scalar-edges that are inherently about JSON's textual grammar and
     # cannot be phrased through another format's wire form.

@@ -162,7 +162,7 @@ _bench-codespeed-setup: (_sync "codspeed")
 # `ci-bench-codespeed-setup` step (CodSpeed action wraps just the runner).
 # Run pytest under pytest-codspeed instrumentation
 bench-codespeed-run:
-    {{uv}} run --no-sync pytest bench --ignore=bench/compare/test_benchmarks.py -m "not final_holdout" --codspeed
+    {{uv}} run --no-sync pytest bench --ignore=bench/compare/test_benchmarks.py -m "not final_holdout and not competitor" --codspeed
 
 bench-codespeed: build _bench-codespeed-setup bench-codespeed-run
 ci-bench-codespeed-setup: (_sync-ci "codspeed") (_install-wheel "wheels") _compile-bytecode

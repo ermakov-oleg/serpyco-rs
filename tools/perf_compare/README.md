@@ -64,7 +64,7 @@ all repetition Ir values (unstable rows are marked inline), then `geomean dIr` (
 the row count) and the `worst` geomean row. A node listed twice is an error. Through `just perf-compare` the
 local file is uploaded to the host with the run. Nodes absent from
 collection or any repetition are `MISSING`, rows whose repetitions disagree are `UNSTABLE`; either makes the
-exit code 3 (the report is still written). Without `--matrix`, benches marked `final_holdout` are deselected.
+exit code 3 (the report is still written). Without `--matrix`, benches marked `final_holdout` or `competitor` are deselected.
 
 ## Results on the host
 

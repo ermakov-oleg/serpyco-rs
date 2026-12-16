@@ -184,9 +184,9 @@ def _collect_argv(monkeypatch, ctx, **kw):
     return seen[0], ids
 
 
-def test_default_collect_deselects_final_holdout(tmp_path, monkeypatch):
+def test_default_collect_deselects_final_holdout_and_competitors(tmp_path, monkeypatch):
     cmd, _ = _collect_argv(monkeypatch, _ctx(tmp_path), expr='codec')
-    assert cmd[cmd.index('-m', 3) + 1] == 'not final_holdout'
+    assert cmd[cmd.index('-m', 3) + 1] == 'not final_holdout and not competitor'
     assert cmd[cmd.index('-k') + 1] == 'codec'
 
 

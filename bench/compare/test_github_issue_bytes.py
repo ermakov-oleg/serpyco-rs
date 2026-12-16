@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from . import lib_params
 
 LIBS = (
     'serpyco_rs_codec',
@@ -108,7 +109,7 @@ def data() -> bytes:
     return (Path(__file__).parent / 'github_issue/data.json').read_bytes()
 
 
-@pytest.mark.parametrize('lib', LIBS)
+@pytest.mark.parametrize('lib', lib_params(LIBS))
 def test_dump_to_bytes(bench_or_check_refcount, lib, data):
     contender = _contender(lib)
     dump, load = contender['dump'], contender['load']
@@ -124,7 +125,7 @@ def test_dump_to_bytes(bench_or_check_refcount, lib, data):
     bench_or_check_refcount(dump, obj)
 
 
-@pytest.mark.parametrize('lib', LIBS)
+@pytest.mark.parametrize('lib', lib_params(LIBS))
 def test_load_from_bytes(bench_or_check_refcount, lib, data):
     contender = _contender(lib)
     dump, load = contender['dump'], contender['load']
