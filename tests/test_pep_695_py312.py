@@ -1,9 +1,11 @@
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Optional
 
 import pytest
 from serpyco_rs import Serializer
 from serpyco_rs.metadata import Discriminator
+
+from tests._codecs import parametrize_codec_or_dict
 
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
@@ -19,6 +21,17 @@ def test_json_type():
     assert ser.load('hello') == 'hello'
     assert ser.load([1, 2, 3]) == [1, 2, 3]
     assert ser.load({'a': 1, 'b': 2}) == {'a': 1, 'b': 2}
+
+
+type SelfRef = int | Optional[SelfRef]
+
+
+@parametrize_codec_or_dict
+def test_dump_self_referencing_union_unmatched_value_hits_depth_limit(codec):
+    # The union dump guard does not follow recursive references; this must end in the
+    # depth limit, not a stack overflow (#321).
+    with pytest.raises(RecursionError):
+        Serializer(SelfRef, codec=codec).dump(1.5)
 
 
 type MyList[T] = list[T]
