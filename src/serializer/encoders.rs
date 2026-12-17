@@ -82,6 +82,14 @@ pub(crate) trait Encoder: DynClone + Debug {
         true
     }
 
+    /// Union dump guard: `false` skips this member without running it. Override where
+    /// `dump` would take a value of another type (scalar pass-through, duck-typed
+    /// entity); keep it allocation-free. Default: try the member.
+    #[inline(always)]
+    fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
+        true
+    }
+
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         None
     }
@@ -165,6 +173,11 @@ impl<E: Encoder + Clone> Encoder for Checked<E> {
         self.inner.accepts_kind(kind)
     }
 
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
     // `load_query_params` reads only the field layout from this view; it loads through `self`.
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         self.inner.as_container_encoder()
@@ -238,6 +251,11 @@ impl Encoder for NoneEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Null)
+    }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_none()
     }
 }
 
@@ -360,6 +378,12 @@ impl Encoder for IntEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+
+    // Same acceptance as `dump_format`.
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        cast_int_subclass(value).is_some()
     }
 }
 
@@ -485,6 +509,12 @@ impl Encoder for FloatEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Num)
+    }
+
+    // Same acceptance as `dump_format`.
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyFloat>() || cast_int_subclass(value).is_some()
     }
 }
 
@@ -652,6 +682,11 @@ impl Encoder for StringEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Str)
     }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -711,6 +746,11 @@ impl Encoder for BooleanEncoder {
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bool)
     }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyBool>()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -761,6 +801,11 @@ impl Encoder for BytesEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Bytes)
+    }
+
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyBytes>()
     }
 }
 
@@ -1688,6 +1733,17 @@ impl Encoder for EntityEncoder {
         matches!(kind, Kind::Map)
     }
 
+    // Duck typing is not enough here: an entity with no fields reads no attributes and
+    // would take any value, `None` included (#321).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        let cls = self.cls.bind(value.py());
+        std::ptr::eq(
+            unsafe { pyo3::ffi::Py_TYPE(value.as_ptr()) },
+            cls.as_type_ptr(),
+        ) || value.is_instance(cls).unwrap_or(true)
+    }
+
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         Some(self)
     }
@@ -2215,6 +2271,11 @@ impl Encoder for OptionalEncoder {
         matches!(kind, Kind::Null) || self.encoder.accepts_kind(kind)
     }
 
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_none() || self.encoder.dump_accepts(value)
+    }
+
     fn is_sequence(&self) -> bool {
         self.encoder.is_sequence()
     }
@@ -2361,9 +2422,14 @@ pub struct UnionEncoder {
 }
 
 impl Encoder for UnionEncoder {
+    // `dump_accepts` first: scalar members pass any value through on `dump`, so
+    // without it `str | Entity` would return the entity unconverted (#321).
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         for encoder in &self.encoders {
+            if !encoder.dump_accepts(value) {
+                continue;
+            }
             match encoder.dump(value, ctx) {
                 Ok(v) => return Ok(v),
                 Err(SerdeError::Schema(_)) => continue,
@@ -2386,8 +2452,7 @@ impl Encoder for UnionEncoder {
     }
 
     // Probe each member's *validating* dump_format; the first that succeeds is
-    // kept. The bridge default is unusable: self.dump's scalar members don't
-    // type-validate (they clone), so `int | Entity` would wrongly take int.
+    // kept. The guard is still needed for entities, which accept any object here.
     fn dump_format(
         &self,
         value: &Bound<'_, PyAny>,
@@ -2395,6 +2460,9 @@ impl Encoder for UnionEncoder {
         ctx: &Context,
     ) -> SerdeResult<()> {
         for encoder in &self.encoders {
+            if !encoder.dump_accepts(value) {
+                continue;
+            }
             let cp = writer.checkpoint();
             match encoder.dump_format(value, writer, ctx) {
                 Ok(()) => return Ok(()),
@@ -2457,6 +2525,11 @@ impl Encoder for UnionEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         self.encoders.iter().any(|e| e.accepts_kind(kind))
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.encoders.iter().any(|e| e.dump_accepts(value))
     }
 }
 
@@ -2855,6 +2928,13 @@ impl Encoder for LazyEncoder {
             ))),
         }
     }
+
+    // Not forwarded: a self-referencing union (`type K = int | Optional[K]`) would recurse
+    // here with no depth guard. The member's own dump still rejects by its shape.
+    #[inline(always)]
+    fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2919,6 +2999,12 @@ impl Encoder for CustomEncoder {
         }
     }
 
+    // A user dump callback decides on its own what it takes.
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.dump.is_some() || self.inner.dump_accepts(value)
+    }
+
     fn is_sequence(&self) -> bool {
         self.inner.is_sequence()
     }
@@ -2977,6 +3063,11 @@ impl Encoder for PostLoadEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
     }
 
     // `load_query_params` reads only the field layout from this view; it loads through `self`.
