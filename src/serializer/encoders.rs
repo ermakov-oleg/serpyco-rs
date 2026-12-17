@@ -1294,20 +1294,25 @@ pub struct AnySequenceEncoder {
 impl AnySequenceEncoder {
     #[inline(never)]
     fn to_list<'py>(value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyList>> {
-        // `str` and bytes are Sequences too, but spreading one into items is a bug, not intent
-        // (pydantic rejects them as well).
-        if value.is_instance_of::<PyString>()
-            || value.is_instance_of::<PyBytes>()
-            || value.is_instance_of::<PyByteArray>()
-            || value.is_instance_of::<PyMemoryView>()
-        {
-            return Err(invalid_type_dump_err("sequence", value));
-        }
-        match value.cast::<PySequence>() {
-            Ok(seq) => Ok(seq.to_list()?),
-            Err(_) => Err(invalid_type_dump_err("sequence", value)),
+        match copy_sequence_to_list(value) {
+            Some(list) => Ok(list?),
+            None => Err(invalid_type_dump_err("sequence", value)),
         }
     }
+}
+
+/// `None` unless `value` is a non-string sequence.
+fn copy_sequence_to_list<'py>(value: &Bound<'py, PyAny>) -> Option<PyResult<Bound<'py, PyList>>> {
+    // `str` and bytes are Sequences too, but spreading one into items is a bug, not intent
+    // (pydantic rejects them as well).
+    if value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+        || value.is_instance_of::<PyMemoryView>()
+    {
+        return None;
+    }
+    value.cast::<PySequence>().ok().map(|seq| seq.to_list())
 }
 
 impl Encoder for AnySequenceEncoder {
@@ -2653,6 +2658,84 @@ impl Encoder for TupleEncoder {
 
     fn is_sequence(&self) -> bool {
         true
+    }
+}
+
+/// `tuple[T, ...]`: wraps the `Sequence[T]` encoder (with its length constraints), so dump
+/// reuses its in-place tuple loop; load turns the loaded list into a tuple.
+#[derive(Debug, Clone)]
+pub struct VarTupleEncoder {
+    pub(crate) inner: Box<TEncoder>,
+}
+
+impl VarTupleEncoder {
+    /// The loaded list is copied into a tuple instead of adding a tuple twin of every
+    /// per-leaf list loop (see `array_load_items`); constraints still see the list.
+    fn into_tuple<'py>(loaded: Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyAny>> {
+        let list = loaded.cast_into::<PyList>().map_err(PyErr::from)?;
+        Ok(list.to_tuple().into_any())
+    }
+}
+
+impl Encoder for VarTupleEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.dump(value, ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        // Like a fixed-size tuple, takes any non-string sequence on the dict path.
+        let loaded = if value.is_instance_of::<PyList>() {
+            self.inner.load(value, ctx)?
+        } else {
+            match copy_sequence_to_list(value) {
+                Some(list) => self.inner.load(list?.as_any(), ctx)?,
+                None => invalid_type!("sequence", value),
+            }
+        };
+        Self::into_tuple(loaded)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.inner.dump_format(value, writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        // Checked here so the error names the same type as the dict path and fixed-size tuples.
+        if parser.peek()? != Kind::Array {
+            return Err(wrong_type_at_cursor(parser, "sequence"));
+        }
+        Self::into_tuple(self.inner.load_format(py, parser, ctx)?)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
     }
 }
 

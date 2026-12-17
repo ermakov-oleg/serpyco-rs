@@ -217,7 +217,8 @@ class _TypeResolver:
         args = get_args(t)
 
         # generics types
-        if origin in {Sequence, list}:
+        is_homogeneous_tuple = origin is tuple and len(args) == 2 and args[1] is Ellipsis
+        if origin in {Sequence, list} or is_homogeneous_tuple:
             min_length_meta = annotations.get(MinLength)
             max_length_meta = annotations.get(MaxLength)
 
@@ -226,7 +227,8 @@ class _TypeResolver:
                 ref_name=name,
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
-                dump_any_sequence=origin is Sequence,
+                dump_any_sequence=origin is not list,
+                load_as_tuple=is_homogeneous_tuple,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )

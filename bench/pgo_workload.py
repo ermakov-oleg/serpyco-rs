@@ -234,7 +234,8 @@ COUNTS: dict[tuple[str, str], int] = {
 
 # Cost of ONE pass over a unit's inputs in callgrind Ir (invalid_load, coverage and floor loops: one call).
 # The scalar floor and text rows are wall-derived estimates, not callgrind Ir; re-measure before re-freezing COUNTS.
-# coverage:any_sequence / any_mapping copy coverage:bool / dict_bool (same shapes) until calibrated on the perf host.
+# coverage:any_sequence / any_mapping / var_tuple copy coverage:bool / dict_bool / bool (same shapes)
+# until calibrated on the perf host.
 COSTS: dict[tuple[str, str], float] = {
     ('adaptive_cards', 'dict_dump'): 3.921e06,
     ('adaptive_cards', 'dict_load'): 4.508e06,
@@ -415,6 +416,12 @@ COSTS: dict[tuple[str, str], float] = {
     ('coverage:uuid', 'json_load'): 5.908e05,
     ('coverage:uuid', 'msgpack_dump'): 3.941e05,
     ('coverage:uuid', 'msgpack_load'): 5.798e05,
+    ('coverage:var_tuple', 'dict_dump'): 3.918e03,
+    ('coverage:var_tuple', 'dict_load'): 5.270e03,
+    ('coverage:var_tuple', 'json_dump'): 6.586e03,
+    ('coverage:var_tuple', 'json_load'): 1.136e04,
+    ('coverage:var_tuple', 'msgpack_dump'): 5.326e03,
+    ('coverage:var_tuple', 'msgpack_load'): 6.808e03,
     ('floor:dict_constrained', 'dict_dump'): 4.069e05,
     ('floor:dict_constrained', 'dict_load'): 4.454e05,
     ('floor:dict_constrained', 'json_dump'): 4.513e05,
@@ -721,6 +728,7 @@ COVERAGE: list[CoverageLoop] = [
     # indirect-call promotion in ArrayEncoder and regressed unrelated list benches.
     _loop('any_sequence', lambda: Serializer(Sequence[int]), tuple(range(50)), 20),
     _loop('any_mapping', lambda: Serializer(Mapping[str, int]), MappingProxyType({f'k{i}': i for i in range(50)}), 20),
+    _loop('var_tuple', lambda: Serializer(tuple[int, ...]), tuple(range(50)), 20),
     _loop('bool', lambda: Serializer(list[bool]), [i % 3 == 0 for i in range(50)], 1000),
     _loop('none', lambda: Serializer(list[type(None)]), [None] * 50, 1000),
     _loop('dict_float', lambda: Serializer(dict[str, float]), {f'key-{i}': i * 1.5 for i in range(50)}, 1000),

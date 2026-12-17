@@ -27,6 +27,7 @@ use super::child::Child;
 use super::encoders::{
     AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder, DictionaryEncoder,
     EntityEncoder, EnumEncoder, Field, NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
+    VarTupleEncoder,
 };
 use super::encoders::{
     CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
@@ -362,6 +363,11 @@ pub fn get_encoder(
                 with_constraints(AnySequenceEncoder { inner: encoder }, constraint)
             } else {
                 with_constraints(encoder, constraint)
+            };
+            let encoder: Box<TEncoder> = if type_info.load_as_tuple {
+                Box::new(VarTupleEncoder { inner: encoder })
+            } else {
+                encoder
             };
 
             encoder_state.register(py, encoder, base_type, python_object_id)?

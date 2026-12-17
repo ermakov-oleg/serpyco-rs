@@ -8,10 +8,10 @@ from typing import Annotated, Any, Optional, Union
 
 import pytest
 
-from serpyco_rs import SchemaValidationError, Serializer
-from serpyco_rs.metadata import Flatten, OmitNone
+from serpyco_rs import ErrorItem, JsonSchemaBuilder, SchemaValidationError, Serializer
+from serpyco_rs.metadata import Flatten, MaxLength, MinLength, OmitNone
 
-from tests._codecs import as_python, parametrize_codec, parametrize_codec_or_dict
+from tests._codecs import as_python, dump_any, parametrize_codec, parametrize_codec_or_dict
 
 
 def make(t, codec):
@@ -146,6 +146,7 @@ def test_abstract_containers_after_scalar_in_union(codec):
     assert as_python(codec, make(Union[str, Sequence[Label]], codec).dump((Label('x'),))) == [{'name': 'x'}]
     proxy = MappingProxyType({'a': Label('y')})
     assert as_python(codec, make(Union[str, Mapping[str, Label]], codec).dump(proxy)) == {'a': {'name': 'y'}}
+    assert as_python(codec, make(Union[str, tuple[Label, ...]], codec).dump((Label('z'),))) == [{'name': 'z'}]
 
 
 @dataclass
@@ -188,5 +189,78 @@ class NoIterTuple(tuple):  # type: ignore[type-arg]
 
 
 @parametrize_codec_or_dict
-def test_tuple_dump_reads_items_in_place(codec):
-    assert as_python(codec, make(Sequence[int], codec).dump(NoIterTuple((1, 2)))) == [1, 2]
+@pytest.mark.parametrize('t', [Sequence[int], tuple[int, ...]])
+def test_tuple_dump_reads_items_in_place(codec, t):
+    assert as_python(codec, make(t, codec).dump(NoIterTuple((1, 2)))) == [1, 2]
+
+
+def load(serializer, codec, data):
+    return serializer.load(data if codec is None else dump_any(codec, data))
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('value', [(1, 2), [1, 2], range(1, 3)], ids=lambda v: type(v).__name__)
+def test_homogeneous_tuple_dumps_as_array(codec, value):
+    assert as_python(codec, make(tuple[int, ...], codec).dump(value)) == [1, 2]
+
+
+@parametrize_codec_or_dict
+def test_homogeneous_tuple_rejects_str_on_dump(codec):
+    assert dump_error(make(tuple[str, ...], codec), 'ab') == '"ab" is not of type "sequence"'
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('data', [[], [1], [1, 2, 3]])
+def test_homogeneous_tuple_loads_tuple(codec, data):
+    loaded = load(make(tuple[int, ...], codec), codec, data)
+    assert type(loaded) is tuple
+    assert loaded == tuple(data)
+
+
+def test_homogeneous_tuple_dict_path_load_takes_non_str_sequence():
+    assert Serializer(tuple[int, ...]).load((1, 2)) == (1, 2)
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('data', 'message'), [('12', '"12" is not of type "sequence"'), (1, '1 is not of type "sequence"')]
+)
+def test_homogeneous_tuple_load_rejects_non_sequence(codec, data, message):
+    with pytest.raises(SchemaValidationError) as exc_info:
+        load(make(tuple[int, ...], codec), codec, data)
+    assert exc_info.value.errors == [ErrorItem(message=message, instance_path='')]
+
+
+@parametrize_codec_or_dict
+def test_homogeneous_tuple_item_error_path(codec):
+    with pytest.raises(SchemaValidationError) as exc_info:
+        load(make(tuple[int, ...], codec), codec, [1, 'x'])
+    assert exc_info.value.errors == [ErrorItem(message='"x" is not of type "integer"', instance_path='1')]
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('data', [[1], [1, 2, 3, 4]])
+def test_homogeneous_tuple_length_constraints(codec, data):
+    serializer = make(Annotated[tuple[int, ...], MinLength(2), MaxLength(3)], codec)
+    assert load(serializer, codec, [1, 2]) == (1, 2)
+    with pytest.raises(SchemaValidationError):
+        load(serializer, codec, data)
+
+
+@dataclass
+class Order:
+    identifiers: tuple[str, ...]
+
+
+@parametrize_codec_or_dict
+def test_homogeneous_tuple_field_roundtrip(codec):
+    serializer = make(Order, codec)
+    dumped = serializer.dump(Order(identifiers=('a', 'b')))
+    assert as_python(codec, dumped) == {'identifiers': ['a', 'b']}
+    assert serializer.load(dumped) == Order(identifiers=('a', 'b'))
+
+
+def test_homogeneous_tuple_json_schema_matches_sequence():
+    builder = JsonSchemaBuilder()
+    expected = {'type': 'array', 'items': {'type': 'integer', 'format': 'int64'}}
+    assert builder.build(Serializer(tuple[int, ...])) == builder.build(Serializer(Sequence[int])) == expected
