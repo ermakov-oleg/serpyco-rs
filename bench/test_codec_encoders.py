@@ -9,7 +9,7 @@ import pytest
 from typing_extensions import TypedDict
 
 from serpyco_rs import JSON, MSGPACK, Codec, Serializer
-from serpyco_rs.metadata import MaxLength, MinLength
+from serpyco_rs.metadata import Discriminator, MaxLength, MinLength
 
 from .utils import repeat
 
@@ -513,6 +513,30 @@ def test_dump_union(bench_or_check_refcount, codec):
     data = Foo(foo=1)
     bench_or_check_refcount.group = 'union (codec)'
     bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
+
+
+@parametrize_codec
+def test_dump_discriminated_union(bench_or_check_refcount, codec):
+    @dataclass
+    class Text:
+        type: Literal['text']
+        text: str
+
+    @dataclass
+    class Image:
+        type: Literal['image']
+        url: str
+
+    serializer = Serializer(Annotated[Union[Text, Image], Discriminator('type')], codec=codec)
+    text = Text(type='text', text='hello')
+    image = Image(type='image', url='https://x/1.png')
+    bench_or_check_refcount.group = 'union (codec)'
+
+    def inner():
+        serializer.dump(text)
+        serializer.dump(image)
+
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec

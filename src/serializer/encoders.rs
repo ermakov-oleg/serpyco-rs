@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
 use std::cmp::Ordering;
@@ -2750,7 +2748,7 @@ impl Encoder for UnionEncoder {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DiscriminatorKey(String);
 
-// Lets `HashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
+// Lets `FxHashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
 // throwaway key alloc). Hash/Eq are `str`-consistent via the inner `String`.
 impl std::borrow::Borrow<str> for DiscriminatorKey {
     fn borrow(&self) -> &str {
@@ -2780,7 +2778,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: HashMap<DiscriminatorKey, Child>,
+    pub(crate) encoders: FxHashMap<DiscriminatorKey, Child>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -2791,25 +2789,69 @@ pub struct DiscriminatedUnionEncoder {
     pub(crate) keys: Arc<str>,
 }
 
+/// `str(value)` is `value`'s own text: `str` itself or a subclass keeping `str.__str__` (`StrEnum`).
+#[inline(always)]
+fn str_is_own_text(value: &Bound<'_, PyString>) -> bool {
+    // Slots are C function addresses from the interpreter, so comparing them is exact.
+    let slot = |f: Option<pyo3::ffi::reprfunc>| f.map(|f| f as usize);
+    unsafe {
+        let tp = pyo3::ffi::Py_TYPE(value.as_ptr());
+        slot((*tp).tp_str) == slot(pyo3::ffi::PyUnicode_Type.tp_str)
+    }
+}
+
+impl DiscriminatedUnionEncoder {
+    /// The variant named by `value`'s discriminator attribute; shared by both dump paths.
+    #[inline(always)]
+    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let Ok(tag) = value.getattr(&self.dump_discriminator) else {
+            return Err(missing_required_property(
+                self.dump_discriminator.bind(value.py()),
+            ));
+        };
+        self.variant_for_tag(&tag)
+    }
+
+    #[inline(always)]
+    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        match tag.cast::<PyString>() {
+            Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+            // `DiscriminatorKey` keys other str subclasses by `str()` (`SE.A` for a `(str, Enum)`).
+            Ok(_) => self.dump_variant_slow(tag),
+            // A plain `Enum` member: its `.value` is the tag, as in `DiscriminatorKey::try_from`.
+            Err(_) => match tag.getattr(intern!(tag.py(), "value")) {
+                Ok(inner) => match inner.cast::<PyString>() {
+                    Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+                    _ => self.dump_variant_slow(tag),
+                },
+                Err(_) => self.dump_variant_slow(tag),
+            },
+        }
+    }
+
+    #[inline(always)]
+    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&Child> {
+        let tag = tag.to_string_lossy();
+        match self.encoders.get(&*tag) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(tag, &self.keys)),
+        }
+    }
+
+    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let key = DiscriminatorKey::try_from(tag)
+            .map_err(|_| no_encoder_for_discriminator_obj(tag, &self.keys))?;
+        match self.encoders.get(&key) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
+        }
+    }
+}
+
 impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        let key = match value.getattr(&self.dump_discriminator) {
-            Ok(val) => val,
-            Err(_) => {
-                return Err(missing_required_property(
-                    self.dump_discriminator.bind(value.py()),
-                ));
-            }
-        };
-
-        let key = DiscriminatorKey::try_from(&key)
-            .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
-
-        match self.encoders.get(&key) {
-            Some(encoder) => encoder.dump(value, ctx),
-            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
-        }
+        self.dump_variant(value)?.dump(value, ctx)
     }
 
     #[inline]
@@ -2840,7 +2882,15 @@ impl Encoder for DiscriminatedUnionEncoder {
         }
     }
 
-    // dump_format stays on the bridge default (self.dump selects the variant).
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.dump_variant(value)?.dump_format(value, writer, ctx)
+    }
 
     fn load_format<'py>(
         &self,
@@ -2894,6 +2944,20 @@ impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Map)
+    }
+
+    // The variant the tag selects decides, so a foreign object carrying a valid tag is
+    // skipped. `getattr_opt`: a tagless value (`str` in `Tagged | str`) raises nothing.
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        match value.getattr_opt(&self.dump_discriminator) {
+            Ok(Some(tag)) => self
+                .variant_for_tag(&tag)
+                .is_ok_and(|variant| variant.dump_accepts(value)),
+            Ok(None) => false,
+            // Let `dump` surface what the attribute raised.
+            Err(_) => true,
+        }
     }
 }
 

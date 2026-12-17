@@ -412,7 +412,7 @@ pub fn get_encoder(
 
             let item_types = type_info.item_types.bind(py).cast::<PyDict>()?;
 
-            let mut encoders = HashMap::new();
+            let mut encoders = rustc_hash::FxHashMap::default();
             let mut keys = vec![];
 
             for (key, value) in item_types.iter() {
