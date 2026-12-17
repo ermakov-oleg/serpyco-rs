@@ -231,6 +231,58 @@ def test_msgpack_schema_error_rendering_is_bounded():
     assert isinstance(result[0], SchemaValidationError)
 
 
+@dataclass
+class _Skipping:
+    y: int = 0
+
+
+@dataclass
+class _UnionStr:
+    x: str
+
+
+_BAD_UTF8 = b'\xa1\xff'
+_EXT = b'\xd4\x01\x02'
+_INT_KEY_MAP = b'\x81\x01\x02'
+
+
+@pytest.mark.parametrize('skipped', [_BAD_UTF8, b'\x91' + _BAD_UTF8, b'\x81' + _BAD_UTF8 + b'\x01', _EXT, _INT_KEY_MAP])
+def test_msgpack_skipped_value_is_not_validated(skipped):
+    # Like JSON (jiter) and msgspec: an unknown field is skipped structurally, not decoded.
+    raw = b'\x82\xa1x' + skipped + b'\xa1y\x05'
+    assert Serializer(_Skipping, codec=MSGPACK).load(raw) == _Skipping(y=5)
+
+
+def test_msgpack_known_str_field_rejects_invalid_utf8():
+    with pytest.raises(serpyco_rs.DecodeError, match='invalid UTF-8'):
+        Serializer(_UnionStr, codec=MSGPACK).load(b'\x81\xa1x' + _BAD_UTF8)
+
+
+# 2043 used to cross the error-rendering budget: below it, rendering _UnionStr's error
+# reached the tail and raised DecodeError; above it, the union fell through to _Skipping.
+@pytest.mark.parametrize('pad', [1, 2042, 2043, 5000])
+@pytest.mark.parametrize('tail', [_BAD_UTF8, _EXT, _INT_KEY_MAP])
+def test_msgpack_union_result_does_not_depend_on_length(pad, tail):
+    raw = Serializer(Any, codec=MSGPACK).dump({'x': ['x' * pad, None]})[:-1] + tail
+    assert Serializer(_UnionStr | _Skipping, codec=MSGPACK).load(raw) == _Skipping()
+
+
+@pytest.mark.parametrize(
+    ('value', 'rendered'),
+    [
+        (b'\xa3a\xffb', '"a\ufffdb"'),
+        (b'\x92\xa1\xff' + _EXT, "['\ufffd', ExtType(code=1, data=b'\\x02')]"),
+        (_INT_KEY_MAP, '{1: 2}'),
+        (b'\x81\xa1\xff\x01', "{'\ufffd': 1}"),
+        (b'\x91\xc7\x02\xfe\x00\x01', "[ExtType(code=-2, data=b'\\x00\\x01')]"),
+    ],
+)
+def test_msgpack_schema_error_renders_undecodable_value(value, rendered):
+    with pytest.raises(SchemaValidationError) as exc:
+        Serializer(int, codec=MSGPACK).load(value)
+    assert rendered in str(exc.value)
+
+
 def test_msgpack_requires_string_map_keys():
     # {1: "value"} is legal MessagePack, but serpyco-rs' shared object model
     # requires string keys (matching JSON and aliases/entity field names).
