@@ -207,15 +207,119 @@ pub(crate) unsafe fn pystring_ascii_new<'py>(
     Ok(Bound::from_owned_ptr(py, obj).cast_into_unchecked())
 }
 
+/// `PyString::new` for non-ASCII text, sized exactly up front: CPython's decoder widens and
+/// resizes its buffer per string. ASCII text should take `pystring_ascii_new`.
+#[inline]
+pub(crate) fn pystring_utf8_new<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyString>> {
+    let bytes = s.as_bytes();
+    // A str must use its narrowest kind and flag ASCII (CPython compares kinds before data);
+    // the widest lead byte gives both: < 0x80 is ASCII, < 0xC4 tops out at U+00FF, < 0xF0 at U+FFFF.
+    let max_byte = bytes.iter().fold(0u8, |m, &b| m.max(b));
+    let Ok(size) = cast_size(count_chars(bytes)) else {
+        return Err(err_size_overflow());
+    };
+    unsafe {
+        if max_byte < 0xC4 {
+            let obj = pyunicode_new(py, size, if max_byte < 0x80 { 0x7F } else { 0xFF })?;
+            write_ucs1(bytes, ffi::PyUnicode_1BYTE_DATA(obj));
+            Ok(Bound::from_owned_ptr(py, obj).cast_into_unchecked())
+        } else if max_byte < 0xF0 {
+            let obj = pyunicode_new(py, size, 0xFFFF)?;
+            write_ucs2(bytes, ffi::PyUnicode_2BYTE_DATA(obj));
+            Ok(Bound::from_owned_ptr(py, obj).cast_into_unchecked())
+        } else {
+            let obj = pyunicode_new(py, size, 0x10FFFF)?;
+            write_ucs4(s, ffi::PyUnicode_4BYTE_DATA(obj));
+            Ok(Bound::from_owned_ptr(py, obj).cast_into_unchecked())
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn pyunicode_new(
+    py: Python<'_>,
+    size: Py_ssize_t,
+    max_char: ffi::Py_UCS4,
+) -> PyResult<*mut ffi::PyObject> {
+    let obj = ffi::PyUnicode_New(size, max_char);
+    if obj.is_null() {
+        return Err(err_alloc_failed(py));
+    }
+    Ok(obj)
+}
+
+/// Every byte except a continuation byte (0x80..=0xBF, i.e. < -0x40 as i8) starts a char.
+#[inline(always)]
+fn count_chars(bytes: &[u8]) -> usize {
+    // `filter().count()` widens each byte to a `usize` lane: ~4 Ir/byte on x86, which made long
+    // Cyrillic slower than CPython's decoder (#319). A `u8` sum per 128-byte block stays in byte lanes.
+    bytes
+        .chunks(128)
+        .map(|block| {
+            block
+                .iter()
+                .fold(0u8, |n, &b| n + u8::from((b as i8) >= -0x40)) as usize
+        })
+        .sum()
+}
+
+/// Decode valid UTF-8 whose chars are all below U+0100 (1- and 2-byte sequences).
+/// `data` must hold `count_chars(bytes)` units.
+#[inline(always)]
+unsafe fn write_ucs1(bytes: &[u8], data: *mut u8) {
+    let (mut i, mut o) = (0, 0);
+    while let Some(&b0) = bytes.get(i) {
+        if b0 < 0x80 {
+            *data.add(o) = b0;
+            i += 1;
+        } else {
+            *data.add(o) = (b0 << 6) | (*bytes.get_unchecked(i + 1) & 0x3F);
+            i += 2;
+        }
+        o += 1;
+    }
+}
+
+/// Decode valid UTF-8 whose chars are all below U+10000 (1- to 3-byte sequences).
+/// `data` must hold `count_chars(bytes)` units.
+#[inline(always)]
+unsafe fn write_ucs2(bytes: &[u8], data: *mut u16) {
+    let (mut i, mut o) = (0, 0);
+    while let Some(&b0) = bytes.get(i) {
+        let b0 = u16::from(b0);
+        *data.add(o) = if b0 < 0x80 {
+            i += 1;
+            b0
+        } else if b0 < 0xE0 {
+            i += 2;
+            ((b0 & 0x1F) << 6) | (u16::from(*bytes.get_unchecked(i - 1)) & 0x3F)
+        } else {
+            i += 3;
+            (b0 << 12)
+                | ((u16::from(*bytes.get_unchecked(i - 2)) & 0x3F) << 6)
+                | (u16::from(*bytes.get_unchecked(i - 1)) & 0x3F)
+        };
+        o += 1;
+    }
+}
+
+/// `data` must hold `s.chars().count()` units.
+#[inline(always)]
+unsafe fn write_ucs4(s: &str, data: *mut u32) {
+    for (i, c) in s.chars().enumerate() {
+        data.add(i).write(c as u32);
+    }
+}
+
 /// `PyString::new` with an ASCII fast path: one cheap vectorized `is_ascii`
-/// scan, then the direct compact-ASCII constructor; non-ASCII falls back to
-/// CPython's UTF-8 decoder. Use on hot paths that materialize parsed strings.
+/// scan, then the direct compact-ASCII constructor; non-ASCII goes through
+/// `pystring_utf8_new`. Use on hot paths that materialize parsed strings.
 #[inline(always)]
 pub(crate) fn create_py_string<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyString>> {
     let bytes = s.as_bytes();
     if bytes.is_ascii() {
         unsafe { pystring_ascii_new(py, bytes) }
     } else {
-        Ok(PyString::new(py, s))
+        pystring_utf8_new(py, s)
     }
 }

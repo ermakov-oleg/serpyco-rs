@@ -258,6 +258,18 @@ def test_msgpack_known_str_field_rejects_invalid_utf8():
         Serializer(_UnionStr, codec=MSGPACK).load(b'\x81\xa1x' + _BAD_UTF8)
 
 
+# Past one 128-byte counting block, with the bad byte last: a short check would miss it.
+_LONG_BAD_UTF8 = b'\xd9\xc9' + 'ж'.encode() * 100 + b'\xff'
+
+
+@pytest.mark.parametrize(
+    ('typ', 'raw'), [(list[str], b'\x91' + _LONG_BAD_UTF8), (dict[str, int], b'\x81' + _LONG_BAD_UTF8 + b'\x01')]
+)
+def test_msgpack_long_str_rejects_invalid_utf8(typ, raw):
+    with pytest.raises(serpyco_rs.DecodeError, match='invalid UTF-8'):
+        Serializer(typ, codec=MSGPACK).load(raw)
+
+
 # 2043 used to cross the error-rendering budget: below it, rendering _UnionStr's error
 # reached the tail and raised DecodeError; above it, the union fell through to _Skipping.
 @pytest.mark.parametrize('pad', [1, 2042, 2043, 5000])
