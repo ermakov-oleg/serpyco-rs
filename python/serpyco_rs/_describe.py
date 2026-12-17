@@ -589,7 +589,7 @@ def describe_type(
 class _Field(Generic[_T]):
     name: str
     type: type[_T] | str | Any
-    default: _T | None | _NotSet = NOT_SET
+    default: _T | _NotSet | None = NOT_SET
     default_factory: Callable[[], _T] | _NotSet = NOT_SET
 
 

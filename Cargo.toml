@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module", "py-clone", "num-bigint"] }
 pyo3-ffi = "0.30"
-speedate = "0.17.0"
+speedate = "0.19.0"
 
 dyn-clone = "1.0.20"
 nohash-hasher = "0.2"
