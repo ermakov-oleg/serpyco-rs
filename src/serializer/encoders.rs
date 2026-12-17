@@ -969,13 +969,16 @@ impl Encoder for DictionaryEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(dict) = value.cast::<PyDict>() {
+            // The iterator's length, not a separate `dict.len()`: on free-threaded builds another
+            // thread may resize the dict in between, and the header must match what is iterated.
+            let entries = dict.iter();
             // omit_none may drop entries, so the length is only known without it.
             writer.begin_map(if self.omit_none {
-                Len::AtMost(dict.len())
+                Len::AtMost(entries.len())
             } else {
-                Len::Exact(dict.len())
+                Len::Exact(entries.len())
             });
-            for (k, v) in dict.iter() {
+            for (k, v) in entries {
                 if self.omit_none {
                     // Key is always dumped (validated) even when the None value is
                     // omitted; write key+value, then roll back if it encoded null.

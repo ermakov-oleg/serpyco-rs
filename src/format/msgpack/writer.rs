@@ -205,10 +205,13 @@ impl MsgpackWriter {
 
     #[inline]
     fn begin_container(&mut self, kind: ContainerKind, len: Len) {
-        let (Len::Exact(n) | Len::AtMost(n)) = len;
-        let n: u32 = n
-            .try_into()
-            .expect("MessagePack container cannot exceed u32::MAX items");
+        let n: u32 = match len {
+            Len::Exact(n) => n
+                .try_into()
+                .expect("MessagePack container cannot exceed u32::MAX items"),
+            // Only a bound: omissions may still leave the count in range; `end_container` checks it.
+            Len::AtMost(n) => n.try_into().unwrap_or(u32::MAX),
+        };
         let header_pos = self.buf.len();
         match kind {
             ContainerKind::Map => write_map_header(&mut self.buf, n),
