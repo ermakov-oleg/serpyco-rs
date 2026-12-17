@@ -2673,7 +2673,8 @@ impl VarTupleEncoder {
     /// per-leaf list loop (see `array_load_items`); constraints still see the list.
     fn into_tuple<'py>(loaded: Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyAny>> {
         let list = loaded.cast_into::<PyList>().map_err(PyErr::from)?;
-        Ok(list.to_tuple().into_any())
+        // Fallible: `PyList::to_tuple` panics if the allocation fails.
+        Ok(list.as_sequence().to_tuple()?.into_any())
     }
 }
 
@@ -2688,6 +2689,10 @@ impl Encoder for VarTupleEncoder {
         // Like a fixed-size tuple, takes any non-string sequence on the dict path.
         let loaded = if value.is_instance_of::<PyList>() {
             self.inner.load(value, ctx)?
+        } else if let Ok(tuple) = value.cast::<PyTuple>() {
+            // By index, like the dump loop: a tuple subclass may override `__iter__`.
+            self.inner
+                .load(PyList::new(value.py(), tuple)?.as_any(), ctx)?
         } else {
             match copy_sequence_to_list(value) {
                 Some(list) => self.inner.load(list?.as_any(), ctx)?,

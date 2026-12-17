@@ -194,6 +194,10 @@ def test_tuple_dump_reads_items_in_place(codec, t):
     assert as_python(codec, make(t, codec).dump(NoIterTuple((1, 2)))) == [1, 2]
 
 
+def test_var_tuple_dict_load_reads_tuple_items_in_place():
+    assert Serializer(tuple[int, ...]).load(NoIterTuple((1, 2))) == (1, 2)
+
+
 def load(serializer, codec, data):
     return serializer.load(data if codec is None else dump_any(codec, data))
 
