@@ -1532,6 +1532,11 @@ NON_ASCII_STRINGS = [
     CYRILLIC * 4,  # several SIMD chunks
     'a' * 70 + 'ж',
     'ж' + 'a' * 70,
+    # Char counting sums per 128-byte block: a char split across, and a block of only ASCII.
+    'a' * 127 + 'ж',
+    'a' + 'ж' * 64,
+    'a' * 128 + 'ж\x00é',
+    'ж' * 64 + '😀',
 ]
 
 
@@ -1592,6 +1597,13 @@ def test_json_str_load_invalid_utf8(raw, position):
         with pytest.raises(serpyco_rs.DecodeError, match='invalid unicode code point') as e:
             Serializer(typ, codec=JSON).load(raw)
         assert e.value.position == position
+
+
+@pytest.mark.parametrize('raw', [rb'"\ud83d"', rb'"\ude00"', rb'"\ud83d x"', rb'"\ud83d\u0041"'])
+def test_json_str_load_rejects_lone_surrogates(raw):
+    for typ in (str, Any):
+        with pytest.raises(serpyco_rs.DecodeError):
+            Serializer(typ, codec=JSON).load(raw)
 
 
 def test_recursion_depth_codec():
