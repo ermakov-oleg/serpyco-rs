@@ -1279,6 +1279,40 @@ def test_parity_dump_json_oracle(typ, value):
     assert json.loads(sc.dump(value)) == s.dump(value)
 
 
+@dataclass
+class _JsonSkipping:
+    y: int = 0
+
+
+@dataclass
+class _JsonUnionStr:
+    x: str
+
+
+@pytest.mark.parametrize('skipped', [b'"\xff"', b'["\xff"]', b'{"\xff": 1}'])
+def test_json_skipped_value_is_not_validated(skipped):
+    # jiter skips strings structurally; the msgpack codec follows the same policy.
+    raw = b'{"x": ' + skipped + b', "y": 5}'
+    assert Serializer(_JsonSkipping, codec=JSON).load(raw) == _JsonSkipping(y=5)
+
+
+def test_json_known_str_field_rejects_invalid_utf8():
+    with pytest.raises(serpyco_rs.DecodeError):
+        Serializer(_JsonUnionStr, codec=JSON).load(b'{"x": "\xff"}')
+
+
+@pytest.mark.parametrize('pad', [1, 2042, 2043, 5000])
+def test_json_union_result_does_not_depend_on_length(pad):
+    raw = b'{"x": ["' + b'x' * pad + b'", "\xff"]}'
+    assert Serializer(_JsonUnionStr | _JsonSkipping, codec=JSON).load(raw) == _JsonSkipping()
+
+
+def test_json_schema_error_renders_invalid_utf8():
+    with pytest.raises(SchemaValidationError) as exc:
+        Serializer(int, codec=JSON).load(b'"a\xffb"')
+    assert '"a\ufffdb"' in str(exc.value)
+
+
 def test_malformed_json_raises_decode_error():
     s = Serializer(Inner, codec=JSON)
     for bad in (b'{', b'', b'{"name": "x", "score": }', b'[1,]'):

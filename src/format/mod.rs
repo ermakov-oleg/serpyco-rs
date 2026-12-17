@@ -490,8 +490,8 @@ impl<'j> Parser<'j> {
     pub(crate) fn take_value_repr(&mut self) -> Result<Box<[u8]>, SerdeError> {
         match self {
             Parser::Json(p) => Ok(raw_truncated(p.take_raw_value()?)),
-            // Rendered here, not on demand: rendering validates more than skipping,
-            // and its parse error must keep winning over the mismatch.
+            // Rendered here, not on demand: a structural parse error must keep
+            // winning over the mismatch.
             Parser::Msgpack(p) => Ok(p.take_value_repr()?.into_bytes().into_boxed_slice()),
         }
     }
