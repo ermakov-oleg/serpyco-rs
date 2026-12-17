@@ -212,6 +212,7 @@ pub struct ArrayTypeInfo {
     pub item_type: Py<PyAny>,
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub dump_any_sequence: bool,
 }
 
 impl ArrayTypeInfo {
@@ -220,6 +221,7 @@ impl ArrayTypeInfo {
             item_type: type_info.getattr("item_type")?.unbind(),
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            dump_any_sequence: type_info.getattr("dump_any_sequence")?.extract()?,
         })
     }
 }
@@ -260,6 +262,7 @@ pub struct DictionaryTypeInfo {
     pub omit_none: bool,
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
+    pub dump_any_mapping: bool,
 }
 
 impl DictionaryTypeInfo {
@@ -270,6 +273,7 @@ impl DictionaryTypeInfo {
             omit_none: type_info.getattr("omit_none")?.extract()?,
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
+            dump_any_mapping: type_info.getattr("dump_any_mapping")?.extract()?,
         })
     }
 }

@@ -226,6 +226,7 @@ class _TypeResolver:
                 ref_name=name,
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                dump_any_sequence=origin is Sequence,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )
@@ -240,6 +241,7 @@ class _TypeResolver:
                 omit_none=annotations.get(NoneFormat, KeepNone).omit,
                 min_length=min_length_meta.value if min_length_meta else None,
                 max_length=max_length_meta.value if max_length_meta else None,
+                dump_any_mapping=origin is Mapping,
                 custom_encoder=custom_encoder,
                 json_schema_extensions=json_schema_extensions,
             )

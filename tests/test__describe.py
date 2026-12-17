@@ -196,6 +196,7 @@ def test_describe__dataclass__supported():
                 field_type=ArrayType(
                     item_type=IntegerType(min=None, max=None, custom_encoder=None),
                     ref_name='',
+                    dump_any_sequence=True,
                     custom_encoder=None,
                 ),
                 doc=None,
@@ -220,6 +221,7 @@ def test_describe__dataclass__supported():
                 field_type=DictionaryType(
                     key_type=StringType(min_length=None, max_length=None, custom_encoder=None),
                     value_type=IntegerType(min=None, max=None, custom_encoder=None),
+                    dump_any_mapping=True,
                     custom_encoder=None,
                 ),
                 doc=None,
