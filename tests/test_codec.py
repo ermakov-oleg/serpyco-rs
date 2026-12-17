@@ -1517,6 +1517,81 @@ def test_scalar_edges_json_specific():
     assert s_dec.load(b'1.1') == Decimal('1.1')
 
 
+CYRILLIC = 'квартира светлая просторная, ремонт; вид на парк'
+NON_ASCII_STRINGS = [
+    'é',
+    'ÿ',  # U+00FF: the widest char of a 1-byte str
+    'Ā',  # U+0100: the narrowest char of a 2-byte str
+    '\uffff',
+    '\U00010000',
+    'ж',
+    'ascii, é, ж and 😀',
+    CYRILLIC,
+    CYRILLIC * 4,  # several SIMD chunks
+    'a' * 70 + 'ж',
+    'ж' + 'a' * 70,
+]
+
+
+@parametrize_codec
+@pytest.mark.parametrize('value', NON_ASCII_STRINGS)
+def test_non_ascii_str_load(codec, value):
+    # `==` also checks the str kind: CPython compares kinds before data, so a str
+    # built wider than its widest char would not equal the literal.
+    for typ, wire in [(str, value), (list[str], [value]), (Any, [value]), (dict[str, str], {value: value})]:
+        loaded = Serializer(typ, codec=codec).load(dump_any(codec, wire))
+        assert loaded == wire
+    loaded = Serializer(str, codec=codec).load(dump_any(codec, value))
+    assert loaded.isascii() is False
+    assert hash(loaded) == hash(value)
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [
+        r'"\u0436"',
+        r'"\u00e9 and \u00ff"',
+        r'"\u0100"',
+        r'"\ud83d\ude00"',
+        r'"\uD83D\uDE00 upper-case hex"',
+        r'"\"q\" \\ \/ \b\f\n\r\t"',
+        r'"\n"',
+        r'"\\"',
+        r'"\u0041\u0042"',  # escapes that decode to ASCII
+        r'"\u0000"',
+        r'"Привет\nмир"',
+        r'"ascii ж é 😀 \u0436 \ud83d\ude00"',
+        r'"\nквартира светлая просторная ремонт вид на парк метро рядом\t"',
+        '"' + 'квартира светлая просторная, ремонт\\n' * 4 + '"',
+        '"' + 'x' * 70 + '\\u0436"',
+    ],
+)
+def test_json_str_load_escapes(raw):
+    expected = json.loads(raw)
+    data = raw.encode()
+    assert Serializer(str, codec=JSON).load(data) == expected
+    assert Serializer(list[str], codec=JSON).load(b'[' + data + b',' + data + b']') == [expected, expected]
+    assert Serializer(Any, codec=JSON).load(b'[' + data + b']') == [expected]
+    assert Serializer(str, codec=JSON).load(data).isascii() is expected.isascii()
+
+
+@pytest.mark.parametrize(
+    ('raw', 'position'),
+    [
+        (b'["ab\xffc"]', 4),
+        (b'["\xd0"]', 2),
+        (b'["\\n\xd0\xb6\xd0"]', 6),
+        (b'["\xd0\\n"]', 2),
+        (b'["' + 'ж'.encode() * 40 + b'\xff"]', 82),
+    ],
+)
+def test_json_str_load_invalid_utf8(raw, position):
+    for typ in (list[str], Any):
+        with pytest.raises(serpyco_rs.DecodeError, match='invalid unicode code point') as e:
+            Serializer(typ, codec=JSON).load(raw)
+        assert e.value.position == position
+
+
 def test_recursion_depth_codec():
     # Bytes are crafted directly, not via dump: dump enforces the same recursion guard
     # being tested here, so going through it first would fail before load is reached.

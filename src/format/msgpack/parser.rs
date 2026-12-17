@@ -170,7 +170,7 @@ impl<'a> MsgpackParser<'a> {
         }
         let s = simdutf8::basic::from_utf8(bytes)
             .map_err(|_| SerdeError::Py(decode_err("invalid UTF-8 string", pos)))?;
-        Ok(pyo3::types::PyString::new(py, s))
+        Ok(crate::python::pystring_utf8_new(py, s)?)
     }
 
     #[inline(always)]

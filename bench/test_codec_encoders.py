@@ -128,6 +128,23 @@ def test_load_list_str(bench_or_check_refcount, codec):
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
 
+_WORDS_RU = 'квартира светлая просторная ремонт вид на парк метро рядом школа парковка балкон'.split()
+
+
+@parametrize_codec
+def test_load_list_str_non_ascii(bench_or_check_refcount, codec):
+    # Short titles and longer multi-line descriptions: non-ASCII text takes its own
+    # validation and str-building path (#319).
+    serializer = Serializer(list[str], codec=codec)
+    bench_or_check_refcount.group = 'list_str (codec)'
+    data = [
+        ' '.join(_WORDS_RU[(i + j) % len(_WORDS_RU)] for j in range(2 if i % 2 else 12)).replace(' вид', '\nвид')
+        for i in range(1000)
+    ]
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
 @parametrize_codec
 def test_load_list_str_constrained(bench_or_check_refcount, codec):
     serializer = Serializer(
