@@ -354,15 +354,6 @@ impl<'j> Parser<'j> {
         }
     }
 
-    /// `take_number_known` for a float field: same int-vs-float split, float-first parse.
-    #[inline(always)]
-    pub(crate) fn take_float_known(&mut self) -> Result<ParsedNumber, SerdeError> {
-        match self {
-            Parser::Json(p) => p.take_float_known(),
-            Parser::Msgpack(p) => p.take_number_known(),
-        }
-    }
-
     /// Raw text of a number (Decimal, error rendering).
     #[inline]
     pub(crate) fn take_number_str_known(&mut self) -> Result<&str, SerdeError> {

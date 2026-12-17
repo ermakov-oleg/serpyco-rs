@@ -465,7 +465,7 @@ impl Encoder for FloatEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         if parser.peek()? == Kind::Num {
-            match parser.take_float_known()? {
+            match parser.take_number_known()? {
                 ParsedNumber::Int(ParsedInt::I64(v)) => {
                     let materialized = v.into_bound_py_any(py)?;
                     return self.load(&materialized, ctx);

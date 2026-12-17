@@ -1,4 +1,4 @@
-use jiter::{Jiter, JiterError, JiterErrorType, JsonErrorType, NumberInt, Peek};
+use jiter::{Jiter, JiterError, JiterErrorType, JsonErrorType, NumberAny, NumberInt, Peek};
 use pyo3::PyErr;
 
 use crate::errors::{DecodeError, ToPyErr};
@@ -65,47 +65,16 @@ impl<'j> JsonParser<'j> {
         }
     }
 
-    /// Typed number: int-vs-float decided by token shape (dot/exponent). Goes
-    /// through the raw token text — measured faster than jiter's `known_number`
-    /// (std's Eisel-Lemire f64 parse), and keeps the int split byte-identical
-    /// to the historical text-sniffing behavior.
+    /// Typed number: an integer-shaped token stays an int (also on a float field).
     #[inline]
     pub(crate) fn take_number_known(&mut self) -> Result<ParsedNumber, SerdeError> {
-        let index = self.jiter.current_index();
-        let bytes = self.jiter.known_number_bytes(self.last_peek).map_err(err)?;
-        // jiter guarantees ASCII digits/sign/dot/exponent here
-        let raw = unsafe { std::str::from_utf8_unchecked(bytes) };
-        if raw.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-            if let Ok(v) = raw.parse::<i64>() {
-                return Ok(ParsedNumber::Int(ParsedInt::I64(v)));
-            }
-            if let Ok(v) = raw.parse::<num_bigint::BigInt>() {
-                return Ok(ParsedNumber::Int(ParsedInt::Big(v)));
-            }
-        } else if let Ok(v) = raw.parse::<f64>() {
-            return Ok(ParsedNumber::F64(v));
-        }
-        // Unreachable: jiter only yields valid JSON number tokens.
-        Err(unexpected_token_err(index))
-    }
-
-    /// `take_number_known` for a float field. The byte after the integer digits picks the
-    /// reader up front: jiter's single-pass float parse, or its int parse (no float work).
-    #[inline]
-    pub(crate) fn take_float_known(&mut self) -> Result<ParsedNumber, SerdeError> {
-        let start = self.jiter.current_index();
-        match token_shape(&self.data[start..]) {
-            TokenShape::Float => {
-                let v = self.jiter.known_float(self.last_peek).map_err(err)?;
-                if self.jiter.current_index() - start > 4300 {
-                    check_int_part_len(self.jiter.slice_to_current(start), start)?;
-                }
-                Ok(ParsedNumber::F64(v))
-            }
-            TokenShape::Int => Ok(ParsedNumber::Int(self.take_int_known()?)),
-            // Not a well-formed number: the general reader keeps its exact error.
-            TokenShape::Other => self.take_number_known(),
-        }
+        Ok(
+            match self.jiter.known_number(self.last_peek).map_err(err)? {
+                NumberAny::Int(NumberInt::Int(v)) => ParsedNumber::Int(ParsedInt::I64(v)),
+                NumberAny::Int(NumberInt::BigInt(v)) => ParsedNumber::Int(ParsedInt::Big(v)),
+                NumberAny::Float(v) => ParsedNumber::F64(v),
+            },
+        )
     }
 
     /// Raw text of a number, so Decimal and the int-vs-float split lose no precision.
@@ -182,62 +151,6 @@ impl<'j> JsonParser<'j> {
 #[inline]
 fn err(e: JiterError) -> SerdeError {
     SerdeError::Py(decode_err(&e))
-}
-
-fn json_err_at(error_type: JsonErrorType, index: usize) -> SerdeError {
-    err(JiterError {
-        error_type: JiterErrorType::JsonError(error_type),
-        index,
-    })
-}
-
-enum TokenShape {
-    Float,
-    Int,
-    Other,
-}
-
-/// Looks only at the optional sign, the integer digits and the one byte after them.
-#[inline(always)]
-fn token_shape(b: &[u8]) -> TokenShape {
-    let first = usize::from(b.first() == Some(&b'-'));
-    let digits = &b[first..];
-    let n = match first_non_digit_in_word(digits) {
-        Some(n) => n,
-        None => digits.iter().take_while(|c| c.is_ascii_digit()).count(),
-    };
-    if n == 0 {
-        return TokenShape::Other;
-    }
-    match digits.get(n) {
-        Some(b'.' | b'e' | b'E') => TokenShape::Float,
-        _ => TokenShape::Int,
-    }
-}
-
-/// Index of the first non-digit among the first 8 bytes, read as one word; `None` if there
-/// are fewer than 8 bytes or all 8 are digits. Borrows and carries only move upward, so the
-/// lowest flagged byte is exact.
-#[inline(always)]
-fn first_non_digit_in_word(b: &[u8]) -> Option<usize> {
-    let w = u64::from_le_bytes(b.get(..8)?.try_into().ok()?);
-    let x = w.wrapping_sub(0x3030_3030_3030_3030);
-    let flags = (x | x.wrapping_add(0x7676_7676_7676_7676)) & 0x8080_8080_8080_8080;
-    (flags != 0).then(|| (flags.trailing_zeros() / 8) as usize)
-}
-
-/// jiter's range scan rejects an integer part over 4300 digits even before `.`/`e`;
-/// `known_float` does not. The value can't tell: `1` + 4300 zeros + `e-4300` is `1.0`.
-fn check_int_part_len(raw: &[u8], start: usize) -> Result<(), SerdeError> {
-    let sign = usize::from(raw.first() == Some(&b'-'));
-    let digits = &raw[sign..];
-    if digits.len() > 4300 && digits[..4301].iter().all(u8::is_ascii_digit) {
-        return Err(json_err_at(
-            JsonErrorType::NumberOutOfRange,
-            start + sign + 4301,
-        ));
-    }
-    Ok(())
 }
 
 /// `peek()`'s byte matched none of JSON's token-lead bytes — reports the same
