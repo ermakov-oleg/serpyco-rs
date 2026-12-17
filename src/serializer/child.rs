@@ -123,6 +123,11 @@ impl Encoder for Child {
         with_child!(self, e => e.accepts_kind(kind))
     }
 
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        with_child!(self, e => e.dump_accepts(value))
+    }
+
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         with_child!(self, e => e.as_container_encoder())
     }

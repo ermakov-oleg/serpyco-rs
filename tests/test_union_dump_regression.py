@@ -1,13 +1,18 @@
 import datetime
+import enum
 from dataclasses import dataclass
-from typing import Optional, TypedDict, Union
+from typing import Annotated, Generic, Literal, Optional, TypedDict, TypeVar, Union
 
 import pytest
 
 from serpyco_rs import SchemaValidationError, Serializer, ValidationError
+from serpyco_rs.metadata import MinLength, serialize_with
 from serpyco_rs._impl import ErrorItem
 
 from tests._codecs import as_python, parametrize_codec_or_dict
+
+
+T = TypeVar('T')
 
 
 def test_dump_union_time_or_date_picks_right_encoder():
@@ -121,3 +126,128 @@ def test_dump_typed_dict_missing_required_key_outside_union_reports_schema_error
         s.dump({})
     assert isinstance(exc.value, ValidationError)
     assert exc.value.errors == [ErrorItem(message='data dictionary is missing required parameter a', instance_path='')]
+
+
+# Issue #321: untagged unions pick a member by the value's type, the same way on the dict
+# path and every codec. Scalar members used to pass any value through on the dict path, and
+# a field-less dataclass took any value on both paths.
+
+
+@dataclass
+class Label:
+    name: str
+
+
+@dataclass
+class Empty:
+    pass
+
+
+@dataclass
+class LabelChild(Label):
+    pass
+
+
+@dataclass
+class Generic1(Generic[T]):
+    v: T
+
+
+@dataclass
+class Old:
+    value: str
+
+
+@dataclass
+class New:
+    value: datetime.datetime
+
+
+@dataclass
+class Tag:
+    name: str
+
+
+@dataclass
+class Node:
+    name: str
+    next: Union[str, 'Node', None] = None
+
+
+class Level(enum.IntEnum):
+    low = 1
+
+
+class Color(enum.Enum):
+    red = 'red'
+
+
+class LabelDict(TypedDict):
+    name: str
+
+
+UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('tp', 'value', 'expected'),
+    [
+        pytest.param(Union[str, Label], Label('x'), {'name': 'x'}, id='str-first-takes-entity'),
+        pytest.param(Union[str, Label], 'x', 'x', id='str-first-takes-str'),
+        pytest.param(Union[int, datetime.datetime], UTC_NOON, '2026-01-01T12:00:00Z', id='int-first-takes-datetime'),
+        pytest.param(Union[float, Label], Label('x'), {'name': 'x'}, id='float-first-takes-entity'),
+        pytest.param(Union[float, Label], 1, 1, id='float-takes-int'),
+        pytest.param(Union[bool, Label], Label('x'), {'name': 'x'}, id='bool-first-takes-entity'),
+        pytest.param(Union[bytes, Label], Label('x'), {'name': 'x'}, id='bytes-first-takes-entity'),
+        pytest.param(Union[None, str, Label], Label('x'), {'name': 'x'}, id='none-member-first-takes-entity'),
+        pytest.param(Union[Annotated[str, MinLength(1)], Label], Label('x'), {'name': 'x'}, id='constrained-str-first'),
+        pytest.param(Union[bool, int], 1, 1, id='bool-first-int-value'),
+        pytest.param(Union[bool, int], True, True, id='bool-first-bool-value'),
+        pytest.param(Union[int, bool], True, True, id='int-first-bool-value'),
+        pytest.param(Union[int, Label], Level.low, 1, id='int-takes-int-enum'),
+        pytest.param(Union[Label, Empty, None], None, None, id='fieldless-entity-skips-none'),
+        pytest.param(Union[Label, Empty, None], Empty(), {}, id='fieldless-entity-takes-own'),
+        pytest.param(Union[Empty, Label], Label('x'), {'name': 'x'}, id='fieldless-entity-skips-other-entity'),
+        pytest.param(Union[Old, New], New(UTC_NOON), {'value': '2026-01-01T12:00:00Z'}, id='same-field-names'),
+        pytest.param(Union[str, Label], LabelChild('x'), {'name': 'x'}, id='entity-subclass'),
+        pytest.param(Union[str, Generic1[int]], Generic1(1), {'v': 1}, id='generic-entity'),
+        pytest.param(Union[str, LabelDict], {'name': 'x'}, {'name': 'x'}, id='typed-dict'),
+        pytest.param(Union[Literal['a'], Label], Label('x'), {'name': 'x'}, id='literal-first'),
+        pytest.param(Union[Color, Label], Label('x'), {'name': 'x'}, id='enum-first'),
+        pytest.param(Optional[Union[str, Label]], Label('x'), {'name': 'x'}, id='optional'),
+        pytest.param(list[Union[str, Label]], ['a', Label('x')], ['a', {'name': 'x'}], id='in-list'),
+        pytest.param(dict[str, Union[int, Label]], {'k': Label('x')}, {'k': {'name': 'x'}}, id='in-dict'),
+        pytest.param(
+            Node,
+            Node('a', Node('b', 'ref')),
+            {'name': 'a', 'next': {'name': 'b', 'next': 'ref'}},
+            id='recursive-entity',
+        ),
+    ],
+)
+def test_dump_untagged_union_picks_member_by_type(codec, tp, value, expected):
+    assert as_python(codec, Serializer(tp, codec=codec).dump(value)) == expected
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('tp', 'value'),
+    [
+        pytest.param(Union[int, str], 1.5, id='scalar'),
+        pytest.param(Union[int, str], True, id='bool-not-int'),
+        pytest.param(Union[str, Label], Tag('x'), id='look-alike-entity'),
+    ],
+)
+def test_dump_untagged_union_rejects_value_no_member_takes(codec, tp, value):
+    with pytest.raises(SchemaValidationError) as exc:
+        Serializer(tp, codec=codec).dump(value)
+    assert len(exc.value.errors) == 1
+    assert 'is not of type' in exc.value.errors[0].message
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_custom_serializer_member_is_tried(codec):
+    # A member with a user dump callback is not type-guarded: the callback decides.
+    s = Serializer(Union[Annotated[Label, serialize_with(lambda v: v.upper())], int], codec=codec)
+    assert as_python(codec, s.dump('x')) == 'X'
