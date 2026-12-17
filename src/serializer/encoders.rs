@@ -25,7 +25,7 @@ use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
     wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -970,7 +970,11 @@ impl Encoder for DictionaryEncoder {
         let _guard = ctx.enter_depth()?;
         if let Ok(dict) = value.cast::<PyDict>() {
             // omit_none may drop entries, so the length is only known without it.
-            writer.begin_map((!self.omit_none).then_some(dict.len()));
+            writer.begin_map(if self.omit_none {
+                Len::AtMost(dict.len())
+            } else {
+                Len::Exact(dict.len())
+            });
             for (k, v) in dict.iter() {
                 if self.omit_none {
                     // Key is always dumped (validated) even when the None value is
@@ -1205,7 +1209,7 @@ impl Encoder for ArrayEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
-            writer.begin_array(Some(list.len()));
+            writer.begin_array(Len::Exact(list.len()));
             with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
             writer.end_array();
             Ok(())
@@ -1335,7 +1339,7 @@ impl Encoder for AnySequenceEncoder {
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
             let _guard = ctx.enter_depth()?;
-            writer.begin_array(Some(tuple.len()));
+            writer.begin_array(Len::Exact(tuple.len()));
             with_child!(&self.inner.encoder, e => tuple_dump_format_items(e, tuple, writer, ctx))?;
             writer.end_array();
             return Ok(());
@@ -1532,10 +1536,9 @@ trait StreamingObject: Encoder {
     fn used_keys(&self) -> &Py<PySet>;
     fn has_flatten(&self) -> bool;
     fn omit_none(&self) -> bool;
-    /// `Some(len)` when every field always emits exactly one entry (no omit_none
-    /// rollbacks, no skipped optional keys), letting sized formats write an
-    /// exact map header. Precomputed at construction.
-    fn dump_len_hint(&self) -> Option<usize>;
+    /// `Exact` when every field always emits exactly one entry (no omit_none
+    /// rollbacks, no skipped optional keys), else `AtMost` the field count.
+    fn dump_len_hint(&self) -> Len;
 
     // --- load sink: container typed per encoder, so `set` needs no re-cast;
     // `finish` erases it to `Bound<PyAny>` once. ---
@@ -1986,8 +1989,12 @@ impl StreamingObject for EntityEncoder {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -2173,8 +2180,12 @@ impl StreamingObject for TypedDictEncoder {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -2552,7 +2563,7 @@ impl Encoder for TupleEncoder {
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
-            writer.begin_array(Some(seq_len));
+            writer.begin_array(Len::Exact(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
                 encoder.dump_format(&item, writer, ctx)?;

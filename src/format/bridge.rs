@@ -3,7 +3,7 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyT
 use pyo3::IntoPyObjectExt;
 
 use crate::errors::{ToPyErr, ValidationError};
-use crate::format::{Kind, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::{create_py_dict_known_size, create_py_string};
 use std::sync::Arc;
 
@@ -186,7 +186,7 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(list) = value.cast::<PyList>() {
-        writer.begin_array(Some(list.len()));
+        writer.begin_array(Len::Exact(list.len()));
         for item in list.iter() {
             write_any(&item, writer, ctx)?;
             writer.item_end();
@@ -195,7 +195,7 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(tup) = value.cast::<PyTuple>() {
-        writer.begin_array(Some(tup.len()));
+        writer.begin_array(Len::Exact(tup.len()));
         for item in tup.iter() {
             write_any(&item, writer, ctx)?;
             writer.item_end();
@@ -204,7 +204,7 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(dict) = value.cast::<PyDict>() {
-        writer.begin_map(Some(dict.len()));
+        writer.begin_map(Len::Exact(dict.len()));
         for (k, v) in dict.iter() {
             match k.cast::<PyString>() {
                 Ok(s) => writer.map_key(s.to_str()?),

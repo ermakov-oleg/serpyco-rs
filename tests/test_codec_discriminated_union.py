@@ -44,10 +44,10 @@ class Container:
 CardElement = Annotated[Union[TextBlock, Container], Discriminator('type')]
 
 
-def assert_dump_matches_dict_path(tp: Any, value: Any, codec: Codec) -> bytes:
+def assert_dump_matches_dict_path(tp: Any, value: Any, codec: Codec, **kwargs: Any) -> bytes:
     """Codec bytes equal the dict-path result re-encoded, i.e. `orjson.dumps(s.dump(v))` for JSON."""
-    dumped = Serializer(tp, codec=codec).dump(value)
-    assert dumped == dump_any(codec, Serializer(tp).dump(value))
+    dumped = Serializer(tp, codec=codec, **kwargs).dump(value)
+    assert dumped == dump_any(codec, Serializer(tp, **kwargs).dump(value))
     return dumped
 
 
@@ -56,6 +56,12 @@ def test_flat(codec):
     for value in (Text('text', 'hi', 3), Image('image', 'https://x/1.png')):
         dumped = assert_dump_matches_dict_path(Element, value, codec)
         assert dumped == Serializer(type(value), codec=codec).dump(value)
+
+
+@parametrize_codec
+def test_omit_none(codec):
+    for value in (Text('text', 'hi'), Text('text', 'hi', 3), Image('image', 'u')):
+        assert_dump_matches_dict_path(Element, value, codec, omit_none=True)
 
 
 @parametrize_codec
