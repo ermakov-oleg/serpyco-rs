@@ -154,6 +154,8 @@ class ArrayType(ContainerBaseType):
     item_type: BaseType
     min_length: int | None = None
     max_length: int | None = None
+    # `Sequence[T]`: dump takes any non-string sequence, not only a list.
+    dump_any_sequence: bool = False
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
@@ -174,6 +176,8 @@ class DictionaryType(BaseType):
     omit_none: bool = False
     min_length: int | None = None
     max_length: int | None = None
+    # `Mapping[K, V]`: dump takes any mapping, not only a dict.
+    dump_any_mapping: bool = False
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)

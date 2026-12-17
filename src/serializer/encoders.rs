@@ -14,8 +14,8 @@ use nohash_hasher::IntMap;
 use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
-    PyBool, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PySequence, PySet,
-    PyString, PyTime, PyType,
+    PyBool, PyByteArray, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PyMapping,
+    PyMappingProxy, PyMemoryView, PySequence, PySet, PyString, PyTime, PyTuple, PyType,
 };
 use pyo3::{intern, Bound, Py, PyAny, PyResult};
 use pyo3::{prelude::*, IntoPyObjectExt};
@@ -1247,6 +1247,220 @@ impl Encoder for ArrayEncoder {
 
     fn is_sequence(&self) -> bool {
         true
+    }
+}
+
+// Tuple twins of `array_dump_items` / `array_dump_format_items`, out of line for the same reason.
+#[inline(never)]
+fn tuple_dump_items<'a, E: Encoder + ?Sized>(
+    e: &E,
+    tuple: &Bound<'a, PyTuple>,
+    result: &Bound<'a, PyList>,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for (index, item) in tuple.iter_borrowed().enumerate() {
+        py_list_set_item(result, index, e.dump(&item, ctx)?);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn tuple_dump_format_items<E: Encoder + ?Sized>(
+    e: &E,
+    tuple: &Bound<'_, PyTuple>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    for item in tuple.iter_borrowed() {
+        e.dump_format(&item, writer, ctx)?;
+        writer.item_end();
+    }
+    Ok(())
+}
+
+/// `Sequence[T]`: a list goes to the list encoder untouched; a tuple is walked in place
+/// (immutable, so borrowing its items is safe without the GIL too); any other non-string
+/// sequence is copied into a list once, so the length written up front (MessagePack) holds.
+#[derive(Debug, Clone)]
+pub struct AnySequenceEncoder {
+    pub(crate) inner: ArrayEncoder,
+}
+
+impl AnySequenceEncoder {
+    #[inline(never)]
+    fn to_list<'py>(value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyList>> {
+        // `str` and bytes are Sequences too, but spreading one into items is a bug, not intent
+        // (pydantic rejects them as well).
+        if value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyBytes>()
+            || value.is_instance_of::<PyByteArray>()
+            || value.is_instance_of::<PyMemoryView>()
+        {
+            return Err(invalid_type_dump_err("sequence", value));
+        }
+        match value.cast::<PySequence>() {
+            Ok(seq) => Ok(seq.to_list()?),
+            Err(_) => Err(invalid_type_dump_err("sequence", value)),
+        }
+    }
+}
+
+impl Encoder for AnySequenceEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        if value.is_instance_of::<PyList>() {
+            return self.inner.dump(value, ctx);
+        }
+        if let Ok(tuple) = value.cast::<PyTuple>() {
+            let _guard = ctx.enter_depth()?;
+            let result = create_py_list(value.py(), tuple.len())?;
+            with_child!(&self.inner.encoder, e => tuple_dump_items(e, tuple, &result, ctx))?;
+            return Ok(result.into_any());
+        }
+        self.inner.dump(Self::to_list(value)?.as_any(), ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.load(value, ctx)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        if value.is_instance_of::<PyList>() {
+            return self.inner.dump_format(value, writer, ctx);
+        }
+        if let Ok(tuple) = value.cast::<PyTuple>() {
+            let _guard = ctx.enter_depth()?;
+            writer.begin_array(Some(tuple.len()));
+            with_child!(&self.inner.encoder, e => tuple_dump_format_items(e, tuple, writer, ctx))?;
+            writer.end_array();
+            return Ok(());
+        }
+        self.inner
+            .dump_format(Self::to_list(value)?.as_any(), writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        self.inner.load_format(py, parser, ctx)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
+    }
+}
+
+/// `Mapping[K, V]`: a dict (or subclass) goes to the dict encoder untouched; any other
+/// mapping is copied into a dict once, so the length written up front (MessagePack) holds.
+#[derive(Debug, Clone)]
+pub struct AnyMappingEncoder {
+    pub(crate) inner: DictionaryEncoder,
+}
+
+impl AnyMappingEncoder {
+    #[inline(never)]
+    fn to_dict<'py>(value: &Bound<'py, PyAny>) -> SerdeResult<Bound<'py, PyDict>> {
+        // `MappingProxyType.copy()` copies a wrapped dict in C: ~10x cheaper than `update`, which
+        // goes through the proxy's `keys()` / `__getitem__`. A proxy over another mapping falls through.
+        if let Ok(proxy) = value.cast::<PyMappingProxy>() {
+            match proxy.call_method0(intern!(value.py(), "copy")) {
+                Ok(copied) => {
+                    if let Ok(dict) = copied.cast_into::<PyDict>() {
+                        return Ok(dict);
+                    }
+                }
+                Err(err) if err.is_instance_of::<PyAttributeError>(value.py()) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        match value.cast::<PyMapping>() {
+            Ok(mapping) => {
+                let dict = PyDict::new(value.py());
+                dict.update(mapping)?;
+                Ok(dict)
+            }
+            Err(_) => Err(invalid_type_dump_err("mapping", value)),
+        }
+    }
+}
+
+impl Encoder for AnyMappingEncoder {
+    #[inline]
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        if value.is_instance_of::<PyDict>() {
+            return self.inner.dump(value, ctx);
+        }
+        self.inner.dump(Self::to_dict(value)?.as_any(), ctx)
+    }
+
+    #[inline]
+    fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        self.inner.load(value, ctx)
+    }
+
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        if value.is_instance_of::<PyDict>() {
+            return self.inner.dump_format(value, writer, ctx);
+        }
+        self.inner
+            .dump_format(Self::to_dict(value)?.as_any(), writer, ctx)
+    }
+
+    fn load_format<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        self.inner.load_format(py, parser, ctx)
+    }
+
+    #[inline]
+    fn accepts_kind(&self, kind: Kind) -> bool {
+        self.inner.accepts_kind(kind)
+    }
+
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        self.inner.dump_accepts(value)
+    }
+
+    fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
+        self.inner.as_container_encoder()
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence()
     }
 }
 

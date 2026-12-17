@@ -122,8 +122,8 @@ There is support for generic types from the standard typing module:
 * Dict
 * Bytes (pass through)
 * TypedDict
-* Mapping
-* Sequence
+* Mapping (dump accepts any mapping, e.g. `MappingProxyType`; load returns `dict`)
+* Sequence (dump accepts any sequence except `str`/`bytes`, e.g. `tuple`; load returns `list`)
 * Tuple (fixed size)
 * Literal[str, int, Enum.variant, ...]
 * Unions / Tagged unions

@@ -15,9 +15,10 @@ import statistics
 import sys
 import time as _time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import time
+from types import MappingProxyType
 from typing import Annotated, Any, Literal, get_args, get_origin, get_type_hints
 
 from serpyco_rs import JSON, MSGPACK, Serializer, ValidationError
@@ -233,6 +234,7 @@ COUNTS: dict[tuple[str, str], int] = {
 
 # Cost of ONE pass over a unit's inputs in callgrind Ir (invalid_load, coverage and floor loops: one call).
 # The scalar floor and text rows are wall-derived estimates, not callgrind Ir; re-measure before re-freezing COUNTS.
+# coverage:any_sequence / any_mapping copy coverage:bool / dict_bool (same shapes) until calibrated on the perf host.
 COSTS: dict[tuple[str, str], float] = {
     ('adaptive_cards', 'dict_dump'): 3.921e06,
     ('adaptive_cards', 'dict_load'): 4.508e06,
@@ -247,6 +249,18 @@ COSTS: dict[tuple[str, str], float] = {
     ('coverage:any', 'json_load'): 1.139e05,
     ('coverage:any', 'msgpack_dump'): 3.763e04,
     ('coverage:any', 'msgpack_load'): 9.035e04,
+    ('coverage:any_mapping', 'dict_dump'): 1.885e04,
+    ('coverage:any_mapping', 'dict_load'): 2.024e04,
+    ('coverage:any_mapping', 'json_dump'): 2.827e04,
+    ('coverage:any_mapping', 'json_load'): 6.819e04,
+    ('coverage:any_mapping', 'msgpack_dump'): 1.727e04,
+    ('coverage:any_mapping', 'msgpack_load'): 4.622e04,
+    ('coverage:any_sequence', 'dict_dump'): 3.918e03,
+    ('coverage:any_sequence', 'dict_load'): 5.270e03,
+    ('coverage:any_sequence', 'json_dump'): 6.586e03,
+    ('coverage:any_sequence', 'json_load'): 1.136e04,
+    ('coverage:any_sequence', 'msgpack_dump'): 5.326e03,
+    ('coverage:any_sequence', 'msgpack_load'): 6.808e03,
     ('coverage:bool', 'dict_dump'): 3.918e03,
     ('coverage:bool', 'dict_load'): 5.270e03,
     ('coverage:bool', 'json_dump'): 6.586e03,
@@ -703,6 +717,10 @@ COVERAGE: list[CoverageLoop] = [
         1000,
     ),
     _loop('literal', lambda: Serializer(list[Literal['a', 'b', 'c']]), ['a', 'b', 'c'] * 16 + ['a', 'b'], 1000),
+    # Small counts: only the wrappers need profile records; a heavier int-array loop shifts
+    # indirect-call promotion in ArrayEncoder and regressed unrelated list benches.
+    _loop('any_sequence', lambda: Serializer(Sequence[int]), tuple(range(50)), 20),
+    _loop('any_mapping', lambda: Serializer(Mapping[str, int]), MappingProxyType({f'k{i}': i for i in range(50)}), 20),
     _loop('bool', lambda: Serializer(list[bool]), [i % 3 == 0 for i in range(50)], 1000),
     _loop('none', lambda: Serializer(list[type(None)]), [None] * 50, 1000),
     _loop('dict_float', lambda: Serializer(dict[str, float]), {f'key-{i}': i * 1.5 for i in range(50)}, 1000),

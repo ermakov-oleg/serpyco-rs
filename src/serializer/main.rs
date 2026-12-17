@@ -25,8 +25,8 @@ use crate::validator::Context;
 
 use super::child::Child;
 use super::encoders::{
-    ArrayEncoder, DecimalEncoder, DictionaryEncoder, EntityEncoder, EnumEncoder, Field,
-    NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
+    AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder, DictionaryEncoder,
+    EntityEncoder, EnumEncoder, Field, NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
 };
 use super::encoders::{
     CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
@@ -335,15 +335,18 @@ pub fn get_encoder(
             let key_is_plain_str = matches!(key_encoder, Child::Str);
             let value_encoder = get_encoder(py, value_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = with_constraints(
-                DictionaryEncoder {
-                    key_encoder,
-                    value_encoder,
-                    omit_none: type_info.omit_none,
-                    key_is_plain_str,
-                },
-                Constraint::dict_length(type_info.min_length, type_info.max_length),
-            );
+            let encoder = DictionaryEncoder {
+                key_encoder,
+                value_encoder,
+                omit_none: type_info.omit_none,
+                key_is_plain_str,
+            };
+            let constraint = Constraint::dict_length(type_info.min_length, type_info.max_length);
+            let encoder = if type_info.dump_any_mapping {
+                with_constraints(AnyMappingEncoder { inner: encoder }, constraint)
+            } else {
+                with_constraints(encoder, constraint)
+            };
 
             encoder_state.register(py, encoder, base_type, python_object_id)?
         }
@@ -351,12 +354,15 @@ pub fn get_encoder(
             let item_type = get_object_type(type_info.item_type.bind(py))?;
             let items_encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
 
-            let encoder = with_constraints(
-                ArrayEncoder {
-                    encoder: items_encoder,
-                },
-                Constraint::list_length(type_info.min_length, type_info.max_length),
-            );
+            let encoder = ArrayEncoder {
+                encoder: items_encoder,
+            };
+            let constraint = Constraint::list_length(type_info.min_length, type_info.max_length);
+            let encoder = if type_info.dump_any_sequence {
+                with_constraints(AnySequenceEncoder { inner: encoder }, constraint)
+            } else {
+                with_constraints(encoder, constraint)
+            };
 
             encoder_state.register(py, encoder, base_type, python_object_id)?
         }
