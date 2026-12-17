@@ -102,8 +102,7 @@ impl JsonWriter {
         if !v.is_finite() {
             return Err("NaN and Infinity are not allowed in JSON");
         }
-        let mut b = zmij::Buffer::new();
-        self.buf.extend_from_slice(b.format_finite(v).as_bytes());
+        write_finite_f64(&mut self.buf, v);
         Ok(())
     }
 
@@ -147,4 +146,13 @@ impl JsonWriter {
     pub(crate) fn end_array(&mut self) {
         self.close(b']');
     }
+}
+
+/// Out of line: jiter's `write_f64` is `inline(always)` and, inlined into every field
+/// loop, grew `EntityEncoder::dump_format` on float-free payloads.
+#[inline(never)]
+fn write_finite_f64(buf: &mut Vec<u8>, v: f64) {
+    let mut w = jiter::JsonWriter::new(buf);
+    w.write_f64(v);
+    w.finish();
 }
