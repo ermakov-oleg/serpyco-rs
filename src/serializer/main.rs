@@ -452,6 +452,7 @@ pub fn get_encoder(
 
             let format_routing = build_format_routing(&fields);
             let has_flatten = fields.iter().any(|f| f.is_flattened);
+            let dump_via_dict = has_flatten || has_duplicate_keys(&fields, &format_routing);
             // omit_none can only drop entries of optional fields.
             let dump_sized = !type_info.omit_none || fields.iter().all(|f| f.required);
 
@@ -464,6 +465,7 @@ pub fn get_encoder(
                 used_keys: type_info.used_keys.clone_ref(py),
                 format_routing,
                 has_flatten,
+                dump_via_dict,
                 slot_version: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(slot_version)),
             };
 
@@ -475,6 +477,7 @@ pub fn get_encoder(
 
             let format_routing = build_format_routing(&fields);
             let has_flatten = fields.iter().any(|f| f.is_flattened);
+            let dump_via_dict = has_flatten || has_duplicate_keys(&fields, &format_routing);
             // A missing NotRequired key skips its entry outright, and omit_none
             // drops optional-None entries; both make the length dynamic.
             let dump_sized = fields.iter().all(|f| f.required);
@@ -486,6 +489,7 @@ pub fn get_encoder(
                 used_keys: type_info.used_keys.clone_ref(py),
                 format_routing,
                 has_flatten,
+                dump_via_dict,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -618,6 +622,10 @@ fn build_format_routing(fields: &[Field]) -> rustc_hash::FxHashMap<String, usize
         .filter(|(_, f)| !f.is_flattened)
         .map(|(i, f)| (f.dict_key_rs.clone(), i))
         .collect()
+}
+
+fn has_duplicate_keys(fields: &[Field], routing: &rustc_hash::FxHashMap<String, usize>) -> bool {
+    fields.iter().filter(|f| !f.is_flattened).count() != routing.len()
 }
 
 fn iterate_on_fields(

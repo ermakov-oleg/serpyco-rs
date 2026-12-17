@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
 from serpyco_rs import Codec, SchemaValidationError, Serializer
-from serpyco_rs.metadata import CamelCase, Discriminator
+from serpyco_rs.metadata import Alias, CamelCase, Discriminator
 
 from tests._codecs import as_python, dump_any, parametrize_codec, parametrize_codec_or_dict
 
@@ -206,3 +206,25 @@ def test_variant_fields_are_validated_like_a_plain_entity(codec):
         with pytest.raises(SchemaValidationError) as e:
             Serializer(tp, codec=codec).dump(value)
         assert [err.message for err in e.value.errors] == ['"big" is not of type "integer"']
+
+
+@dataclass
+class Shadowed:
+    skip: Optional[str] = None
+    other: Annotated[str, Alias('type')] = 'b'
+    type: Literal['a'] = 'a'
+
+
+@dataclass
+class Plain:
+    type: Literal['b'] = 'b'
+
+
+@parametrize_codec
+def test_variant_with_duplicate_wire_key_round_trips(codec):
+    # Two fields on one wire key: the dict path keeps the last, so the codec dump must too,
+    # or the tag is written twice and load picks the other variant (#343).
+    serializer = Serializer(Annotated[Union[Shadowed, Plain], Discriminator('type')], omit_none=True, codec=codec)
+    raw = serializer.dump(Shadowed())
+    assert raw == dump_any(codec, {'type': 'a'})
+    assert serializer.load(raw) == Shadowed()

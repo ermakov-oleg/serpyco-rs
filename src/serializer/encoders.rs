@@ -1538,6 +1538,7 @@ trait StreamingObject: Encoder {
     fn format_routing(&self) -> &FxHashMap<String, usize>;
     fn used_keys(&self) -> &Py<PySet>;
     fn has_flatten(&self) -> bool;
+    fn dump_via_dict(&self) -> bool;
     fn omit_none(&self) -> bool;
     /// `Exact` when every field always emits exactly one entry (no omit_none
     /// rollbacks, no skipped optional keys), else `AtMost` the field count.
@@ -1658,14 +1659,14 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
 }
 
 /// Stream an object to the writer, avoiding the dict-path's intermediate PyDict.
-/// Flatten objects keep parity via the bridge (materialize + `write_any`).
+/// Flatten objects and duplicate wire keys keep parity via the bridge (materialize + `write_any`).
 fn dump_object_streaming<S: StreamingObject>(
     enc: &S,
     value: &Bound<'_, PyAny>,
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    if enc.has_flatten() {
+    if enc.dump_via_dict() {
         let dumped = enc.dump(value, ctx)?;
         return write_any(&dumped, writer, ctx);
     }
@@ -1719,6 +1720,9 @@ pub struct EntityEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (no omit_none on optional
     /// fields), so sized formats can write an exact map header.
     pub(crate) dump_sized: bool,
@@ -1988,6 +1992,10 @@ impl StreamingObject for EntityEncoder {
         self.has_flatten
     }
     #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
+    }
+    #[inline(always)]
     fn omit_none(&self) -> bool {
         self.omit_none
     }
@@ -2075,6 +2083,9 @@ pub struct TypedDictEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (all fields required, so
     /// no skipped optional keys and no omit_none rollbacks).
     pub(crate) dump_sized: bool,
@@ -2177,6 +2188,10 @@ impl StreamingObject for TypedDictEncoder {
     #[inline(always)]
     fn has_flatten(&self) -> bool {
         self.has_flatten
+    }
+    #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
     }
     #[inline(always)]
     fn omit_none(&self) -> bool {
