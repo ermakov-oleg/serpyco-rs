@@ -1,6 +1,12 @@
 use smallvec::SmallVec;
 
+use crate::format::Len;
+
+const FIXARRAY: u8 = 0x90;
+const ARRAY16: u8 = 0xdc;
 const ARRAY32: u8 = 0xdd;
+const FIXMAP: u8 = 0x80;
+const MAP16: u8 = 0xde;
 const MAP32: u8 = 0xdf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,10 +18,10 @@ enum ContainerKind {
 #[derive(Debug, Clone, Copy)]
 struct Container {
     kind: ContainerKind,
-    /// `Some(pos)` — a reserved 32-bit header at `pos` to backpatch on close;
+    /// `Some(pos)` — a header reserved at `pos` to backpatch on close;
     /// `None` — an exact-length header was already written (`len` was known).
     backpatch: Option<usize>,
-    /// Declared length for sized containers, validated on close in debug builds.
+    /// Exact length for sized containers, bound for backpatched ones.
     declared: u32,
     items: u32,
 }
@@ -23,10 +29,10 @@ struct Container {
 /// Streaming MessagePack writer.
 ///
 /// Container lengths are usually known up front (lists, dicts, entities without
-/// omit_none), so `begin_map`/`begin_array` take `Some(len)` and write the exact
+/// omit_none), so `begin_map`/`begin_array` take `Len::Exact` and write the exact
 /// minimal header. When the length depends on what actually gets written
-/// (omit_none, TypedDict with missing optional keys), `None` reserves the valid
-/// 32-bit header form and backpatches the item count when closed.
+/// (omit_none, TypedDict with missing optional keys), `Len::AtMost` reserves the
+/// header form that fits the bound and backpatches the item count when closed.
 #[derive(Debug)]
 pub(crate) struct MsgpackWriter {
     buf: Vec<u8>,
@@ -168,8 +174,8 @@ impl MsgpackWriter {
     }
 
     #[inline]
-    pub(crate) fn begin_map(&mut self, len: Option<usize>) {
-        self.begin_container(ContainerKind::Map, MAP32, len);
+    pub(crate) fn begin_map(&mut self, len: Len) {
+        self.begin_container(ContainerKind::Map, len);
     }
 
     #[inline]
@@ -188,8 +194,8 @@ impl MsgpackWriter {
     }
 
     #[inline]
-    pub(crate) fn begin_array(&mut self, len: Option<usize>) {
-        self.begin_container(ContainerKind::Array, ARRAY32, len);
+    pub(crate) fn begin_array(&mut self, len: Len) {
+        self.begin_container(ContainerKind::Array, len);
     }
 
     #[inline]
@@ -198,28 +204,25 @@ impl MsgpackWriter {
     }
 
     #[inline]
-    fn begin_container(&mut self, kind: ContainerKind, marker32: u8, len: Option<usize>) {
-        let (backpatch, declared) = match len {
-            Some(len) => {
-                let len: u32 = len
-                    .try_into()
-                    .expect("MessagePack container cannot exceed u32::MAX items");
-                match kind {
-                    ContainerKind::Map => write_map_header(&mut self.buf, len),
-                    ContainerKind::Array => write_array_header(&mut self.buf, len),
-                }
-                (None, len)
-            }
-            None => {
-                let header_pos = self.buf.len();
-                self.buf.extend_from_slice(&[marker32, 0, 0, 0, 0]);
-                (Some(header_pos), 0)
-            }
+    fn begin_container(&mut self, kind: ContainerKind, len: Len) {
+        let n: u32 = match len {
+            Len::Exact(n) => n
+                .try_into()
+                .expect("MessagePack container cannot exceed u32::MAX items"),
+            // Only a bound: omissions may still leave the count in range; `end_container` checks it.
+            Len::AtMost(n) => n.try_into().unwrap_or(u32::MAX),
         };
+        let header_pos = self.buf.len();
+        match kind {
+            ContainerKind::Map => write_map_header(&mut self.buf, n),
+            ContainerKind::Array => write_array_header(&mut self.buf, n),
+        }
+        // A header for the bound fits any count up to it; the count is patched in on close.
+        let backpatch = matches!(len, Len::AtMost(_)).then_some(header_pos);
         self.containers.push(Container {
             kind,
             backpatch,
-            declared,
+            declared: n,
             items: 0,
         });
     }
@@ -233,7 +236,20 @@ impl MsgpackWriter {
         debug_assert_eq!(container.kind, expected);
         match container.backpatch {
             Some(pos) => {
-                self.buf[pos + 1..pos + 5].copy_from_slice(&container.items.to_be_bytes());
+                let items = container.items;
+                assert!(
+                    items <= container.declared,
+                    "container wrote more items than its bound"
+                );
+                match self.buf[pos] {
+                    MAP16 | ARRAY16 => {
+                        self.buf[pos + 1..pos + 3].copy_from_slice(&(items as u16).to_be_bytes())
+                    }
+                    MAP32 | ARRAY32 => {
+                        self.buf[pos + 1..pos + 5].copy_from_slice(&items.to_be_bytes())
+                    }
+                    fixed => self.buf[pos] = fixed & 0xf0 | items as u8,
+                }
             }
             None => debug_assert_eq!(
                 container.items, container.declared,
@@ -246,9 +262,9 @@ impl MsgpackWriter {
 #[inline]
 fn write_map_header(buf: &mut Vec<u8>, len: u32) {
     if len <= 0x0f {
-        buf.push(0x80 | len as u8);
+        buf.push(FIXMAP | len as u8);
     } else if len <= u16::MAX as u32 {
-        buf.push(0xde);
+        buf.push(MAP16);
         buf.extend_from_slice(&(len as u16).to_be_bytes());
     } else {
         buf.push(MAP32);
@@ -259,9 +275,9 @@ fn write_map_header(buf: &mut Vec<u8>, len: u32) {
 #[inline]
 fn write_array_header(buf: &mut Vec<u8>, len: u32) {
     if len <= 0x0f {
-        buf.push(0x90 | len as u8);
+        buf.push(FIXARRAY | len as u8);
     } else if len <= u16::MAX as u32 {
-        buf.push(0xdc);
+        buf.push(ARRAY16);
         buf.extend_from_slice(&(len as u16).to_be_bytes());
     } else {
         buf.push(ARRAY32);

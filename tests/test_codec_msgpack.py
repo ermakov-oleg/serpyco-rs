@@ -58,12 +58,25 @@ def test_msgpack_writer_backpatches_dynamic_lengths():
         a: int
         b: Optional[int] = None
 
-    # omit_none makes the entry count depend on the values, so the writer
-    # reserves the 32-bit header form and backpatches the count on close.
+    # omit_none makes the entry count depend on the values, so the writer reserves
+    # the header form that fits the field count and backpatches the count on close.
     s = Serializer(WithOptional, codec=MSGPACK, omit_none=True)
-    assert s.dump(WithOptional(a=1, b=None)) == b'\xdf\x00\x00\x00\x01\xa1a\x01'
-    assert s.dump(WithOptional(a=1, b=2)) == b'\xdf\x00\x00\x00\x02\xa1a\x01\xa1b\x02'
+    assert s.dump(WithOptional(a=1, b=None)) == b'\x81\xa1a\x01'
+    assert s.dump(WithOptional(a=1, b=2)) == b'\x82\xa1a\x01\xa1b\x02'
     assert s.load(s.dump(WithOptional(a=1, b=None))) == WithOptional(a=1, b=None)
+
+    d = Serializer(dict[str, Optional[int]], codec=MSGPACK, omit_none=True)
+    assert d.dump({'a': 1, 'b': None}) == b'\x81\xa1a\x01'
+
+
+@pytest.mark.parametrize(('size', 'header'), [(15, b'\x81'), (16, b'\xde\x00\x01'), (65536, b'\xdf\x00\x00\x00\x01')])
+def test_msgpack_writer_backpatched_header_fits_the_bound(size, header):
+    # The reserved form is the one for the bound, not for the final count.
+    s = Serializer(dict[str, Optional[int]], codec=MSGPACK, omit_none=True)
+    value = {str(i): (1 if i == 0 else None) for i in range(size)}
+    raw = s.dump(value)
+    assert raw == header + b'\xa10\x01'
+    assert s.load(raw) == {'0': 1}
 
 
 @pytest.mark.parametrize(

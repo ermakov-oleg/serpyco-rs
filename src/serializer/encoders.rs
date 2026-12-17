@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
 use std::cmp::Ordering;
@@ -27,7 +25,7 @@ use crate::format::bridge::{
     invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
     wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -971,9 +969,16 @@ impl Encoder for DictionaryEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(dict) = value.cast::<PyDict>() {
+            // The iterator's length, not a separate `dict.len()`: on free-threaded builds another
+            // thread may resize the dict in between, and the header must match what is iterated.
+            let entries = dict.iter();
             // omit_none may drop entries, so the length is only known without it.
-            writer.begin_map((!self.omit_none).then_some(dict.len()));
-            for (k, v) in dict.iter() {
+            writer.begin_map(if self.omit_none {
+                Len::AtMost(entries.len())
+            } else {
+                Len::Exact(entries.len())
+            });
+            for (k, v) in entries {
                 if self.omit_none {
                     // Key is always dumped (validated) even when the None value is
                     // omitted; write key+value, then roll back if it encoded null.
@@ -1207,7 +1212,7 @@ impl Encoder for ArrayEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
-            writer.begin_array(Some(list.len()));
+            writer.begin_array(Len::Exact(list.len()));
             with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
             writer.end_array();
             Ok(())
@@ -1337,7 +1342,7 @@ impl Encoder for AnySequenceEncoder {
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
             let _guard = ctx.enter_depth()?;
-            writer.begin_array(Some(tuple.len()));
+            writer.begin_array(Len::Exact(tuple.len()));
             with_child!(&self.inner.encoder, e => tuple_dump_format_items(e, tuple, writer, ctx))?;
             writer.end_array();
             return Ok(());
@@ -1533,11 +1538,11 @@ trait StreamingObject: Encoder {
     fn format_routing(&self) -> &FxHashMap<String, usize>;
     fn used_keys(&self) -> &Py<PySet>;
     fn has_flatten(&self) -> bool;
+    fn dump_via_dict(&self) -> bool;
     fn omit_none(&self) -> bool;
-    /// `Some(len)` when every field always emits exactly one entry (no omit_none
-    /// rollbacks, no skipped optional keys), letting sized formats write an
-    /// exact map header. Precomputed at construction.
-    fn dump_len_hint(&self) -> Option<usize>;
+    /// `Exact` when every field always emits exactly one entry (no omit_none
+    /// rollbacks, no skipped optional keys), else `AtMost` the field count.
+    fn dump_len_hint(&self) -> Len;
 
     // --- load sink: container typed per encoder, so `set` needs no re-cast;
     // `finish` erases it to `Bound<PyAny>` once. ---
@@ -1654,14 +1659,14 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
 }
 
 /// Stream an object to the writer, avoiding the dict-path's intermediate PyDict.
-/// Flatten objects keep parity via the bridge (materialize + `write_any`).
+/// Flatten objects and duplicate wire keys keep parity via the bridge (materialize + `write_any`).
 fn dump_object_streaming<S: StreamingObject>(
     enc: &S,
     value: &Bound<'_, PyAny>,
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    if enc.has_flatten() {
+    if enc.dump_via_dict() {
         let dumped = enc.dump(value, ctx)?;
         return write_any(&dumped, writer, ctx);
     }
@@ -1715,6 +1720,9 @@ pub struct EntityEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (no omit_none on optional
     /// fields), so sized formats can write an exact map header.
     pub(crate) dump_sized: bool,
@@ -1984,12 +1992,20 @@ impl StreamingObject for EntityEncoder {
         self.has_flatten
     }
     #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
+    }
+    #[inline(always)]
     fn omit_none(&self) -> bool {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -2067,6 +2083,9 @@ pub struct TypedDictEncoder {
     pub(crate) format_routing: FxHashMap<String, usize>,
     /// Cached `any(is_flattened)` so the format hot paths don't rescan per call.
     pub(crate) has_flatten: bool,
+    /// Codec dump goes through the dict path: flatten, or two fields on one wire key, which
+    /// the dict collapses (last wins) and a streamed map would write twice.
+    pub(crate) dump_via_dict: bool,
     /// Every dump emits exactly `fields.len()` entries (all fields required, so
     /// no skipped optional keys and no omit_none rollbacks).
     pub(crate) dump_sized: bool,
@@ -2171,12 +2190,20 @@ impl StreamingObject for TypedDictEncoder {
         self.has_flatten
     }
     #[inline(always)]
+    fn dump_via_dict(&self) -> bool {
+        self.dump_via_dict
+    }
+    #[inline(always)]
     fn omit_none(&self) -> bool {
         self.omit_none
     }
     #[inline(always)]
-    fn dump_len_hint(&self) -> Option<usize> {
-        self.dump_sized.then_some(self.fields.len())
+    fn dump_len_hint(&self) -> Len {
+        if self.dump_sized {
+            Len::Exact(self.fields.len())
+        } else {
+            Len::AtMost(self.fields.len())
+        }
     }
 
     #[inline(always)]
@@ -2554,7 +2581,7 @@ impl Encoder for TupleEncoder {
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
-            writer.begin_array(Some(seq_len));
+            writer.begin_array(Len::Exact(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
                 encoder.dump_format(&item, writer, ctx)?;
@@ -2750,7 +2777,7 @@ impl Encoder for UnionEncoder {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DiscriminatorKey(String);
 
-// Lets `HashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
+// Lets `FxHashMap<DiscriminatorKey, _>` be probed by a borrowed `&str` (no
 // throwaway key alloc). Hash/Eq are `str`-consistent via the inner `String`.
 impl std::borrow::Borrow<str> for DiscriminatorKey {
     fn borrow(&self) -> &str {
@@ -2780,7 +2807,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: HashMap<DiscriminatorKey, Child>,
+    pub(crate) encoders: FxHashMap<DiscriminatorKey, Child>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -2791,25 +2818,69 @@ pub struct DiscriminatedUnionEncoder {
     pub(crate) keys: Arc<str>,
 }
 
+/// `str(value)` is `value`'s own text: `str` itself or a subclass keeping `str.__str__` (`StrEnum`).
+#[inline(always)]
+fn str_is_own_text(value: &Bound<'_, PyString>) -> bool {
+    // Slots are C function addresses from the interpreter, so comparing them is exact.
+    let slot = |f: Option<pyo3::ffi::reprfunc>| f.map(|f| f as usize);
+    unsafe {
+        let tp = pyo3::ffi::Py_TYPE(value.as_ptr());
+        slot((*tp).tp_str) == slot(pyo3::ffi::PyUnicode_Type.tp_str)
+    }
+}
+
+impl DiscriminatedUnionEncoder {
+    /// The variant named by `value`'s discriminator attribute; shared by both dump paths.
+    #[inline(always)]
+    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let Ok(tag) = value.getattr(&self.dump_discriminator) else {
+            return Err(missing_required_property(
+                self.dump_discriminator.bind(value.py()),
+            ));
+        };
+        self.variant_for_tag(&tag)
+    }
+
+    #[inline(always)]
+    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        match tag.cast::<PyString>() {
+            Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+            // `DiscriminatorKey` keys other str subclasses by `str()` (`SE.A` for a `(str, Enum)`).
+            Ok(_) => self.dump_variant_slow(tag),
+            // A plain `Enum` member: its `.value` is the tag, as in `DiscriminatorKey::try_from`.
+            Err(_) => match tag.getattr(intern!(tag.py(), "value")) {
+                Ok(inner) => match inner.cast::<PyString>() {
+                    Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
+                    _ => self.dump_variant_slow(tag),
+                },
+                Err(_) => self.dump_variant_slow(tag),
+            },
+        }
+    }
+
+    #[inline(always)]
+    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&Child> {
+        let tag = tag.to_string_lossy();
+        match self.encoders.get(&*tag) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(tag, &self.keys)),
+        }
+    }
+
+    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+        let key = DiscriminatorKey::try_from(tag)
+            .map_err(|_| no_encoder_for_discriminator_obj(tag, &self.keys))?;
+        match self.encoders.get(&key) {
+            Some(encoder) => Ok(encoder),
+            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
+        }
+    }
+}
+
 impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        let key = match value.getattr(&self.dump_discriminator) {
-            Ok(val) => val,
-            Err(_) => {
-                return Err(missing_required_property(
-                    self.dump_discriminator.bind(value.py()),
-                ));
-            }
-        };
-
-        let key = DiscriminatorKey::try_from(&key)
-            .map_err(|_| no_encoder_for_discriminator_obj(&key, &self.keys))?;
-
-        match self.encoders.get(&key) {
-            Some(encoder) => encoder.dump(value, ctx),
-            None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
-        }
+        self.dump_variant(value)?.dump(value, ctx)
     }
 
     #[inline]
@@ -2840,7 +2911,15 @@ impl Encoder for DiscriminatedUnionEncoder {
         }
     }
 
-    // dump_format stays on the bridge default (self.dump selects the variant).
+    #[inline]
+    fn dump_format(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        self.dump_variant(value)?.dump_format(value, writer, ctx)
+    }
 
     fn load_format<'py>(
         &self,
@@ -2894,6 +2973,20 @@ impl Encoder for DiscriminatedUnionEncoder {
     #[inline]
     fn accepts_kind(&self, kind: Kind) -> bool {
         matches!(kind, Kind::Map)
+    }
+
+    // The variant the tag selects decides, so a foreign object carrying a valid tag is
+    // skipped. `getattr_opt`: a tagless value (`str` in `Tagged | str`) raises nothing.
+    #[inline]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        match value.getattr_opt(&self.dump_discriminator) {
+            Ok(Some(tag)) => self
+                .variant_for_tag(&tag)
+                .is_ok_and(|variant| variant.dump_accepts(value)),
+            Ok(None) => false,
+            // Let `dump` surface what the attribute raised.
+            Err(_) => true,
+        }
     }
 }
 

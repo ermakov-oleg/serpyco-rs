@@ -25,6 +25,16 @@ pub(crate) enum Kind {
     Map,
 }
 
+/// Entry count of a map/array, given to the writer when it opens the container.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Len {
+    /// Known up front: sized formats write the exact header.
+    Exact(usize),
+    /// Depends on what gets written (omit_none, skipped optional keys) but never exceeds
+    /// the bound: sized formats reserve the header form for the bound and backpatch it.
+    AtMost(usize),
+}
+
 pub(crate) const FORMAT_JSON: u8 = 0;
 pub(crate) const FORMAT_MSGPACK: u8 = 1;
 
@@ -222,11 +232,9 @@ impl Writer {
         }
     }
 
-    /// `len` — number of entries when the caller knows it up front (`None` when
-    /// it depends on what gets written, e.g. omit_none). JSON ignores it; sized
-    /// binary formats use it to emit an exact header instead of backpatching.
+    /// `len` — number of entries, see [`Len`]. JSON ignores it.
     #[inline]
-    pub(crate) fn begin_map(&mut self, len: Option<usize>) {
+    pub(crate) fn begin_map(&mut self, len: Len) {
         match self {
             Writer::Json(w) => w.begin_map(),
             Writer::Msgpack(w) => w.begin_map(len),
@@ -260,7 +268,7 @@ impl Writer {
 
     /// See [`Writer::begin_map`] for the `len` contract.
     #[inline]
-    pub(crate) fn begin_array(&mut self, len: Option<usize>) {
+    pub(crate) fn begin_array(&mut self, len: Len) {
         match self {
             Writer::Json(w) => w.begin_array(),
             Writer::Msgpack(w) => w.begin_array(len),
