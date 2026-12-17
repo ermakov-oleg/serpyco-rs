@@ -1387,22 +1387,23 @@ def test_number_list_load_matches_stdlib_json(raw):
 
 
 @pytest.mark.parametrize(
-    ('token', 'ok'),
+    ('token', 'error_pos'),
     [
-        ('1' * 4300 + '.5', True),
-        ('1' * 4301 + '.5', False),
-        ('-' + '1' * 4300 + 'e1', False),
-        ('1' * 4300, True),
-        ('1' * 4301, False),
+        ('1' * 4300 + '.5', None),
+        ('1' * 4301 + '.5', 4301),
+        ('-' + '1' * 4300 + 'e1', None),
+        ('-' + '1' * 4301 + 'e1', 4302),
+        ('1' * 4300, None),
+        ('1' * 4301, 4301),
     ],
 )
-def test_float_load_integer_part_length_limit(token, ok):
-    # Same 4300-byte integer-part cap as jiter's int and range scans, including before a `.`/exponent.
+def test_float_load_integer_part_length_limit(token, error_pos):
+    # Same 4300-digit integer-part cap as jiter's int and range scans, including before a `.`/exponent.
     s = Serializer(float, codec=JSON)
-    if ok:
+    if error_pos is None:
         assert s.load(token.encode()) == json.loads(token)
     else:
-        with pytest.raises(serpyco_rs.DecodeError, match='position 4301'):
+        with pytest.raises(serpyco_rs.DecodeError, match=f'position {error_pos}'):
             s.load(token.encode())
 
 
@@ -1413,6 +1414,7 @@ def test_float_load_integer_part_length_limit(token, ok):
         '1' * 4301 + 'e-4300',
         '1' * 4301 + 'e-5000',
         '-' + '1' * 4300 + 'e-4300',
+        '-' + '1' * 4301 + 'e-4300',
         '0.' + '0' * 5000 + '1',
         '1e' + '0' * 5000,
         '1' + '0' * 4300 + 'e-4301',

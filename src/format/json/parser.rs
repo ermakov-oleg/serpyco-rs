@@ -226,12 +226,16 @@ fn first_non_digit_in_word(b: &[u8]) -> Option<usize> {
     (flags != 0).then(|| (flags.trailing_zeros() / 8) as usize)
 }
 
-/// jiter's range scan rejects an integer part over 4300 bytes even before `.`/`e`;
+/// jiter's range scan rejects an integer part over 4300 digits even before `.`/`e`;
 /// `known_float` does not. The value can't tell: `1` + 4300 zeros + `e-4300` is `1.0`.
 fn check_int_part_len(raw: &[u8], start: usize) -> Result<(), SerdeError> {
-    let head = &raw[..raw.len().min(4301)];
-    if !head.iter().any(|&b| matches!(b, b'.' | b'e' | b'E')) {
-        return Err(json_err_at(JsonErrorType::NumberOutOfRange, start + 4301));
+    let sign = usize::from(raw.first() == Some(&b'-'));
+    let digits = &raw[sign..];
+    if digits.len() > 4300 && digits[..4301].iter().all(u8::is_ascii_digit) {
+        return Err(json_err_at(
+            JsonErrorType::NumberOutOfRange,
+            start + sign + 4301,
+        ));
     }
     Ok(())
 }

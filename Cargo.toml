@@ -10,8 +10,8 @@ name = "serpyco_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["extension-module", "py-clone", "num-bigint"] }
-pyo3-ffi = "0.29"
+pyo3 = { version = "0.30", features = ["extension-module", "py-clone", "num-bigint"] }
+pyo3-ffi = "0.30"
 speedate = "0.17.0"
 
 dyn-clone = "1.0.20"
@@ -21,7 +21,7 @@ smallvec = "1"
 
 uuid = "1"
 
-jiter = { version = "0.16", features = ["num-bigint"] }
+jiter = { version = "0.20", features = ["num-bigint"] }
 num-bigint = "0.4"
 itoa = "1"
 zmij = { version = "1", default-features = false }
@@ -30,7 +30,7 @@ regress = { version = "0.12", default-features = false, features = ["std"] }
 thin-vec = "0.2.21"
 
 [build-dependencies]
-pyo3-build-config = { version = "0.29", features = ["resolve-config"] }
+pyo3-build-config = { version = "0.30", features = ["resolve-config"] }
 
 [profile.release]
 codegen-units = 1
