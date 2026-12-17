@@ -1525,6 +1525,8 @@ NON_ASCII_STRINGS = [
     '\uffff',
     '\U00010000',
     'ж',
+    'Ж — «ёлка» € 1',  # 1-, 2- and 3-byte sequences in a 2-byte str
+    'café crème ÿ' * 8,
     'ascii, é, ж and 😀',
     CYRILLIC,
     CYRILLIC * 4,  # several SIMD chunks
