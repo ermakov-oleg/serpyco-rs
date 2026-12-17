@@ -18,15 +18,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  build-linux:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
-        set:
+        os: [ubuntu-latest]
+        set: &build-sets
           - name: "3.13"
             python: |
               3.13
@@ -50,15 +47,12 @@ jobs:
             interpreters: "3.14t 3.15t"
             pgo: false
             wheels: 2
-        include:
-          - os: macos-latest
-            target: universal2-apple-darwin
     name: Build on ${{ matrix.os }} ${{ matrix.set.name }}
     runs-on: ${{ matrix.os }}
     # Non-tag PGO runs on the 3.13 set only, so the Windows `cmd /C` path is exercised in PRs.
-    env:
+    env: &build-env
       PGO: ${{ startsWith(github.ref, 'refs/tags/') || matrix.set.pgo }}
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -82,7 +76,7 @@ jobs:
         with:
           manylinux: auto
           command: build
-          target: ${{ matrix.target }}
+          target: ${{ matrix.os == 'macos-latest' && 'universal2-apple-darwin' || '' }}
           sccache: "true"
           rustup-components: llvm-tools
           args: >
@@ -118,6 +112,28 @@ jobs:
         with:
           name: wheels_${{ matrix.os }}_${{ matrix.set.name }}
           path: dist
+
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        set: *build-sets
+    name: Build on ${{ matrix.os }} ${{ matrix.set.name }}
+    runs-on: ${{ matrix.os }}
+    env: *build-env
+    steps: *build-steps
+
+  build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        set: *build-sets
+    name: Build on ${{ matrix.os }} ${{ matrix.set.name }}
+    runs-on: ${{ matrix.os }}
+    env: *build-env
+    steps: *build-steps
 
   linux-cross:
     runs-on: ubuntu-latest
@@ -156,16 +172,14 @@ jobs:
           name: wheels_${{ matrix.platform.arch }}
           path: dist
 
-  test:
-    needs: [build]
+  test-linux:
+    needs: [build-linux]
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-
+        os: [ubuntu-latest]
     name: Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -175,12 +189,30 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: wheels_*
+          pattern: wheels_${{ matrix.os }}_*
           merge-multiple: true
           path: wheels
       - name: tests
         shell: bash
         run: just ci-test-versions 3.10 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t
+
+  test-macos:
+    needs: [build-macos]
+    strategy:
+      matrix:
+        os: [macos-latest]
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    steps: *test-steps
+
+  test-windows:
+    needs: [build-windows]
+    strategy:
+      matrix:
+        os: [windows-latest]
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    steps: *test-steps
 
   lint:
     name: Lint and type-check
@@ -239,15 +271,14 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
-  benchmark:
-    needs: [build]
+  benchmark-linux:
+    needs: [build-linux]
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     name: Benchmark on ${{ matrix.os}}
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &benchmark-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -258,11 +289,19 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: wheels_*
-          merge-multiple: true
+          name: wheels_${{ matrix.os }}_3.13
           path: wheels
       - name: bench
         run: just ci-bench bench/compare
+
+  benchmark-macos:
+    needs: [build-macos]
+    strategy:
+      matrix:
+        os: [macos-latest]
+    name: Benchmark on ${{ matrix.os}}
+    runs-on: ${{ matrix.os }}
+    steps: *benchmark-steps
 
   test_rc_leaks:
     name: Test reference count leaks
@@ -292,7 +331,7 @@ jobs:
         run: just ci-test-rc-leaks
 
   benchmark-codespeed:
-    needs: [build]
+    needs: [build-linux]
     # Skip on forked PRs — CODSPEED_TOKEN is not exposed there.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
@@ -314,8 +353,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: wheels_*
-          merge-multiple: true
+          name: wheels_ubuntu-latest_3.13
           path: wheels
       - name: install dependencies
         run: just ci-bench-codespeed-setup
@@ -379,7 +417,7 @@ jobs:
     name: release
     runs-on: ubuntu-latest
     if: startsWith(github.event.ref, 'refs/tags')
-    needs: [build, linux-cross, test, lint]
+    needs: [build-linux, build-macos, build-windows, linux-cross, test-linux, test-macos, test-windows, lint]
     permissions: {}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
