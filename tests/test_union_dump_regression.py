@@ -2,13 +2,16 @@ import datetime
 import enum
 from decimal import Decimal
 from dataclasses import dataclass
+from collections import deque
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
 from uuid import UUID
 
 import pytest
 
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
-from serpyco_rs.metadata import MinLength, serialize_with
+from serpyco_rs.metadata import MinLength, deserialize_with, post_load, serialize_with
 from serpyco_rs._impl import ErrorItem
 
 from tests._codecs import as_python, parametrize_codec_or_dict
@@ -404,3 +407,69 @@ def test_dump_untagged_union_retry_keeps_nested_strict_pick(codec):
         [{'x': 4, 'y': 5}],
         {'name': 'x'},
     ]
+
+
+@dataclass
+class GTree(Generic[T]):
+    v: T
+    kids: list['GTree[T]']
+
+
+class XADict(TypedDict):
+    v: XA
+
+
+class XYDict(TypedDict):
+    v: XY
+
+
+def _same(value: Any) -> Any:
+    return value
+
+
+# A layer between the union and the leaf that tells its members apart, as (annotation, value, dumped).
+_LAYERS = {
+    'list': (lambda t: list[t], lambda v: [v], lambda e: [e]),
+    'optional': (lambda t: list[Optional[t]], lambda v: [v], lambda e: [e]),
+    'dict-value': (lambda t: dict[str, t], lambda v: {'a': v}, lambda e: {'a': e}),
+    'tuple': (lambda t: tuple[t, int], lambda v: (v, 1), lambda e: [e, 1]),
+    'var-tuple': (lambda t: tuple[t, ...], lambda v: (v,), lambda e: [e]),
+    'var-tuple-of-list': (lambda t: tuple[t, ...], lambda v: [v], lambda e: [e]),
+    'sequence-of-tuple': (lambda t: Sequence[t], lambda v: (v,), lambda e: [e]),
+    'sequence-of-list': (lambda t: Sequence[t], lambda v: [v], lambda e: [e]),
+    'sequence-of-deque': (lambda t: Sequence[t], lambda v: deque([v]), lambda e: [e]),
+    'mapping-of-dict': (lambda t: Mapping[str, t], lambda v: {'a': v}, lambda e: {'a': e}),
+    'mapping-of-proxy': (lambda t: Mapping[str, t], lambda v: MappingProxyType({'a': v}), lambda e: {'a': e}),
+    'constrained': (lambda t: Annotated[list[t], MinLength(1)], lambda v: [v], lambda e: [e]),
+    'post-load': (lambda t: list[Annotated[t, post_load(_same)]], lambda v: [v], lambda e: [e]),
+    'deserialize-only': (lambda t: list[Annotated[t, deserialize_with(_same)]], lambda v: [v], lambda e: [e]),
+    'generic': (lambda t: Generic1[t], lambda v: Generic1(v), lambda e: {'v': e}),
+    'recursive': (
+        lambda t: GTree[Optional[t]],
+        lambda v: GTree(None, [GTree(v, [])]),
+        lambda e: {'v': None, 'kids': [{'v': e, 'kids': []}]},
+    ),
+}
+
+# Member leaves, the second taking the value: a scalar against an entity, and look-alike entities
+# whose dumps differ, so both the scalar and the entity strict checks are covered.
+_LEAVES = {
+    'str-label': (str, Label, Label('x'), {'name': 'x'}),
+    'xa-xy': (XA, XY, XY(4, 5), {'x': 4, 'y': 5}),
+}
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('leaves', _LEAVES.values(), ids=_LEAVES.keys())
+@pytest.mark.parametrize('layer', _LAYERS.values(), ids=_LAYERS.keys())
+def test_dump_untagged_union_picks_member_by_a_leaf_behind_each_layer(codec, layer, leaves):
+    wrap, make, dumped = layer
+    first, second, value, expected = leaves
+    tp = Union[wrap(first), wrap(second)]
+    assert as_python(codec, Serializer(tp, codec=codec).dump(make(value))) == dumped(expected)
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_picks_typed_dict_by_entity_value(codec):
+    s = Serializer(Union[XADict, XYDict], codec=codec)
+    assert as_python(codec, s.dump({'v': XY(4, 5)})) == {'v': {'x': 4, 'y': 5}}
