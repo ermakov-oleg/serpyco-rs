@@ -1126,10 +1126,11 @@ fn array_load_items<'a, E: Encoder + ?Sized>(
 fn array_dump_format_items<E: Encoder + ?Sized>(
     e: &E,
     list: &Bound<'_, PyList>,
+    size: usize,
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    for index in 0..list.len() {
+    for index in 0..size {
         let item = py_list_get_item(list, index)?;
         e.dump_format(&item, writer, ctx)?;
         writer.item_end();
@@ -1212,8 +1213,10 @@ impl Encoder for ArrayEncoder {
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
         if let Ok(list) = value.cast::<PyList>() {
-            writer.begin_array(Len::Exact(list.len()));
-            with_child!(&self.encoder, e => array_dump_format_items(e, list, writer, ctx))?;
+            // One size for the header and the loop: the list may be resized meanwhile.
+            let size = list.len();
+            writer.begin_array(Len::Exact(size));
+            with_child!(&self.encoder, e => array_dump_format_items(e, list, size, writer, ctx))?;
             writer.end_array();
             Ok(())
         } else {

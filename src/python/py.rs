@@ -39,18 +39,33 @@ pub(crate) fn create_py_list(py: Python, size: usize) -> PyResult<Bound<PyList>>
     Ok(unsafe { Bound::from_owned_ptr(py, ptr).cast_into_unchecked() })
 }
 
+/// Item `index` of a caller's list, which item callbacks (or, free-threaded, other threads)
+/// may resize mid-loop: a shrunk list is an error, never a read past its end (#345).
 #[inline(always)]
 pub(crate) fn py_list_get_item<'a>(
     list: &'a Bound<'a, PyList>,
     index: usize,
 ) -> PyResult<Bound<'a, PyAny>> {
-    #[cfg(any(Py_LIMITED_API, PyPy))]
-    let item = list.get_item(index)?;
-    // Safety: caller obtained `index` from iterating over the same list it
-    // is now indexing into, so `index < list.len() <= Py_ssize_t::MAX`.
-    #[cfg(not(any(Py_LIMITED_API, PyPy)))]
-    let item = unsafe { list.get_item_unchecked(index) };
-    Ok(item)
+    // `PyList_GetItemRef`: bounds-checked against the live size and safe against a
+    // concurrent resize or item replacement.
+    #[cfg(any(Py_LIMITED_API, PyPy, Py_GIL_DISABLED))]
+    return list.get_item(index).map_err(|_| err_list_changed_size());
+    // With the GIL, the size can only change in code we called between items, so checking
+    // it before each borrowed read is enough.
+    #[cfg(not(any(Py_LIMITED_API, PyPy, Py_GIL_DISABLED)))]
+    {
+        if index >= list.len() {
+            return Err(err_list_changed_size());
+        }
+        // Safety: `index < list.len()`, checked just above with the GIL held.
+        Ok(unsafe { list.get_item_unchecked(index) })
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn err_list_changed_size() -> PyErr {
+    pyo3::exceptions::PyRuntimeError::new_err("list changed size during serialization")
 }
 
 #[inline]
