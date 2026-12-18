@@ -2,12 +2,13 @@
 value in MessagePack. Load reads both back as the key type (#350)."""
 
 import enum
+import sys
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
 from serpyco_rs import JSON, MSGPACK, Codec, SchemaValidationError, Serializer, ValidationError
-from serpyco_rs.metadata import CustomEncoder, Min
+from serpyco_rs.metadata import CustomEncoder, Min, post_load
 
 from tests._codecs import dump_any, load_any, parametrize_codec
 
@@ -131,13 +132,18 @@ class HalfOrText(enum.Enum):
     TEXT = '0.5'
 
 
+class HalfOrPadded(enum.Enum):
+    HALF = 0.5
+    TEXT = '0.50'
+
+
 @dataclass
 class Model:
     a: int
 
 
 MSGPACK_ONLY_CASES = [
-    (dict[Any, int], {1: 2, 'a': 3, True: 4}, {1: 2, 'a': 3, True: 4}),
+    (dict[Any, int], {2: 2, 'a': 3, True: 4}, {2: 2, 'a': 3, True: 4}),
     (dict[Union[int, str], int], {1: 2, 'a': 3}, {1: 2, 'a': 3}),
     (dict[Optional[int], int], {1: 2, None: 3}, {1: 2, None: 3}),
     # A custom encoder dumps to an int key and loads it back with `str`.
@@ -191,9 +197,49 @@ def test_msgpack_takes_keys_json_cannot_tell_apart() -> None:
     assert serializer.load(serializer.dump({'1': 1, 1: 2})) == {'1': 1, 1: 2}
 
 
+@pytest.mark.skipif(sys.get_int_max_str_digits() == 0, reason='no int digit limit')
 def test_json_int_key_past_the_digit_limit_is_a_schema_error() -> None:
+    key = '1' * (sys.get_int_max_str_digits() + 1)
     with pytest.raises(SchemaValidationError):
-        Serializer(dict[int, int], codec=JSON).load(dump_any(JSON, {'1' * 5000: 1}))
+        Serializer(dict[int, int], codec=JSON).load(dump_any(JSON, {key: 1}))
+    serializer = Serializer(dict[Literal[1, 'x'], int], codec=JSON)
+    with pytest.raises(SchemaValidationError):
+        serializer.load(dump_any(JSON, {key: 1}))
+
+
+@parametrize_codec
+@pytest.mark.parametrize(
+    ('annotation', 'value'),
+    [
+        (dict[Literal[1, '2'], int], {1: 1, '2': 2}),
+        (dict[Literal[True, 'false'], int], {True: 1, 'false': 2}),
+        (dict[HalfOrPadded, int], {HalfOrPadded.HALF: 1, HalfOrPadded.TEXT: 2}),
+        (dict[Literal[1, 'x'], int], {1: 1, 'x': 2}),
+        (dict[Annotated[int, post_load(lambda v: v)], int], {1: 2}),
+        (dict[Annotated[Literal[1, 'x'], post_load(lambda v: v)], int], {1: 1, 'x': 2}),
+        (dict[Optional[Literal[1, 'x']], int], {1: 1, 'x': 2}),
+    ],
+    ids=['int-str', 'bool-str', 'float-str', 'mixed', 'post-load-int', 'post-load-literal', 'optional-literal'],
+)
+def test_mixed_and_wrapped_keys_round_trip(codec: Codec, annotation: Any, value: Any) -> None:
+    serializer = Serializer(annotation, codec=codec)
+    assert serializer.load(serializer.dump(value)) == value
+
+
+@pytest.mark.parametrize(
+    'annotation',
+    [dict[Optional[Literal[1, '1']], int], dict[Annotated[Literal[1, '1'], post_load(lambda v: v)], int]],
+    ids=['optional', 'post-load'],
+)
+def test_json_refuses_wrapped_ambiguous_keys(annotation: Any) -> None:
+    with pytest.raises(ValidationError, match='cannot round-trip through JSON'):
+        Serializer(annotation, codec=JSON).dump({1: 2})
+
+
+def test_ambiguous_json_keys_let_a_union_try_its_other_members() -> None:
+    serializer = Serializer(Union[dict[Literal[1, '1'], int], dict[str, int]], codec=JSON)
+    assert serializer.dump({'ok': 2}) == b'{"ok":2}'
+    assert serializer.load(b'{"ok":2}') == {'ok': 2}
 
 
 def test_msgpack_key_errors_name_the_key_as_sent() -> None:

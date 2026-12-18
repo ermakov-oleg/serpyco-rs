@@ -10,7 +10,7 @@ pub(crate) use dateutil::{
 };
 pub(crate) use py::*;
 pub(crate) use types::{
-    get_load_member, get_object_type, load_map_has_bool, BaseTypeInfo, DecimalTypeInfo,
+    get_load_member, get_object_type, load_map_bools, BaseTypeInfo, DecimalTypeInfo,
     EntityFieldInfo, FloatTypeInfo, IntegerTypeInfo, NumberTypeInfo, StrLoadMap, StringTypeInfo,
     Type,
 };

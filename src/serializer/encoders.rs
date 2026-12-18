@@ -915,22 +915,24 @@ pub(crate) enum MapKeyForm {
     /// of re-validating via `key_encoder`. Measured: removing this costs ~3% Ir loading a 3-key
     /// `dict[str, int]` (500k iterations); see PR #272.
     PlainStr,
-    /// In JSON, try the key as each listed type's string form (`str(int)`, `true`/`false`,
-    /// `str(float)`), then as the string itself. `exact`: the key type is that one scalar, so
-    /// a parsed key's error is final.
+    /// In JSON, try the key as the string itself when the type has string values (`strings`),
+    /// then as each listed type's string form (`str(int)`, `true`/`false`, `str(float)`).
+    /// `exact`: the key type is that one scalar, so a parsed key's error is final.
     Json {
+        strings: bool,
         int: bool,
         bool: bool,
         float: bool,
         exact: bool,
     },
-    /// An Enum/Literal whose string value equals another value's JSON form (`'1'` and `1`):
+    /// An Enum/Literal whose string value is another value's JSON spelling (`'1'` and `1`):
     /// JSON cannot tell them apart, so it refuses such keys.
     JsonAmbiguous,
 }
 
 impl MapKeyForm {
     pub(crate) const STR: MapKeyForm = MapKeyForm::Json {
+        strings: true,
         int: false,
         bool: false,
         float: false,
@@ -938,11 +940,13 @@ impl MapKeyForm {
     };
 }
 
+/// A schema mismatch, so an untagged union still tries its other members.
 #[cold]
 fn ambiguous_json_key_err() -> SerdeError {
-    SerdeError::Py(ValidationError::new_err(
-        "dict keys of this type cannot round-trip through JSON: a string value has the same JSON form as another value (e.g. '1' and 1)",
+    SchemaError::deferred(Message::Text(
+        "dict keys of this type cannot round-trip through JSON: a string value is another value's JSON spelling (e.g. '1' and 1)".to_owned(),
     ))
+    .into()
 }
 
 impl Encoder for DictionaryEncoder {
@@ -1164,6 +1168,7 @@ fn load_map_key<'py>(
 ) -> SerdeResult<Bound<'py, PyAny>> {
     let py = py_key.py();
     let MapKeyForm::Json {
+        strings,
         int,
         bool,
         float,
@@ -1175,8 +1180,14 @@ fn load_map_key<'py>(
             _ => key_encoder.load(py_key, ctx),
         };
     };
+    // A string value spelled like a number (`'0.50'` next to `0.5`) is that string.
+    if strings {
+        if let Ok(loaded) = key_encoder.load(py_key, ctx) {
+            return Ok(loaded);
+        }
+    }
     let candidates = [
-        int.then(|| parse_int_key(py, key)).flatten(),
+        if int { parse_int_key(py, key)? } else { None },
         bool.then(|| match key {
             "true" => Some(PyBool::new(py, true).to_owned().into_any()),
             "false" => Some(PyBool::new(py, false).to_owned().into_any()),
@@ -1202,7 +1213,7 @@ fn load_map_key<'py>(
 
 /// Whether `key` is an int as `str(int)` writes it: `-?(0|[1-9][0-9]*)`, nothing else Python's
 /// `int()` would take (`+1`, `01`, `1_000`, spaces).
-pub(crate) fn is_canonical_int(key: &str) -> bool {
+fn is_canonical_int(key: &str) -> bool {
     match key.strip_prefix('-').unwrap_or(key).as_bytes() {
         [] => false,
         [b'0'] => true,
@@ -1210,16 +1221,20 @@ pub(crate) fn is_canonical_int(key: &str) -> bool {
     }
 }
 
-fn parse_int_key<'py>(py: Python<'py>, key: &str) -> Option<Bound<'py, PyAny>> {
+fn parse_int_key<'py>(py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
     if !is_canonical_int(key) {
-        return None;
+        return Ok(None);
     }
     if let Ok(v) = key.parse::<i64>() {
-        return v.into_pyobject(py).ok().map(|v| v.into_any());
+        return Ok(Some(v.into_pyobject(py)?.into_any()));
     }
-    // Past i64: let Python build the big int. Past its digit limit (`int_max_str_digits`) the
-    // key is no int we can read, which the string fallback then reports.
-    py.get_type::<PyInt>().call1((key,)).ok()
+    // Past i64: let Python build the big int. Past its digit limit (`int_max_str_digits`) it
+    // raises ValueError: no int we can read, which the string fallback then reports.
+    match py.get_type::<PyInt>().call1((key,)) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 #[inline(never)]
