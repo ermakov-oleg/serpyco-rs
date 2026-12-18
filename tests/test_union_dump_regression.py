@@ -306,9 +306,18 @@ def test_dump_untagged_union_picks_member_by_inner_types(codec, tp, value, expec
     assert as_python(codec, Serializer(tp, codec=codec).dump(value)) == expected
 
 
-def test_dump_untagged_union_without_a_full_match_keeps_the_outer_type_pick():
-    # The dict path does not validate a plain field's scalars on dump; a union is no stricter.
-    assert Serializer(Union[list[str], list[Label]]).dump([1]) == [1]
+@parametrize_codec_or_dict
+def test_dump_untagged_union_without_a_full_match_rejects_wrong_scalars(codec):
+    # Scalars stay checked when the members are retried, as the codec always checks them.
+    with pytest.raises(SchemaValidationError):
+        Serializer(Union[list[str], list[Label]], codec=codec).dump([1])
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('first', [list[str], list[Decimal]], ids=['str', 'decimal'])
+def test_dump_untagged_union_retry_takes_duck_typed_entity_on_both_paths(codec, first):
+    s = Serializer(Union[first, list[Label]], codec=codec)
+    assert as_python(codec, s.dump([Tag('x')])) == [{'name': 'x'}]
 
 
 def test_dump_untagged_union_strict_pick_runs_custom_member_callbacks():

@@ -43,7 +43,7 @@ use crate::validator::validators::{
     missing_required_property, no_encoder_for_discriminator, no_encoder_for_discriminator_obj,
     sequence_size_err, sequence_size_ordering, str_as_bool, Constraint,
 };
-use crate::validator::Context;
+use crate::validator::{Context, StrictDump};
 
 pub type TEncoder = dyn Encoder + Send + Sync;
 
@@ -2097,7 +2097,7 @@ impl EntityEncoder {
 impl Encoder for EntityEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        strict_dump_check(self, value, ctx)?;
+        strict_entity_check(self, value, ctx)?;
         let _guard = ctx.enter_depth()?;
         let dict = create_py_dict_known_size(value.py(), self.fields.len())?;
         for field in &self.fields {
@@ -2128,7 +2128,7 @@ impl Encoder for EntityEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
-        strict_dump_check(self, value, ctx)?;
+        strict_entity_check(self, value, ctx)?;
         dump_object_streaming(self, value, writer, ctx)
     }
 
@@ -2953,6 +2953,19 @@ fn strict_dump_check<E: Encoder + ?Sized>(
     Ok(())
 }
 
+/// [`strict_dump_check`] for a duck-typed entity: only under [`StrictDump::Full`].
+#[inline(always)]
+fn strict_entity_check<E: Encoder + ?Sized>(
+    encoder: &E,
+    value: &Bound<'_, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    if ctx.strict_entity_dump() && !encoder.dump_accepts(value) {
+        return Err(strict_dump_mismatch(ctx));
+    }
+    Ok(())
+}
+
 /// Never rendered: the union that turned strict dump on catches it and reports its own error.
 #[cold]
 fn strict_dump_mismatch(ctx: &Context) -> SerdeError {
@@ -2987,10 +3000,10 @@ impl UnionEncoder {
                 .is_some()
     }
 
-    /// Try the members that take the outer type with inner values checked too; then retry,
-    /// unchecked, those refused only by such a check, so the union is no stricter than a plain
-    /// field (which the dict path does not check on dump). A retry runs the member's
-    /// `serialize_with` callbacks again: they are expected to be pure.
+    /// Try the members that take the outer type with inner values checked too; then retry those
+    /// refused by such a check with only scalars checked, so a duck-typed entity is taken as
+    /// the codec takes it. A retry runs the member's `serialize_with` callbacks again: they are
+    /// expected to be pure.
     #[inline(never)]
     fn dump_strict<'a>(
         &self,
@@ -2999,7 +3012,7 @@ impl UnionEncoder {
     ) -> SerdeResult<Bound<'a, PyAny>> {
         let mut retries = StrictRetries::new();
         {
-            let _strict = ctx.enter_strict_dump();
+            let _strict = ctx.enter_strict_dump(StrictDump::Full);
             for (i, encoder) in self.encoders.iter().enumerate() {
                 if !encoder.dump_accepts(value) {
                     continue;
@@ -3016,6 +3029,7 @@ impl UnionEncoder {
                 }
             }
         }
+        let _scalars = ctx.enter_strict_dump(StrictDump::Scalars);
         for &i in &retries {
             match self.encoders[i].dump(value, ctx) {
                 Ok(v) => return Ok(v),
@@ -3036,7 +3050,7 @@ impl UnionEncoder {
     ) -> SerdeResult<()> {
         let mut retries = StrictRetries::new();
         {
-            let _strict = ctx.enter_strict_dump();
+            let _strict = ctx.enter_strict_dump(StrictDump::Full);
             for (i, encoder) in self.encoders.iter().enumerate() {
                 if !encoder.dump_accepts(value) {
                     continue;
@@ -3055,6 +3069,7 @@ impl UnionEncoder {
                 }
             }
         }
+        let _scalars = ctx.enter_strict_dump(StrictDump::Scalars);
         for &i in &retries {
             let cp = writer.checkpoint();
             match self.encoders[i].dump_format(value, writer, ctx) {

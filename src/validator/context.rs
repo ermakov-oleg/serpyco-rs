@@ -16,7 +16,7 @@ pub struct Context {
     /// Set while an untagged union dumps with members that all take the value's outer type: a
     /// pass-through dump then refuses a value of another type, so the union can pick by inner
     /// types (#332). See `enter_strict_dump`.
-    strict_dump: Cell<bool>,
+    strict_dump: Cell<StrictDump>,
     /// Refusals by a strict dump check so far, to tell them from other schema errors.
     strict_refusals: Cell<u32>,
 }
@@ -27,7 +27,7 @@ impl Context {
             try_cast_from_string,
             depth: Cell::new(0),
             max_depth,
-            strict_dump: Cell::new(false),
+            strict_dump: Cell::new(StrictDump::Off),
             strict_refusals: Cell::new(0),
         }
     }
@@ -51,9 +51,16 @@ impl Context {
 }
 
 impl Context {
+    /// Pass-through scalar dumps check the value's type.
     #[inline(always)]
     pub fn strict_dump(&self) -> bool {
-        self.strict_dump.get()
+        self.strict_dump.get() != StrictDump::Off
+    }
+
+    /// Entity dumps check the value's class too, instead of reading any object's attributes.
+    #[inline(always)]
+    pub fn strict_entity_dump(&self) -> bool {
+        self.strict_dump.get() == StrictDump::Full
     }
 
     #[inline(always)]
@@ -72,10 +79,10 @@ impl Context {
             .set(self.strict_refusals.get().wrapping_add(1));
     }
 
-    /// Turn strict dump on until the guard drops, which restores the previous state.
+    /// Set the strict dump level until the guard drops, which restores the previous one.
     #[inline]
-    pub fn enter_strict_dump(&self) -> StrictDumpGuard<'_> {
-        let previous = self.strict_dump.replace(true);
+    pub fn enter_strict_dump(&self, level: StrictDump) -> StrictDumpGuard<'_> {
+        let previous = self.strict_dump.replace(level);
         StrictDumpGuard {
             ctx: self,
             previous,
@@ -83,9 +90,17 @@ impl Context {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrictDump {
+    Off,
+    /// Scalars only: a union's retry, which still takes a duck-typed entity as the codec does.
+    Scalars,
+    Full,
+}
+
 pub struct StrictDumpGuard<'a> {
     ctx: &'a Context,
-    previous: bool,
+    previous: StrictDump,
 }
 
 impl Drop for StrictDumpGuard<'_> {
