@@ -395,7 +395,14 @@ impl Encoder for NoneEncoder {
 pub struct NeverEncoder;
 
 impl Encoder for NeverEncoder {
-    dump_matches_by_guard!();
+    fn dump_matches(
+        &self,
+        _value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _m: &DeepMatch,
+    ) -> MatchResult {
+        Ok(false)
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -3252,9 +3259,9 @@ impl UnionEncoder {
                 .any(|e| e.dump_accepts(value))
     }
 
-    /// The next member to dump: the first that matches the value with entity classes checked,
-    /// else the first that matches it duck-typed, as the codec takes entities; then those whose
-    /// match reached the depth limit. A member whose dump failed (`tried`) is not picked again.
+    /// The next member to dump: the first that matches the value or is too deep to tell, with
+    /// entity classes checked, else duck-typed, as the codec takes entities. A member whose dump
+    /// failed (`tried`) is not picked again.
     /// Attributes are read twice: to match, then to dump.
     fn next_overlapping(
         &self,
@@ -3683,7 +3690,14 @@ impl Encoder for DiscriminatedUnionEncoder {
 pub struct TimeEncoder {}
 
 impl Encoder for TimeEncoder {
-    dump_matches_by_guard!();
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _m: &DeepMatch,
+    ) -> MatchResult {
+        Ok(value.cast::<PyTime>().is_ok())
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -3747,7 +3761,14 @@ pub struct DateTimeEncoder {
 }
 
 impl Encoder for DateTimeEncoder {
-    dump_matches_by_guard!();
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _m: &DeepMatch,
+    ) -> MatchResult {
+        Ok(value.cast::<PyDateTime>().is_ok())
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -3809,7 +3830,14 @@ impl Encoder for DateTimeEncoder {
 pub struct DateEncoder {}
 
 impl Encoder for DateEncoder {
-    dump_matches_by_guard!();
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _m: &DeepMatch,
+    ) -> MatchResult {
+        Ok(value.cast::<PyDate>().is_ok())
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {

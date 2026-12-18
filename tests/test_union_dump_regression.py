@@ -6,6 +6,8 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
+
+from typing_extensions import Never
 from uuid import UUID
 
 import pytest
@@ -663,8 +665,8 @@ class CountingFanNode(FanNode):
 
 @parametrize_codec_or_dict
 def test_dump_untagged_recursive_union_bounds_matches_past_the_depth_limit(codec):
-    # Each nested union may look past a member at the depth limit; remembered results keep a
-    # recursive union from fanning out over every level.
+    # Remembered results keep each nested pick of a recursive union from walking every level
+    # again before the depth limit ends it.
     node = CountingFanNode.__new__(CountingFanNode)
     node.v, node.reads = 1.5, []
     node.items = [node, node]
@@ -857,3 +859,18 @@ def test_dump_untagged_union_of_a_ring_longer_than_the_depth_limit_raises(codec,
         node['kids'] = [nodes[(i + 1) % 12]] * 2
     with pytest.raises(RecursionError):
         Serializer(root, codec=codec, max_recursion_depth=30).dump(nodes[0])
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('kind', [datetime.date, datetime.time, datetime.datetime, Never])
+@pytest.mark.parametrize('depth', [3, 4, 1000])
+def test_dump_untagged_union_match_rules_out_a_leaf_dump_rejects_before_a_deep_payload(codec, kind, depth):
+    # Leaves the union guard lets through (a str for a date) must not match: the deep payload
+    # behind them would make the outer union pick by the depth limit, not by `keep`.
+    deep = TypedDict('deep', {'kind': kind, 'data': DeepNode})  # type: ignore[misc]
+    shallow = TypedDict('shallow', {'kind': str, 'data': DeepBase})  # type: ignore[misc]
+    with_xa = TypedDict('with_xa', {'payload': Union[deep, shallow], 'keep': XA})  # type: ignore[misc,valid-type]
+    with_xy = TypedDict('with_xy', {'payload': shallow, 'keep': XY})  # type: ignore[misc,valid-type]
+    value = {'payload': {'kind': 's', 'data': DeepNode(1, DeepNode(2))}, 'keep': XY(4, 5)}
+    s = Serializer(Union[with_xa, with_xy], codec=codec, max_recursion_depth=depth)
+    assert as_python(codec, s.dump(value))['keep'] == {'x': 4, 'y': 5}
