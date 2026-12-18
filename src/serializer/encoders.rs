@@ -3050,6 +3050,7 @@ impl Encoder for TupleEncoder {
         if seq.len()? != self.encoders.len() {
             return Ok(false);
         }
+        let _guard = m.enter_depth(ctx)?;
         for (index, encoder) in self.encoders.iter().enumerate() {
             if !encoder.dump_matches(&seq.get_item(index)?, ctx, m)? {
                 return Ok(false);
@@ -3063,6 +3064,7 @@ impl Encoder for TupleEncoder {
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
+            let _guard = ctx.enter_depth()?;
             let result = create_py_list(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
@@ -3328,6 +3330,7 @@ impl UnionEncoder {
         value: &Bound<'a, PyAny>,
         ctx: &Context,
     ) -> SerdeResult<Bound<'a, PyAny>> {
+        let _pick = ctx.enter_pick(self as *const Self as usize, value.as_ptr() as usize)?;
         let mut tried = Members::new();
         while let Some(i) = self.next_overlapping(value, ctx, &tried)? {
             match self.encoders[i].dump(value, ctx) {
@@ -3347,6 +3350,7 @@ impl UnionEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
+        let _pick = ctx.enter_pick(self as *const Self as usize, value.as_ptr() as usize)?;
         let mut tried = Members::new();
         while let Some(i) = self.next_overlapping(value, ctx, &tried)? {
             let cp = writer.checkpoint();

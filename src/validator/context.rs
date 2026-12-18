@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use pyo3::exceptions::PyRecursionError;
 
@@ -13,6 +13,8 @@ pub struct Context {
     /// counter crosses `max_depth`.
     depth: Cell<usize>,
     max_depth: usize,
+    /// (union, value) pairs whose untagged member pick is being dumped (#332).
+    picking: RefCell<Vec<(usize, usize)>>,
 }
 
 impl Context {
@@ -21,6 +23,7 @@ impl Context {
             try_cast_from_string,
             depth: Cell::new(0),
             max_depth,
+            picking: RefCell::new(Vec::new()),
         }
     }
 
@@ -49,6 +52,29 @@ impl Context {
     #[inline]
     pub fn max_depth(&self) -> usize {
         self.max_depth
+    }
+
+    /// Marks `union` as dumping `value`. Met again inside that dump, the value contains itself:
+    /// a deep pick may then prove a member by a fallback at the back edge and go round forever.
+    pub fn enter_pick(&self, union: usize, value: usize) -> SerdeResult<PickGuard<'_>> {
+        let mut picking = self.picking.borrow_mut();
+        if picking.contains(&(union, value)) {
+            return Err(SerdeError::Py(PyRecursionError::new_err(
+                "the value contains itself, so an untagged union cannot pick a member for it",
+            )));
+        }
+        picking.push((union, value));
+        Ok(PickGuard { ctx: self })
+    }
+}
+
+pub struct PickGuard<'a> {
+    ctx: &'a Context,
+}
+
+impl Drop for PickGuard<'_> {
+    fn drop(&mut self) {
+        self.ctx.picking.borrow_mut().pop();
     }
 }
 

@@ -762,8 +762,15 @@ def test_dump_untagged_union_does_not_keep_a_result_that_depends_on_an_open_cycl
     b['x'] = 1
     a['alt'] = b
     value = {'root': {**_cycle_node(a, _cycle_node(b)), 'x': 0}, 'keep': XY(4, 5)}
-    alone = Serializer(CycleGood, codec=codec).dump(value)
-    assert Serializer(Union[CycleGood, CycleBad], codec=codec).dump(value) == alone
+
+    def outcome(s: Serializer[Any]) -> Any:
+        try:
+            return s.dump(value)
+        except RecursionError:
+            return RecursionError
+
+    alone = outcome(Serializer(CycleGood, codec=codec))
+    assert outcome(Serializer(Union[CycleGood, CycleBad], codec=codec)) == alone
 
 
 @dataclass
@@ -786,19 +793,46 @@ def test_dump_untagged_union_reuses_a_match_only_with_enough_depth_left(codec):
     assert s.dump(shared) == s.dump(copied)
 
 
-class DenseNode(TypedDict):
-    kids: list['DenseNode']
-    v: int
+class SelfEnd(TypedDict):
+    x: int
+
+
+class SelfNode(TypedDict):
+    kids: list[Union['SelfNode', SelfEnd]]
+    x: int
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('root', [Union[SelfNode, SelfEnd], SelfNode], ids=['union', 'node'])
+def test_dump_untagged_union_of_a_value_that_contains_itself_raises(codec, root):
+    # Each pick proves SelfNode by falling back to SelfEnd at the back edge; dumping it anyway
+    # would unroll the value into a tree exponential in the depth limit.
+    value: dict[str, Any] = {'x': 1}
+    value['kids'] = [value, value]
+    with pytest.raises(RecursionError):
+        Serializer(root, codec=codec, max_recursion_depth=24).dump(value)
+
+
+class DenseWrap(TypedDict):
+    root: SelfNode
+    stop: int
 
 
 class DenseOther(TypedDict):
-    kids: list['DenseNode']
-    v: str
+    root: SelfEnd
+    stop: str
 
 
 def test_dump_untagged_union_of_a_densely_cyclic_value_ends():
-    nodes = [{'kids': [], 'v': 1} for _ in range(12)]
+    nodes: list[dict[str, Any]] = [{'x': 1} for _ in range(8)]
     for node in nodes:
         node['kids'] = nodes
-    with pytest.raises(RecursionError):
-        Serializer(Union[DenseNode, DenseOther]).dump(nodes[0])
+    s = Serializer(Union[DenseWrap, DenseOther], max_recursion_depth=40)
+    with pytest.raises(RecursionError, match='too many cycles'):
+        s.dump({'root': nodes[0], 'stop': 's'})
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_of_tuples_counts_tuple_depth_on_every_path(codec):
+    s = Serializer(Union[tuple[HeadroomTree], tuple[HeadroomBase]], codec=codec, max_recursion_depth=2)
+    assert as_python(codec, s.dump((HeadroomTree(1, []),))) == [{'x': 1}]
