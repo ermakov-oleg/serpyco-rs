@@ -2,11 +2,12 @@
 value in MessagePack. Load reads both back as the key type (#350)."""
 
 import enum
-from typing import Annotated, Any, Literal
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, Optional, Union
 
 import pytest
 from serpyco_rs import JSON, MSGPACK, Codec, SchemaValidationError, Serializer, ValidationError
-from serpyco_rs.metadata import Min
+from serpyco_rs.metadata import CustomEncoder, Min
 
 from tests._codecs import dump_any, load_any, parametrize_codec
 
@@ -114,3 +115,101 @@ def test_enum_key_not_a_member(codec: Codec) -> None:
 def test_any_msgpack_rejects_container_keys(key: bytes) -> None:
     with pytest.raises(ValidationError):
         load_any(MSGPACK, b'\x81' + key + b'\x01')
+
+
+class Ratio(enum.Enum):
+    HALF = 0.5
+
+
+class TrueOrText(enum.Enum):
+    YES = True
+    TEXT = 'true'
+
+
+class HalfOrText(enum.Enum):
+    HALF = 0.5
+    TEXT = '0.5'
+
+
+@dataclass
+class Model:
+    a: int
+
+
+MSGPACK_ONLY_CASES = [
+    (dict[Any, int], {1: 2, 'a': 3, True: 4}, {1: 2, 'a': 3, True: 4}),
+    (dict[Union[int, str], int], {1: 2, 'a': 3}, {1: 2, 'a': 3}),
+    (dict[Optional[int], int], {1: 2, None: 3}, {1: 2, None: 3}),
+    # A custom encoder dumps to an int key and loads it back with `str`.
+    (dict[Annotated[str, CustomEncoder(serialize=len, deserialize=str)], int], {'abc': 1}, {'3': 1}),
+    (Union[dict[str, int], dict[int, int]], {1: 2}, {1: 2}),
+    (Union[Model, dict[int, int]], {1: 2}, {1: 2}),
+]
+
+
+@pytest.mark.parametrize(
+    ('annotation', 'value', 'expected'),
+    MSGPACK_ONLY_CASES,
+    ids=['any', 'union', 'optional', 'custom', 'dict-union', 'model-union'],
+)
+def test_msgpack_reads_back_any_key_it_writes(annotation: Any, value: Any, expected: Any) -> None:
+    serializer = Serializer(annotation, codec=MSGPACK)
+    assert serializer.load(serializer.dump(value)) == expected
+
+
+@parametrize_codec
+@pytest.mark.parametrize(
+    ('annotation', 'value'),
+    [(dict[Literal[True, False], int], {True: 1, False: 2}), (dict[Ratio, int], {Ratio.HALF: 1})],
+    ids=['bool-literal', 'float-enum'],
+)
+def test_bool_and_float_member_keys_round_trip(codec: Codec, annotation: Any, value: Any) -> None:
+    serializer = Serializer(annotation, codec=codec)
+    assert serializer.load(serializer.dump(value)) == value
+
+
+@pytest.mark.parametrize(
+    ('annotation', 'key'),
+    [
+        (dict[Literal['1', 1], int], 1),
+        (dict[TrueOrText, int], TrueOrText.YES),
+        (dict[HalfOrText, int], HalfOrText.HALF),
+    ],
+    ids=['int', 'bool', 'float'],
+)
+def test_json_refuses_keys_it_cannot_tell_apart(annotation: Any, key: Any) -> None:
+    serializer = Serializer(annotation, codec=JSON)
+    with pytest.raises(ValidationError, match='cannot round-trip through JSON'):
+        serializer.dump({key: 1})
+    with pytest.raises(ValidationError, match='cannot round-trip through JSON'):
+        serializer.load(b'{"x":1}')
+    assert serializer.dump({}) == b'{}'
+
+
+def test_msgpack_takes_keys_json_cannot_tell_apart() -> None:
+    serializer = Serializer(dict[Literal['1', 1], int], codec=MSGPACK)
+    assert serializer.load(serializer.dump({'1': 1, 1: 2})) == {'1': 1, 1: 2}
+
+
+def test_json_int_key_past_the_digit_limit_is_a_schema_error() -> None:
+    with pytest.raises(SchemaValidationError):
+        Serializer(dict[int, int], codec=JSON).load(dump_any(JSON, {'1' * 5000: 1}))
+
+
+def test_msgpack_key_errors_name_the_key_as_sent() -> None:
+    with pytest.raises(SchemaValidationError) as e:
+        Serializer(dict[Level, int], codec=MSGPACK).load(Serializer(dict[int, int], codec=MSGPACK).dump({3: 1}))
+    assert e.value.errors[0].instance_path == '3'
+    with pytest.raises(SchemaValidationError) as e:
+        Serializer(dict[Level, int], codec=MSGPACK).load(Serializer(dict[int, str], codec=MSGPACK).dump({1: 'x'}))
+    assert e.value.errors[0].instance_path == '1'
+
+
+def test_msgpack_any_none_and_bytes_keys_round_trip() -> None:
+    serializer = Serializer(Any, codec=MSGPACK)
+    assert serializer.load(serializer.dump({None: 1, b'k': 2})) == {None: 1, b'k': 2}
+
+
+def test_msgpack_str_key_given_an_int_is_a_schema_error() -> None:
+    with pytest.raises(SchemaValidationError):
+        Serializer(dict[str, int], codec=MSGPACK).load(Serializer(dict[int, int], codec=MSGPACK).dump({1: 2}))

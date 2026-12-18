@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::errors::{DecodeError, ToPyErr};
 use crate::format::{Kind, ParsedInt, ParsedNumber, VALUE_REPR_LIMIT};
-use crate::serde_error::SerdeError;
+use crate::serde_error::{Message, SchemaError, SerdeError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContainerKind {
@@ -430,10 +430,17 @@ impl<'a> MsgpackParser<'a> {
 
     #[inline(always)]
     fn take_map_key(&mut self) -> Result<&'a str, SerdeError> {
-        let pos = self.index;
         match self.peek()? {
             Kind::Str => self.take_str_known(),
-            _ => Err(self.err_at("MessagePack map keys must be strings", pos)),
+            // A schema mismatch, not a decode error: another union member may take this map (#350).
+            _ => {
+                let raw = self.take_value_repr()?;
+                Err(SchemaError::deferred(Message::WireNotOfType {
+                    raw: raw.into_bytes().into_boxed_slice(),
+                    expected: "string",
+                })
+                .into())
+            }
         }
     }
 

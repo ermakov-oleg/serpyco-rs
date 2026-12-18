@@ -6,13 +6,15 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyList, PyMapping, PyMemoryView, PyString, PyType,
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyMapping, PyMemoryView,
+    PyString, PyType,
 };
 use pyo3::{intern, PyAny, PyResult};
 
 use crate::format::{EncodedKey, Parser, Writer};
 use crate::python::{
-    get_object_type, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo, Type,
+    get_object_type, load_map_has_bool, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo,
+    Type,
 };
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
@@ -25,9 +27,9 @@ use crate::validator::Context;
 
 use super::child::Child;
 use super::encoders::{
-    AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder, DictionaryEncoder,
-    EntityEncoder, EnumEncoder, Field, MapKeyForm, NoopEncoder, OptionalEncoder, TupleEncoder,
-    UUIDEncoder, VarTupleEncoder,
+    is_canonical_int, AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder,
+    DictionaryEncoder, EntityEncoder, EnumEncoder, Field, MapKeyForm, NoopEncoder, OptionalEncoder,
+    TupleEncoder, UUIDEncoder, VarTupleEncoder,
 };
 use super::encoders::{
     CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
@@ -580,27 +582,53 @@ where
     }
 }
 
-/// How a codec reads back a dict key of `key_type` from its string form on the wire. A custom
+/// How the JSON codec reads back a dict key of `key_type` from its string form. A custom
 /// encoder gets the string as is: it owns the conversion.
 fn map_key_form(py: Python<'_>, key_type: &Type) -> MapKeyForm {
-    let has_int_value = |load_map: &Py<PyDict>| {
-        load_map
-            .bind(py)
-            .keys()
-            .iter()
-            .any(|k| k.is_instance_of::<PyInt>() && !k.is_instance_of::<PyBool>())
+    let scalar = |int, bool, float| MapKeyForm::Json {
+        int,
+        bool,
+        float,
+        exact: true,
     };
     match key_type {
-        Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
-        Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
-        Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
-        Type::Enum(t, b) if b.custom_encoder.is_none() && has_int_value(&t.load_map) => {
-            MapKeyForm::IntOrStr
+        Type::Integer(_, b) if b.custom_encoder.is_none() => scalar(true, false, false),
+        Type::Float(_, b) if b.custom_encoder.is_none() => scalar(false, false, true),
+        Type::Boolean(b) if b.custom_encoder.is_none() => scalar(false, true, false),
+        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py)),
+        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py)),
+        _ => MapKeyForm::STR,
+    }
+}
+
+/// Enum/Literal keys: try the string forms of the value types present, unless a string value
+/// reads as one of them (`'1'` next to `1`), which JSON cannot tell apart.
+fn members_key_form(load_map: &Bound<'_, PyDict>) -> MapKeyForm {
+    let values = load_map.keys();
+    let has = |check: fn(&Bound<'_, PyAny>) -> bool| values.iter().any(|v| check(&v));
+    let int = has(|v| v.is_instance_of::<PyInt>() && !v.is_instance_of::<PyBool>());
+    let bool = load_map_has_bool(load_map);
+    let float = has(|v| v.is_instance_of::<PyFloat>());
+    let ambiguous = values.iter().any(|v| {
+        let Ok(s) = v.cast::<PyString>() else {
+            return false;
+        };
+        let Ok(s) = s.to_str() else {
+            return false;
+        };
+        (int && is_canonical_int(s))
+            || (bool && matches!(s, "true" | "false"))
+            || (float && s.parse::<f64>().is_ok())
+    });
+    if ambiguous {
+        MapKeyForm::JsonAmbiguous
+    } else {
+        MapKeyForm::Json {
+            int,
+            bool,
+            float,
+            exact: false,
         }
-        Type::Literal(t, b) if b.custom_encoder.is_none() && has_int_value(&t.load_map) => {
-            MapKeyForm::IntOrStr
-        }
-        _ => MapKeyForm::Str,
     }
 }
 

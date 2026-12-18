@@ -22,8 +22,9 @@ use uuid::Uuid;
 use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
-    invalid_number_err, parse_any, write_any, write_map_key, write_py_float, write_py_int,
-    wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
+    invalid_number_err, parse_any, parse_map_key_any, write_any, write_map_key, write_py_float,
+    write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
+    wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
@@ -905,32 +906,43 @@ pub struct DictionaryEncoder {
     pub(crate) key_form: MapKeyForm,
 }
 
-/// How the codec load path reads a dict key back: as a value where the format has typed map
-/// keys (MessagePack), else from its string form (JSON).
+/// How the codec load path reads a dict key back. MessagePack carries a non-`str` key as its
+/// own value and loads it like any other; JSON, whose keys are strings, needs the key type's
+/// string forms (#350).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MapKeyForm {
     /// Plain `str` key (no constraints/custom encoder): the parsed key is used directly instead
     /// of re-validating via `key_encoder`. Measured: removing this costs ~3% Ir loading a 3-key
     /// `dict[str, int]` (500k iterations); see PR #272.
     PlainStr,
-    Str,
-    /// In JSON, keys dumped as `str(int)`, `str(float)` or `true`/`false` (#350).
-    Int,
-    Float,
-    Bool,
-    /// Enum or Literal with int values: an int-shaped key is tried as the int first.
-    IntOrStr,
+    /// In JSON, try the key as each listed type's string form (`str(int)`, `true`/`false`,
+    /// `str(float)`), then as the string itself. `exact`: the key type is that one scalar, so
+    /// a parsed key's error is final.
+    Json {
+        int: bool,
+        bool: bool,
+        float: bool,
+        exact: bool,
+    },
+    /// An Enum/Literal whose string value equals another value's JSON form (`'1'` and `1`):
+    /// JSON cannot tell them apart, so it refuses such keys.
+    JsonAmbiguous,
 }
 
 impl MapKeyForm {
-    /// Keys a format with typed map keys (MessagePack) carries as values, not strings.
-    #[inline(always)]
-    pub(crate) fn is_value(self) -> bool {
-        matches!(
-            self,
-            MapKeyForm::Int | MapKeyForm::Float | MapKeyForm::Bool | MapKeyForm::IntOrStr
-        )
-    }
+    pub(crate) const STR: MapKeyForm = MapKeyForm::Json {
+        int: false,
+        bool: false,
+        float: false,
+        exact: false,
+    };
+}
+
+#[cold]
+fn ambiguous_json_key_err() -> SerdeError {
+    SerdeError::Py(ValidationError::new_err(
+        "dict keys of this type cannot round-trip through JSON: a string value has the same JSON form as another value (e.g. '1' and 1)",
+    ))
 }
 
 impl Encoder for DictionaryEncoder {
@@ -987,6 +999,12 @@ impl Encoder for DictionaryEncoder {
             // The iterator's length, not a separate `dict.len()`: on free-threaded builds another
             // thread may resize the dict in between, and the header must match what is iterated.
             let entries = dict.iter();
+            if self.key_form == MapKeyForm::JsonAmbiguous
+                && entries.len() > 0
+                && !writer.has_value_map_keys()
+            {
+                return Err(ambiguous_json_key_err());
+            }
             // omit_none may drop entries, so the length is only known without it.
             writer.begin_map(if self.omit_none {
                 Len::AtMost(entries.len())
@@ -1068,7 +1086,7 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     parser: &mut Parser<'_>,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
-    if key_form.is_value() && parser.has_value_map_keys() {
+    if key_form != MapKeyForm::PlainStr && parser.has_value_map_keys() {
         return dict_load_format_value_keys(value_encoder, key_encoder, py, parser, ctx);
     }
     // Materializing the key ends its borrow of the parser buffer and then
@@ -1106,8 +1124,8 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     Ok(result_dict.into_any())
 }
 
-/// MessagePack map with `int`/`bool`/`float` keys, written as those values: each key is
-/// loaded like any other value.
+/// MessagePack map with keys loaded as values: each key is read as the scalar it is, then
+/// loaded like a dict-path key, so any key type round-trips and errors name the key as sent.
 fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
     key_encoder: &Child,
@@ -1118,11 +1136,15 @@ fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
     let (mut has_entry, len) = parser.enter_map_value_keys()?;
     let result_dict = create_py_dict_known_size(py, len)?;
     while has_entry {
-        let key = key_encoder.load_format(py, parser, ctx)?;
+        let raw_key = parse_map_key_any(py, parser, ctx)?;
+        let key = key_encoder.load(&raw_key, ctx).map_err(|mut e| {
+            e.push_key(&raw_key);
+            e
+        })?;
         let value = value_encoder
             .load_format(py, parser, ctx)
             .map_err(|mut e| {
-                e.push_key(&key);
+                e.push_key(&raw_key);
                 e
             })?;
         py_dict_set_item(&result_dict, key.as_ptr(), value)?;
@@ -1131,9 +1153,8 @@ fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
     Ok(result_dict.into_any())
 }
 
-/// A wire key read back as the key type: `py_key` (the same text as `key`) unless `form` parses
-/// it into an int, float or bool first. A key that does not parse goes to `key_encoder` as the
-/// string, so it fails with the usual type error.
+/// A JSON key read back as the key type, see [`MapKeyForm::Json`]. A key no listed form parses
+/// goes to `key_encoder` as the string, so it fails with the usual type error.
 fn load_map_key<'py>(
     key_encoder: &Child,
     form: MapKeyForm,
@@ -1142,47 +1163,63 @@ fn load_map_key<'py>(
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
     let py = py_key.py();
-    let parsed = match form {
-        MapKeyForm::PlainStr | MapKeyForm::Str => None,
-        MapKeyForm::Int => parse_int_key(py, key)?,
-        MapKeyForm::Float => key
-            .parse::<f64>()
-            .ok()
-            .map(|v| PyFloat::new(py, v).into_any()),
-        MapKeyForm::Bool => match key {
+    let MapKeyForm::Json {
+        int,
+        bool,
+        float,
+        exact,
+    } = form
+    else {
+        return match form {
+            MapKeyForm::JsonAmbiguous => Err(ambiguous_json_key_err()),
+            _ => key_encoder.load(py_key, ctx),
+        };
+    };
+    let candidates = [
+        int.then(|| parse_int_key(py, key)).flatten(),
+        bool.then(|| match key {
             "true" => Some(PyBool::new(py, true).to_owned().into_any()),
             "false" => Some(PyBool::new(py, false).to_owned().into_any()),
             _ => None,
-        },
-        MapKeyForm::IntOrStr => {
-            if let Some(int_key) = parse_int_key(py, key)? {
-                if let Ok(loaded) = key_encoder.load(&int_key, ctx) {
-                    return Ok(loaded);
-                }
-            }
-            None
+        })
+        .flatten(),
+        float
+            .then(|| {
+                key.parse::<f64>()
+                    .ok()
+                    .map(|v| PyFloat::new(py, v).into_any())
+            })
+            .flatten(),
+    ];
+    for candidate in candidates.iter().flatten() {
+        let loaded = key_encoder.load(candidate, ctx);
+        if exact || loaded.is_ok() {
+            return loaded;
         }
-    };
-    key_encoder.load(parsed.as_ref().unwrap_or(py_key), ctx)
+    }
+    key_encoder.load(py_key, ctx)
 }
 
-/// An int key in the form `str(int)` writes: `-?(0|[1-9][0-9]*)`, nothing else Python's `int()`
-/// would take (`+1`, `01`, `1_000`, spaces).
-fn parse_int_key<'py>(py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
-    let digits = key.strip_prefix('-').unwrap_or(key).as_bytes();
-    let canonical = match digits {
+/// Whether `key` is an int as `str(int)` writes it: `-?(0|[1-9][0-9]*)`, nothing else Python's
+/// `int()` would take (`+1`, `01`, `1_000`, spaces).
+pub(crate) fn is_canonical_int(key: &str) -> bool {
+    match key.strip_prefix('-').unwrap_or(key).as_bytes() {
         [] => false,
         [b'0'] => true,
         [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
-    };
-    if !canonical {
-        return Ok(None);
+    }
+}
+
+fn parse_int_key<'py>(py: Python<'py>, key: &str) -> Option<Bound<'py, PyAny>> {
+    if !is_canonical_int(key) {
+        return None;
     }
     if let Ok(v) = key.parse::<i64>() {
-        return Ok(Some(v.into_pyobject(py)?.into_any()));
+        return v.into_pyobject(py).ok().map(|v| v.into_any());
     }
-    // Past i64: let Python build the big int from the already-validated digits.
-    Ok(Some(py.get_type::<PyInt>().call1((key,))?))
+    // Past i64: let Python build the big int. Past its digit limit (`int_max_str_digits`) the
+    // key is no int we can read, which the string fallback then reports.
+    py.get_type::<PyInt>().call1((key,)).ok()
 }
 
 #[inline(never)]

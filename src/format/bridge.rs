@@ -136,11 +136,7 @@ pub(crate) fn parse_any<'py>(
             let (mut has_entry, len) = parser.enter_map_value_keys()?;
             let dict = create_py_dict_known_size(py, len)?;
             while has_entry {
-                let key = match parser.peek()? {
-                    Kind::Str => parser.take_pystring_known(py)?.into_any(),
-                    Kind::Map | Kind::Array => return Err(wrong_type_at_cursor(parser, "map key")),
-                    _ => parse_any(py, parser, ctx)?,
-                };
+                let key = parse_map_key_any(py, parser, ctx)?;
                 let value = parse_any(py, parser, ctx)?;
                 dict.set_item(key, value)?;
                 has_entry = parser.next_map_value_key()?;
@@ -163,6 +159,21 @@ pub(crate) fn parse_any<'py>(
             }
             Ok(dict.into_any())
         }
+    }
+}
+
+/// A MessagePack map key as the scalar it is; a map or array key, which no Python dict can hold,
+/// is a schema mismatch.
+#[inline]
+pub(crate) fn parse_map_key_any<'py>(
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    match parser.peek()? {
+        Kind::Str => Ok(parser.take_pystring_known(py)?.into_any()),
+        Kind::Map | Kind::Array => Err(wrong_type_at_cursor(parser, "map key")),
+        _ => parse_any(py, parser, ctx),
     }
 }
 
@@ -240,8 +251,8 @@ pub(crate) fn write_any(
     ))))
 }
 
-/// Write a dict key as a map key: an int, bool or float key as that value where the format
-/// allows it (MessagePack), otherwise as a string, as JSON requires (#350).
+/// Write a dict key as a map key: an int, bool, float, None or bytes key as that value where the
+/// format allows it (MessagePack), otherwise as a string, as JSON requires (#350).
 #[inline]
 pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
     if let Ok(s) = key.cast::<PyString>() {
@@ -258,6 +269,15 @@ pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> Serd
         }
         if let Ok(f) = key.cast::<PyFloat>() {
             return write_py_float(writer, f);
+        }
+        if key.is_none() {
+            writer.write_null();
+            return Ok(());
+        }
+        if let Ok(b) = key.cast::<PyBytes>() {
+            return writer
+                .write_bytes(b.as_bytes())
+                .map_err(|msg| SerdeError::Py(ValidationError::new_err(msg)));
         }
     }
     if let Ok(b) = key.cast::<PyBool>() {
