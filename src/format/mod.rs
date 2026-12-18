@@ -232,6 +232,12 @@ impl Writer {
         }
     }
 
+    /// Whether a map key can be written as a value of any type (MessagePack) rather than a string (JSON).
+    #[inline(always)]
+    pub(crate) fn has_value_map_keys(&self) -> bool {
+        matches!(self, Writer::Msgpack(_))
+    }
+
     /// `len` — number of entries, see [`Len`]. JSON ignores it.
     #[inline]
     pub(crate) fn begin_map(&mut self, len: Len) {
@@ -444,6 +450,29 @@ impl<'j> Parser<'j> {
                 let (key, len) = p.enter_map_known_sized()?;
                 Ok((key, Some(len)))
             }
+        }
+    }
+
+    /// Whether map keys are values of any type (MessagePack) rather than strings (JSON).
+    #[inline(always)]
+    pub(crate) fn has_value_map_keys(&self) -> bool {
+        matches!(self, Parser::Msgpack(_))
+    }
+
+    /// Enter a map whose keys the caller reads as values; only where
+    /// [`has_value_map_keys`](Self::has_value_map_keys). Returns whether it has an entry and its count.
+    pub(crate) fn enter_map_value_keys(&mut self) -> Result<(bool, usize), SerdeError> {
+        match self {
+            Parser::Msgpack(p) => p.enter_map_value_keys(),
+            Parser::Json(_) => unreachable!("JSON map keys are strings"),
+        }
+    }
+
+    /// Whether the map entered with [`enter_map_value_keys`](Self::enter_map_value_keys) has another entry.
+    pub(crate) fn next_map_value_key(&mut self) -> Result<bool, SerdeError> {
+        match self {
+            Parser::Msgpack(p) => p.next_map_value_key(),
+            Parser::Json(_) => unreachable!("JSON map keys are strings"),
         }
     }
 

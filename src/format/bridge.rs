@@ -131,6 +131,18 @@ pub(crate) fn parse_any<'py>(
             }
             Ok(PyList::new(py, items)?.into_any())
         }
+        Kind::Map if parser.has_value_map_keys() => {
+            // MessagePack keys are values: int/bool/float keys are written natively (#350).
+            let (mut has_entry, len) = parser.enter_map_value_keys()?;
+            let dict = create_py_dict_known_size(py, len)?;
+            while has_entry {
+                let key = parse_map_key_any(py, parser, ctx)?;
+                let value = parse_any(py, parser, ctx)?;
+                dict.set_item(key, value)?;
+                has_entry = parser.next_map_value_key()?;
+            }
+            Ok(dict.into_any())
+        }
         Kind::Map => {
             // Materializing the key ends its borrow of the parser buffer, freeing
             // the parser for the recursive value parse.
@@ -150,8 +162,23 @@ pub(crate) fn parse_any<'py>(
     }
 }
 
+/// A MessagePack map key as the scalar it is; a map or array key, which no Python dict can hold,
+/// is a schema mismatch.
+#[inline]
+pub(crate) fn parse_map_key_any<'py>(
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    match parser.peek()? {
+        Kind::Str => Ok(parser.take_pystring_known(py)?.into_any()),
+        Kind::Map | Kind::Array => Err(wrong_type_at_cursor(parser, "map key")),
+        _ => parse_any(py, parser, ctx),
+    }
+}
+
 /// Arbitrary Python tree -> writer events. isinstance-based type sniffing
-/// (accepts subclasses). Non-string dict keys are stringified via str(key).
+/// (accepts subclasses). Dict keys go through [`write_map_key`].
 pub(crate) fn write_any(
     value: &Bound<'_, PyAny>,
     writer: &mut Writer,
@@ -211,10 +238,7 @@ pub(crate) fn write_any(
         let entries = dict.iter();
         writer.begin_map(Len::Exact(entries.len()));
         for (k, v) in entries {
-            match k.cast::<PyString>() {
-                Ok(s) => writer.map_key(s.to_str()?),
-                Err(_) => writer.map_key(k.str()?.to_str()?),
-            }
+            write_map_key(&k, writer)?;
             write_any(&v, writer, ctx)?;
             writer.item_end();
         }
@@ -225,4 +249,52 @@ pub(crate) fn write_any(
         "value of type '{}' is not serializable to this format",
         value.get_type().name()?
     ))))
+}
+
+/// Write a dict key as a map key: an int, bool, float, None or bytes key as that value where the
+/// format allows it (MessagePack), otherwise as a string, as JSON requires (#350).
+#[inline(always)]
+pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
+    if let Ok(s) = key.cast::<PyString>() {
+        writer.map_key(s.to_str()?);
+        return Ok(());
+    }
+    write_non_str_map_key(key, writer)
+}
+
+/// [`write_map_key`] past its `str` check. Out of line so the common `str` key stays a short
+/// inlined path in the dict encoders (inlined, this body cost `dict[str, _]` dumps ~2.5% Ir).
+#[inline(never)]
+pub(crate) fn write_non_str_map_key(
+    key: &Bound<'_, PyAny>,
+    writer: &mut Writer,
+) -> SerdeResult<()> {
+    if writer.has_value_map_keys() {
+        if let Ok(b) = key.cast::<PyBool>() {
+            writer.write_bool(b.is_true());
+            return Ok(());
+        }
+        if let Ok(i) = key.cast::<PyInt>() {
+            return write_py_int(writer, i);
+        }
+        if let Ok(f) = key.cast::<PyFloat>() {
+            return write_py_float(writer, f);
+        }
+        if key.is_none() {
+            writer.write_null();
+            return Ok(());
+        }
+        if let Ok(b) = key.cast::<PyBytes>() {
+            return writer
+                .write_bytes(b.as_bytes())
+                .map_err(|msg| SerdeError::Py(ValidationError::new_err(msg)));
+        }
+    }
+    if let Ok(b) = key.cast::<PyBool>() {
+        // JSON's spelling, which the typed load reads back; `str()` would give `True`.
+        writer.map_key(if b.is_true() { "true" } else { "false" });
+    } else {
+        writer.map_key(key.str()?.to_str()?);
+    }
+    Ok(())
 }

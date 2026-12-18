@@ -22,8 +22,9 @@ use uuid::Uuid;
 use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
-    invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
-    wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
+    invalid_number_err, parse_any, parse_map_key_any, write_any, write_non_str_map_key,
+    write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
+    wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
@@ -807,16 +808,6 @@ impl Encoder for BytesEncoder {
     }
 }
 
-/// Write a dict key as a map key, mirroring `bridge::write_any`'s key handling.
-#[inline]
-fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
-    match key.cast::<PyString>() {
-        Ok(s) => writer.map_key(s.to_str()?),
-        Err(_) => writer.map_key(key.str()?.to_str()?),
-    }
-    Ok(())
-}
-
 /// omit_none for a fixed-key field: write key+value, then roll back if the value
 /// encoded null — the streaming equivalent of the dict path's `is_none()`.
 #[inline(always)]
@@ -912,10 +903,39 @@ pub struct DictionaryEncoder {
     pub(crate) key_encoder: Child,
     pub(crate) value_encoder: Child,
     pub(crate) omit_none: bool,
-    /// Plain `str` key (no constraints/custom encoder): the streaming load path
-    /// uses the parsed key directly instead of re-validating via `key_encoder`.
-    /// Measured: removing this costs ~3% Ir loading a 3-key `dict[str, int]` (500k iterations); see PR #272.
-    pub(crate) key_is_plain_str: bool,
+    pub(crate) key_form: MapKeyForm,
+}
+
+/// How the codec load path reads a dict key back. MessagePack carries a non-`str` key as its
+/// own value and loads it like any other; JSON, whose keys are strings, maps the string back to
+/// the raw scalar first, then runs `key_encoder.load` once on it (#350).
+#[derive(Debug, Clone)]
+pub(crate) enum MapKeyForm {
+    /// Plain `str` key (no constraints/custom encoder): the parsed key is used directly instead
+    /// of re-validating via `key_encoder`. Measured: removing this costs ~3% Ir loading a 3-key
+    /// `dict[str, int]` (500k iterations); see PR #272.
+    PlainStr,
+    /// The JSON key string is the raw key.
+    Str,
+    /// `str(int)`, `str(float)`, `true`/`false`: parsed to that scalar; one that does not parse
+    /// goes on as the string, to fail with the usual type error.
+    Int,
+    Float,
+    Bool,
+    /// Enum/Literal: each member value's JSON spelling to the value itself.
+    Members(Arc<FxHashMap<Box<str>, Py<PyAny>>>),
+    /// An Enum/Literal whose string value is another value's JSON spelling (`'1'` and `1`):
+    /// JSON cannot tell them apart, so it refuses such keys.
+    JsonAmbiguous,
+}
+
+/// A schema mismatch, so an untagged union still tries its other members.
+#[cold]
+fn ambiguous_json_key_err() -> SerdeError {
+    SchemaError::deferred(Message::Text(
+        "dict keys of this type cannot round-trip through JSON: a string value is another value's JSON spelling (e.g. '1' and 1)".to_owned(),
+    ))
+    .into()
 }
 
 impl Encoder for DictionaryEncoder {
@@ -972,6 +992,12 @@ impl Encoder for DictionaryEncoder {
             // The iterator's length, not a separate `dict.len()`: on free-threaded builds another
             // thread may resize the dict in between, and the header must match what is iterated.
             let entries = dict.iter();
+            if matches!(self.key_form, MapKeyForm::JsonAmbiguous)
+                && entries.len() > 0
+                && !writer.has_value_map_keys()
+            {
+                return Err(ambiguous_json_key_err());
+            }
             // omit_none may drop entries, so the length is only known without it.
             writer.begin_map(if self.omit_none {
                 Len::AtMost(entries.len())
@@ -984,7 +1010,7 @@ impl Encoder for DictionaryEncoder {
                     // omitted; write key+value, then roll back if it encoded null.
                     let key = self.key_encoder.dump(&k, ctx)?;
                     let cp = writer.checkpoint();
-                    write_map_key(&key, writer)?;
+                    write_typed_map_key(&key, writer)?;
                     let value_start = writer.position();
                     self.value_encoder.dump_format(&v, writer, ctx)?;
                     if writer.tail_is_null(value_start) {
@@ -994,7 +1020,7 @@ impl Encoder for DictionaryEncoder {
                     }
                 } else {
                     let key = self.key_encoder.dump(&k, ctx)?;
-                    write_map_key(&key, writer)?;
+                    write_typed_map_key(&key, writer)?;
                     self.value_encoder.dump_format(&v, writer, ctx)?;
                     writer.item_end();
                 }
@@ -1019,7 +1045,7 @@ impl Encoder for DictionaryEncoder {
         with_child!(&self.value_encoder, e => dict_load_format_entries(
             e,
             &self.key_encoder,
-            self.key_is_plain_str,
+            &self.key_form,
             py,
             parser,
             ctx,
@@ -1048,11 +1074,15 @@ impl ContainerEncoder for DictionaryEncoder {
 fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
     key_encoder: &Child,
-    key_is_plain_str: bool,
+    key_form: &MapKeyForm,
     py: Python<'py>,
     parser: &mut Parser<'_>,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
+    let plain = matches!(key_form, MapKeyForm::PlainStr);
+    if !plain && parser.has_value_map_keys() {
+        return dict_load_format_value_keys(value_encoder, key_encoder, py, parser, ctx);
+    }
     // Materializing the key ends its borrow of the parser buffer and then
     // serves both the error path and the insert.
     let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
@@ -1066,13 +1096,14 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         // `validated_key` keeps a non-plain key alive past the insert.
         let validated_key;
         // Attach closures only borrow `py_key`: it backs `key_ptr` until the insert.
-        let key_ptr = if key_is_plain_str {
+        let key_ptr = if plain {
             key_any.as_ptr()
         } else {
-            validated_key = key_encoder.load(key_any, ctx).map_err(|mut e| {
-                e.push_key(key_any);
-                e
-            })?;
+            validated_key =
+                load_map_key(key_encoder, key_form, k, key_any, ctx).map_err(|mut e| {
+                    e.push_key(key_any);
+                    e
+                })?;
             validated_key.as_ptr()
         };
         let py_value = value_encoder
@@ -1085,6 +1116,110 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         key_opt = parser.next_key()?;
     }
     Ok(result_dict.into_any())
+}
+
+/// MessagePack map with keys loaded as values: each key is read as the scalar it is, then
+/// loaded like a dict-path key, so any key type round-trips and errors name the key as sent.
+fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
+    value_encoder: &E,
+    key_encoder: &Child,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let (mut has_entry, len) = parser.enter_map_value_keys()?;
+    let result_dict = create_py_dict_known_size(py, len)?;
+    while has_entry {
+        let raw_key = parse_map_key_any(py, parser, ctx)?;
+        let key = key_encoder.load(&raw_key, ctx).map_err(|mut e| {
+            e.push_key(&raw_key);
+            e
+        })?;
+        let value = value_encoder
+            .load_format(py, parser, ctx)
+            .map_err(|mut e| {
+                e.push_key(&raw_key);
+                e
+            })?;
+        py_dict_set_item(&result_dict, key.as_ptr(), value)?;
+        has_entry = parser.next_map_value_key()?;
+    }
+    Ok(result_dict.into_any())
+}
+
+/// A typed dict key as a map key. JSON has no form for a `None` key that reads back: `"None"`
+/// would load as that string.
+#[inline(always)]
+fn write_typed_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
+    if let Ok(s) = key.cast::<PyString>() {
+        writer.map_key(s.to_str()?);
+        return Ok(());
+    }
+    if key.is_none() && !writer.has_value_map_keys() {
+        return Err(none_json_key_err());
+    }
+    write_non_str_map_key(key, writer)
+}
+
+#[cold]
+fn none_json_key_err() -> SerdeError {
+    SchemaError::deferred(Message::Text(
+        "a None dict key cannot be written as a JSON key".to_owned(),
+    ))
+    .into()
+}
+
+/// A JSON key read back as the key type, see [`MapKeyForm`]: `key_encoder.load` runs once.
+fn load_map_key<'py>(
+    key_encoder: &Child,
+    form: &MapKeyForm,
+    key: &str,
+    py_key: &Bound<'py, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let py = py_key.py();
+    let raw = match form {
+        MapKeyForm::PlainStr | MapKeyForm::Str => None,
+        MapKeyForm::Int => parse_int_key(py, key)?,
+        MapKeyForm::Float => key
+            .parse::<f64>()
+            .ok()
+            .map(|v| PyFloat::new(py, v).into_any()),
+        MapKeyForm::Bool => match key {
+            "true" => Some(PyBool::new(py, true).to_owned().into_any()),
+            "false" => Some(PyBool::new(py, false).to_owned().into_any()),
+            _ => None,
+        },
+        MapKeyForm::Members(spellings) => spellings.get(key).map(|v| v.bind(py).clone()),
+        MapKeyForm::JsonAmbiguous => return Err(ambiguous_json_key_err()),
+    };
+    key_encoder.load(raw.as_ref().unwrap_or(py_key), ctx)
+}
+
+/// Whether `key` is an int as `str(int)` writes it: `-?(0|[1-9][0-9]*)`, nothing else Python's
+/// `int()` would take (`+1`, `01`, `1_000`, spaces).
+fn is_canonical_int(key: &str) -> bool {
+    match key.strip_prefix('-').unwrap_or(key).as_bytes() {
+        [] => false,
+        [b'0'] => true,
+        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
+    }
+}
+
+fn parse_int_key<'py>(py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if !is_canonical_int(key) {
+        return Ok(None);
+    }
+    if let Ok(v) = key.parse::<i64>() {
+        return Ok(Some(v.into_pyobject(py)?.into_any()));
+    }
+    // Past i64: let Python build the big int. Past its digit limit (`int_max_str_digits`) it
+    // raises ValueError: no int we can read, which the string fallback then reports.
+    match py.get_type::<PyInt>().call1((key,)) {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyValueError>(py) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 #[inline(never)]

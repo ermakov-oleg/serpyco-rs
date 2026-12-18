@@ -116,14 +116,16 @@ def _tagged_union(draw: st.DrawFn, children: st.SearchStrategy[Shape]) -> Shape:
 
 
 def _containers(codec: Codec | None):
-    # String keys only: other key types do not round-trip through a codec (#350).
     text = st.text(_CODEC_TEXT if codec is not None else st.characters(), max_size=10)
+    ints = _MSGPACK_INTS if codec is MSGPACK else st.integers()
 
     def extend(children: st.SearchStrategy[Shape]) -> st.SearchStrategy[Shape]:
         return st.one_of(
             children.map(lambda s: Shape(list[s.annotation], st.lists(s.values, max_size=4))),
             children.map(lambda s: Shape(tuple[s.annotation, ...], st.lists(s.values, max_size=4).map(tuple))),
             children.map(lambda s: Shape(dict[str, s.annotation], st.dictionaries(text, s.values, max_size=4))),
+            # Strings in JSON, ints in MessagePack (#350).
+            children.map(lambda s: Shape(dict[int, s.annotation], st.dictionaries(ints, s.values, max_size=4))),
             children.map(lambda s: Shape(s.annotation | None, st.none() | s.values)),
             st.tuples(children, children).map(
                 lambda p: Shape(tuple[p[0].annotation, p[1].annotation], st.tuples(p[0].values, p[1].values))
@@ -168,12 +170,12 @@ def assert_same(actual: Any, expected: Any, path: str = '$') -> None:
         assert actual == expected, f'{path}: {actual!r} != {expected!r}'
 
 
-def _lists_for_tuples(value: Any) -> Any:
-    """The dict path keeps tuples; a codec has one array type and loads them back as lists."""
+def _as_wire(value: Any, codec: Codec) -> Any:
+    """A dict-path dump as a codec carries it: one array type, and in JSON every map key a string."""
     if isinstance(value, (list, tuple)):
-        return [_lists_for_tuples(v) for v in value]
+        return [_as_wire(v, codec) for v in value]
     if isinstance(value, dict):
-        return {k: _lists_for_tuples(v) for k, v in value.items()}
+        return {str(k) if codec is JSON and not isinstance(k, str) else k: _as_wire(v, codec) for k, v in value.items()}
     return value
 
 
@@ -199,7 +201,7 @@ def test_codec_matches_dict_path(codec: Codec, data: st.DataObject) -> None:
     shape, value = data.draw(shape_and_value(codec))
     by_dict = Serializer(shape.annotation).dump(value)
     by_codec = Serializer(shape.annotation, codec=codec)
-    assert_same(load_any(codec, by_codec.dump(value)), _lists_for_tuples(by_dict))
+    assert_same(load_any(codec, by_codec.dump(value)), _as_wire(by_dict, codec))
     assert_same(by_codec.load(dump_any(codec, by_dict)), value)
 
 
@@ -247,18 +249,6 @@ def test_load_of_another_schema_dump_only_raises_validation_errors(codec: Codec,
 
 
 # Known asymmetries the properties found, kept out of the strategies above and pinned here instead.
-
-
-@pytest.mark.xfail(strict=True, reason='#350: codec dumps non-str dict keys with str() and cannot load them')
-@pytest.mark.parametrize(
-    ('annotation', 'value'),
-    [(dict[int, int], {1: 1}), (dict[bool, int], {True: 1}), (dict[Level, int], {Level.LOW: 1})],
-    ids=['int', 'bool', 'int-enum'],
-)
-@parametrize_codec
-def test_non_str_dict_keys_round_trip(codec: Codec, annotation: Any, value: Any) -> None:
-    serializer = Serializer(annotation, codec=codec)
-    assert serializer.load(serializer.dump(value)) == value
 
 
 @pytest.mark.xfail(strict=True, reason='#351: Decimal load validates strings with an f64 parse')

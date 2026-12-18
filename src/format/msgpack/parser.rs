@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::errors::{DecodeError, ToPyErr};
 use crate::format::{Kind, ParsedInt, ParsedNumber, VALUE_REPR_LIMIT};
-use crate::serde_error::SerdeError;
+use crate::serde_error::{Message, SchemaError, SerdeError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContainerKind {
@@ -277,6 +277,40 @@ impl<'a> MsgpackParser<'a> {
         }
     }
 
+    /// Enter a map whose keys the caller reads as values (`int`/`bool`/`float` dict keys, #350):
+    /// returns whether it has an entry, and its entry count. The key is left unread.
+    pub(crate) fn enter_map_value_keys(&mut self) -> Result<(bool, usize), SerdeError> {
+        let len = self.read_map_len()?;
+        if len == 0 {
+            return Ok((false, 0));
+        }
+        self.containers.push(Container {
+            kind: ContainerKind::Map,
+            remaining: len - 1,
+        });
+        Ok((
+            true,
+            self.clamp_stated_len(ContainerKind::Map, len as usize),
+        ))
+    }
+
+    /// `next_key` for a map entered with `enter_map_value_keys`: the key is left unread.
+    pub(crate) fn next_map_value_key(&mut self) -> Result<bool, SerdeError> {
+        let Some(container) = self.containers.last_mut() else {
+            return Err(self.err_at("map iterator is not active", self.index));
+        };
+        if container.kind != ContainerKind::Map {
+            return Err(self.err_at("expected active map", self.index));
+        }
+        if container.remaining == 0 {
+            self.containers.pop();
+            Ok(false)
+        } else {
+            container.remaining -= 1;
+            Ok(true)
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn next_array_item(&mut self) -> Result<bool, SerdeError> {
         let Some(container) = self.containers.last_mut() else {
@@ -396,10 +430,17 @@ impl<'a> MsgpackParser<'a> {
 
     #[inline(always)]
     fn take_map_key(&mut self) -> Result<&'a str, SerdeError> {
-        let pos = self.index;
         match self.peek()? {
             Kind::Str => self.take_str_known(),
-            _ => Err(self.err_at("MessagePack map keys must be strings", pos)),
+            // A schema mismatch, not a decode error: another union member may take this map (#350).
+            _ => {
+                let raw = self.take_value_repr()?;
+                Err(SchemaError::deferred(Message::WireNotOfType {
+                    raw: raw.into_bytes().into_boxed_slice(),
+                    expected: "string",
+                })
+                .into())
+            }
         }
     }
 

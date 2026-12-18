@@ -370,6 +370,15 @@ fn insert_load_member(
     load_map.set_item(&keys[bool_index(value)], member)
 }
 
+/// Which bools a `load_map` built by `insert_load_member` holds as members: `[False, True]`.
+pub fn load_map_bools(load_map: &Bound<'_, PyDict>) -> [bool; 2] {
+    let Some(keys) = BOOL_KEYS.get(load_map.py()) else {
+        return [false; 2];
+    };
+    keys.each_ref()
+        .map(|k| load_map.contains(k).unwrap_or(false))
+}
+
 /// Look a loaded value up in a `load_map` built by `insert_load_member`.
 #[inline(always)]
 pub fn get_load_member<'py>(
