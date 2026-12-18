@@ -298,6 +298,14 @@ impl Encoder for NeverEncoder {
     }
 }
 
+/// `type(value)` is `cls` or a subclass, read from the object's type: unlike `isinstance`, no
+/// `__class__` attribute of `value` runs.
+#[inline]
+fn is_subtype_of(value: &Bound<'_, PyAny>, cls: &Bound<'_, PyAny>) -> bool {
+    cls.cast::<PyType>()
+        .is_ok_and(|cls| value.get_type().is_subclass(cls).unwrap_or(false))
+}
+
 /// Narrow to an `int` subclass that is not `bool`: `IntEnum`/`IntFlag` dump as
 /// plain ints on the dict path, so the codec accepts them too; `bool` stays a
 /// mismatch on a numeric field.
@@ -555,10 +563,8 @@ impl Encoder for DecimalEncoder {
     fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
         value.is_instance_of::<PyString>()
             || value.is_instance_of::<PyFloat>()
-            || value.is_instance_of::<PyInt>()
-            || value
-                .is_instance(self.decimal_cls.bind(value.py()))
-                .unwrap_or(true)
+            || cast_int_subclass(value).is_some()
+            || is_subtype_of(value, self.decimal_cls.bind(value.py()))
     }
 
     #[inline]
@@ -2432,10 +2438,7 @@ impl Encoder for UUIDEncoder {
     // `dump` stringifies anything: in a union, take only what `load` reads as a UUID (#333).
     #[inline(always)]
     fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
-        value.is_instance_of::<PyString>()
-            || value
-                .is_instance(self.uuid_cls.bind(value.py()))
-                .unwrap_or(true)
+        value.is_instance_of::<PyString>() || is_subtype_of(value, self.uuid_cls.bind(value.py()))
     }
 
     #[inline]

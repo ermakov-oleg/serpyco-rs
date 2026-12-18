@@ -221,6 +221,7 @@ UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
         pytest.param(Union[Decimal, Label], Decimal('1.5'), '1.5', id='decimal-first-takes-decimal'),
         pytest.param(Union[Decimal, Label], 2, '2', id='decimal-first-takes-int'),
         pytest.param(Union[Decimal, list[int]], [1], [1], id='decimal-first-takes-list'),
+        pytest.param(Union[Decimal, bool], True, True, id='decimal-first-skips-bool'),
         pytest.param(Union[UUID, Label], Label('x'), {'name': 'x'}, id='uuid-first-takes-entity'),
         pytest.param(Union[list[Decimal], Label], Label('x'), {'name': 'x'}, id='decimal-list-first-takes-entity'),
         pytest.param(Union[UUID, Label], UUID(int=1), str(UUID(int=1)), id='uuid-first-takes-uuid'),
