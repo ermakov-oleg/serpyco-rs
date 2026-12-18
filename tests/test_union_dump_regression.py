@@ -388,3 +388,19 @@ def test_dump_untagged_union_does_not_retry_a_mismatch_a_nested_union_handled():
     with pytest.raises(SchemaValidationError):
         Serializer(tp).dump(([XB(4)], 1))
     assert calls == [1]
+
+
+@dataclass
+class XY:
+    x: int
+    y: int
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_retry_keeps_nested_strict_pick(codec):
+    # The outer value matches no member (`Tag` for `Label`); the nested union still picks XY, not XA.
+    tp = Union[tuple[Union[list[XA], list[XY]], Label], dict[str, int]]
+    assert as_python(codec, Serializer(tp, codec=codec).dump(([XY(4, 5)], Tag('x')))) == [
+        [{'x': 4, 'y': 5}],
+        {'name': 'x'},
+    ]

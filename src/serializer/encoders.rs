@@ -2987,11 +2987,12 @@ type StrictRetries = SmallVec<[usize; 4]>;
 
 impl UnionEncoder {
     /// A strict try is needed where two members take the value's outer type. Inside an outer
-    /// union's strict try this union is strict already and needs no try of its own.
+    /// union's strict try this union is strict already and needs no try of its own; inside its
+    /// retry (scalars only) it still picks its member by a strict try.
     #[inline(always)]
     fn needs_strict_dump(&self, value: &Bound<'_, PyAny>, ctx: &Context) -> bool {
         self.may_overlap
-            && !ctx.strict_dump()
+            && !ctx.strict_entity_dump()
             && self
                 .encoders
                 .iter()
