@@ -298,6 +298,14 @@ impl Encoder for NeverEncoder {
     }
 }
 
+/// `type(value)` is `cls` or a subclass, read from the object's type: unlike `isinstance`, no
+/// `__class__` attribute of `value` runs.
+#[inline]
+fn is_subtype_of(value: &Bound<'_, PyAny>, cls: &Bound<'_, PyAny>) -> bool {
+    cls.cast::<PyType>()
+        .is_ok_and(|cls| value.get_type().is_subclass(cls).unwrap_or(false))
+}
+
 /// Narrow to an `int` subclass that is not `bool`: `IntEnum`/`IntFlag` dump as
 /// plain ints on the dict path, so the codec accepts them too; `bool` stays a
 /// mismatch on a numeric field.
@@ -550,12 +558,22 @@ impl Encoder for DecimalEncoder {
         Ok(value.str()?.into_any())
     }
 
+    // `dump` stringifies anything: in a union, take only what `load` reads as a decimal (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyFloat>()
+            || cast_int_subclass(value).is_some()
+            || is_subtype_of(value, self.decimal_cls.bind(value.py()))
+    }
+
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let valid = if let Ok(val) = value.cast::<PyFloat>() {
             check_bounds!(val.value(), self.type_info)?;
             true
-        } else if let Ok(val) = value.cast::<PyInt>() {
+        } else if let Some(val) = cast_int_subclass(value) {
+            // Not `bool`: `Decimal('True')` is no number (#333).
             check_int_bounds(val, &self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyString>() {
@@ -584,6 +602,9 @@ impl Encoder for DecimalEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("decimal", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }
@@ -2415,6 +2436,12 @@ impl Encoder for UUIDEncoder {
         Ok(value.str()?.into_any())
     }
 
+    // `dump` stringifies anything: in a union, take only what `load` reads as a UUID (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>() || is_subtype_of(value, self.uuid_cls.bind(value.py()))
+    }
+
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         if let Ok(val) = value.cast::<PyString>() {
@@ -2434,6 +2461,9 @@ impl Encoder for UUIDEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("uuid", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }

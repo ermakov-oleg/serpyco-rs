@@ -1,11 +1,13 @@
 import datetime
 import enum
+from decimal import Decimal
 from dataclasses import dataclass
 from typing import Annotated, Generic, Literal, Optional, TypedDict, TypeVar, Union
+from uuid import UUID
 
 import pytest
 
-from serpyco_rs import SchemaValidationError, Serializer, ValidationError
+from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs.metadata import MinLength, serialize_with
 from serpyco_rs._impl import ErrorItem
 
@@ -215,6 +217,14 @@ UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
         pytest.param(Union[str, LabelDict], {'name': 'x'}, {'name': 'x'}, id='typed-dict'),
         pytest.param(Union[Literal['a'], Label], Label('x'), {'name': 'x'}, id='literal-first'),
         pytest.param(Union[Color, Label], Label('x'), {'name': 'x'}, id='enum-first'),
+        pytest.param(Union[Decimal, Label], Label('x'), {'name': 'x'}, id='decimal-first-takes-entity'),
+        pytest.param(Union[Decimal, Label], Decimal('1.5'), '1.5', id='decimal-first-takes-decimal'),
+        pytest.param(Union[Decimal, Label], 2, '2', id='decimal-first-takes-int'),
+        pytest.param(Union[Decimal, list[int]], [1], [1], id='decimal-first-takes-list'),
+        pytest.param(Union[Decimal, bool], True, True, id='decimal-first-skips-bool'),
+        pytest.param(Union[UUID, Label], Label('x'), {'name': 'x'}, id='uuid-first-takes-entity'),
+        pytest.param(Union[list[Decimal], Label], Label('x'), {'name': 'x'}, id='decimal-list-first-takes-entity'),
+        pytest.param(Union[UUID, Label], UUID(int=1), str(UUID(int=1)), id='uuid-first-takes-uuid'),
         pytest.param(Optional[Union[str, Label]], Label('x'), {'name': 'x'}, id='optional'),
         pytest.param(list[Union[str, Label]], ['a', Label('x')], ['a', {'name': 'x'}], id='in-list'),
         pytest.param(dict[str, Union[int, Label]], {'k': Label('x')}, {'k': {'name': 'x'}}, id='in-dict'),
@@ -251,3 +261,17 @@ def test_dump_untagged_union_custom_serializer_member_is_tried(codec):
     # A member with a user dump callback is not type-guarded: the callback decides.
     s = Serializer(Union[Annotated[Label, serialize_with(lambda v: v.upper())], int], codec=codec)
     assert as_python(codec, s.dump('x')) == 'X'
+
+
+@pytest.mark.parametrize('codec', [JSON, MSGPACK])
+@pytest.mark.parametrize('tp', [Decimal, UUID])
+def test_codec_dump_rejects_value_decimal_and_uuid_do_not_load(codec, tp):
+    # The codec dump checks scalar types; these used to write any value's `str()` (#333).
+    with pytest.raises(SchemaValidationError):
+        Serializer(list[tp], codec=codec).dump([Label('x')])
+
+
+@parametrize_codec_or_dict
+def test_decimal_or_bool_round_trips_bool(codec):
+    s = Serializer(Union[Decimal, bool], codec=codec)
+    assert s.load(s.dump(True)) is True
