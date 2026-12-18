@@ -211,10 +211,7 @@ pub(crate) fn write_any(
         let entries = dict.iter();
         writer.begin_map(Len::Exact(entries.len()));
         for (k, v) in entries {
-            match k.cast::<PyString>() {
-                Ok(s) => writer.map_key(s.to_str()?),
-                Err(_) => writer.map_key(k.str()?.to_str()?),
-            }
+            write_map_key(&k, writer)?;
             write_any(&v, writer, ctx)?;
             writer.item_end();
         }
@@ -225,4 +222,18 @@ pub(crate) fn write_any(
         "value of type '{}' is not serializable to this format",
         value.get_type().name()?
     ))))
+}
+
+/// Write a dict key as a map key: wire keys are always strings.
+#[inline]
+pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
+    match key.cast::<PyString>() {
+        Ok(s) => writer.map_key(s.to_str()?),
+        // JSON's spelling, which the typed load reads back (#350); `str()` would give `True`.
+        Err(_) if key.is_instance_of::<PyBool>() => {
+            writer.map_key(if key.is_truthy()? { "true" } else { "false" })
+        }
+        Err(_) => writer.map_key(key.str()?.to_str()?),
+    }
+    Ok(())
 }

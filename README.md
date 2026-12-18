@@ -59,6 +59,8 @@ msgpack_raw = msgpack_serializer.dump(Example(name="foo", num=2, tags=["hello", 
 - Malformed input raises `DecodeError`; schema violations raise `SchemaValidationError` — the same validation as the dict-based path.
 - `JSON` and `MSGPACK` are built in. MessagePack uses its native binary type for Python `bytes`;
   integer values are limited to MessagePack's standard signed/unsigned 64-bit range.
+- Dict keys are strings in both formats. `int`, `float`, `bool` and int-valued `Enum`/`Literal` keys are
+  written as `"1"`, `"1.5"`, `"true"`, and read back as their type: `dict[int, str]` round-trips.
 
 ## Installation
 Use pip to install:

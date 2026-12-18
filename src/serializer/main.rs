@@ -6,7 +6,7 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyList, PyMapping, PyMemoryView, PyString, PyType,
+    PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyList, PyMapping, PyMemoryView, PyString, PyType,
 };
 use pyo3::{intern, PyAny, PyResult};
 
@@ -26,8 +26,8 @@ use crate::validator::Context;
 use super::child::Child;
 use super::encoders::{
     AnyMappingEncoder, AnySequenceEncoder, ArrayEncoder, DecimalEncoder, DictionaryEncoder,
-    EntityEncoder, EnumEncoder, Field, NoopEncoder, OptionalEncoder, TupleEncoder, UUIDEncoder,
-    VarTupleEncoder,
+    EntityEncoder, EnumEncoder, Field, MapKeyForm, NoopEncoder, OptionalEncoder, TupleEncoder,
+    UUIDEncoder, VarTupleEncoder,
 };
 use super::encoders::{
     CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
@@ -330,17 +330,22 @@ pub fn get_encoder(
             let key_type = get_object_type(type_info.key_type.bind(py))?;
             let value_type = get_object_type(type_info.value_type.bind(py))?;
 
+            let key_form = map_key_form(py, &key_type);
             let key_encoder = get_encoder(py, key_type, encoder_state, naive_datetime_to_utc)?;
             // A plain `str` key lets the streaming load path use the parsed key
             // directly, skipping a re-validate + clone per key.
-            let key_is_plain_str = matches!(key_encoder, Child::Str);
+            let key_form = if matches!(key_encoder, Child::Str) {
+                MapKeyForm::PlainStr
+            } else {
+                key_form
+            };
             let value_encoder = get_encoder(py, value_type, encoder_state, naive_datetime_to_utc)?;
 
             let encoder = DictionaryEncoder {
                 key_encoder,
                 value_encoder,
                 omit_none: type_info.omit_none,
-                key_is_plain_str,
+                key_form,
             };
             let constraint = Constraint::dict_length(type_info.min_length, type_info.max_length);
             let encoder = if type_info.dump_any_mapping {
@@ -572,6 +577,30 @@ where
             inner: encoder,
             constraints,
         })
+    }
+}
+
+/// How a codec reads back a dict key of `key_type` from its string form on the wire. A custom
+/// encoder gets the string as is: it owns the conversion.
+fn map_key_form(py: Python<'_>, key_type: &Type) -> MapKeyForm {
+    let has_int_value = |load_map: &Py<PyDict>| {
+        load_map
+            .bind(py)
+            .keys()
+            .iter()
+            .any(|k| k.is_instance_of::<PyInt>() && !k.is_instance_of::<PyBool>())
+    };
+    match key_type {
+        Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
+        Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
+        Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
+        Type::Enum(t, b) if b.custom_encoder.is_none() && has_int_value(&t.load_map) => {
+            MapKeyForm::IntOrStr
+        }
+        Type::Literal(t, b) if b.custom_encoder.is_none() && has_int_value(&t.load_map) => {
+            MapKeyForm::IntOrStr
+        }
+        _ => MapKeyForm::Str,
     }
 }
 

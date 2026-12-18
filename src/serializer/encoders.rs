@@ -22,8 +22,8 @@ use uuid::Uuid;
 use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
-    invalid_number_err, parse_any, write_any, write_py_float, write_py_int, wrong_enum_at_cursor,
-    wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
+    invalid_number_err, parse_any, write_any, write_map_key, write_py_float, write_py_int,
+    wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err, wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::slots::{
@@ -807,16 +807,6 @@ impl Encoder for BytesEncoder {
     }
 }
 
-/// Write a dict key as a map key, mirroring `bridge::write_any`'s key handling.
-#[inline]
-fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
-    match key.cast::<PyString>() {
-        Ok(s) => writer.map_key(s.to_str()?),
-        Err(_) => writer.map_key(key.str()?.to_str()?),
-    }
-    Ok(())
-}
-
 /// omit_none for a fixed-key field: write key+value, then roll back if the value
 /// encoded null — the streaming equivalent of the dict path's `is_none()`.
 #[inline(always)]
@@ -912,10 +902,23 @@ pub struct DictionaryEncoder {
     pub(crate) key_encoder: Child,
     pub(crate) value_encoder: Child,
     pub(crate) omit_none: bool,
-    /// Plain `str` key (no constraints/custom encoder): the streaming load path
-    /// uses the parsed key directly instead of re-validating via `key_encoder`.
-    /// Measured: removing this costs ~3% Ir loading a 3-key `dict[str, int]` (500k iterations); see PR #272.
-    pub(crate) key_is_plain_str: bool,
+    pub(crate) key_form: MapKeyForm,
+}
+
+/// How the codec load path turns a wire key, always a string, into the key `key_encoder` loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MapKeyForm {
+    /// Plain `str` key (no constraints/custom encoder): the parsed key is used directly instead
+    /// of re-validating via `key_encoder`. Measured: removing this costs ~3% Ir loading a 3-key
+    /// `dict[str, int]` (500k iterations); see PR #272.
+    PlainStr,
+    Str,
+    /// Keys dumped as `str(int)`, `str(float)` or `true`/`false` (#350).
+    Int,
+    Float,
+    Bool,
+    /// Enum or Literal with int values: an int-shaped key is tried as the int first.
+    IntOrStr,
 }
 
 impl Encoder for DictionaryEncoder {
@@ -1019,7 +1022,7 @@ impl Encoder for DictionaryEncoder {
         with_child!(&self.value_encoder, e => dict_load_format_entries(
             e,
             &self.key_encoder,
-            self.key_is_plain_str,
+            self.key_form,
             py,
             parser,
             ctx,
@@ -1048,7 +1051,7 @@ impl ContainerEncoder for DictionaryEncoder {
 fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     value_encoder: &E,
     key_encoder: &Child,
-    key_is_plain_str: bool,
+    key_form: MapKeyForm,
     py: Python<'py>,
     parser: &mut Parser<'_>,
     ctx: &Context,
@@ -1066,13 +1069,14 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         // `validated_key` keeps a non-plain key alive past the insert.
         let validated_key;
         // Attach closures only borrow `py_key`: it backs `key_ptr` until the insert.
-        let key_ptr = if key_is_plain_str {
+        let key_ptr = if key_form == MapKeyForm::PlainStr {
             key_any.as_ptr()
         } else {
-            validated_key = key_encoder.load(key_any, ctx).map_err(|mut e| {
-                e.push_key(key_any);
-                e
-            })?;
+            validated_key =
+                load_map_key(key_encoder, key_form, k, key_any, ctx).map_err(|mut e| {
+                    e.push_key(key_any);
+                    e
+                })?;
             validated_key.as_ptr()
         };
         let py_value = value_encoder
@@ -1085,6 +1089,60 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
         key_opt = parser.next_key()?;
     }
     Ok(result_dict.into_any())
+}
+
+/// A wire key read back as the key type: `py_key` (the same text as `key`) unless `form` parses
+/// it into an int, float or bool first. A key that does not parse goes to `key_encoder` as the
+/// string, so it fails with the usual type error.
+fn load_map_key<'py>(
+    key_encoder: &Child,
+    form: MapKeyForm,
+    key: &str,
+    py_key: &Bound<'py, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let py = py_key.py();
+    let parsed = match form {
+        MapKeyForm::PlainStr | MapKeyForm::Str => None,
+        MapKeyForm::Int => parse_int_key(py, key)?,
+        MapKeyForm::Float => key
+            .parse::<f64>()
+            .ok()
+            .map(|v| PyFloat::new(py, v).into_any()),
+        MapKeyForm::Bool => match key {
+            "true" => Some(PyBool::new(py, true).to_owned().into_any()),
+            "false" => Some(PyBool::new(py, false).to_owned().into_any()),
+            _ => None,
+        },
+        MapKeyForm::IntOrStr => {
+            if let Some(int_key) = parse_int_key(py, key)? {
+                if let Ok(loaded) = key_encoder.load(&int_key, ctx) {
+                    return Ok(loaded);
+                }
+            }
+            None
+        }
+    };
+    key_encoder.load(parsed.as_ref().unwrap_or(py_key), ctx)
+}
+
+/// An int key in the form `str(int)` writes: `-?(0|[1-9][0-9]*)`, nothing else Python's `int()`
+/// would take (`+1`, `01`, `1_000`, spaces).
+fn parse_int_key<'py>(py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let digits = key.strip_prefix('-').unwrap_or(key).as_bytes();
+    let canonical = match digits {
+        [] => false,
+        [b'0'] => true,
+        [first, rest @ ..] => (b'1'..=b'9').contains(first) && rest.iter().all(u8::is_ascii_digit),
+    };
+    if !canonical {
+        return Ok(None);
+    }
+    if let Ok(v) = key.parse::<i64>() {
+        return Ok(Some(v.into_pyobject(py)?.into_any()));
+    }
+    // Past i64: let Python build the big int from the already-validated digits.
+    Ok(Some(py.get_type::<PyInt>().call1((key,))?))
 }
 
 #[inline(never)]
