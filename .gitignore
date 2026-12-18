@@ -80,3 +80,6 @@ wheels/
 # Local scratch / design docs, not part of repo history
 docs/
 perf_targets.py
+
+# Hypothesis example database
+.hypothesis/

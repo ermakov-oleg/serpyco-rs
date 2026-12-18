@@ -48,6 +48,7 @@ dev = [
     "pytz",
     "python-dateutil",
     "multidict",
+    "hypothesis",
     "tzdata; sys_platform == 'win32'",
 ]
 lint = [
