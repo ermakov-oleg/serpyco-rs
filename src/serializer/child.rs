@@ -6,7 +6,8 @@ use crate::serde_error::SerdeResult;
 use crate::validator::Context;
 
 use super::encoders::{
-    BooleanEncoder, ContainerEncoder, Encoder, FloatEncoder, IntEncoder, StringEncoder, TEncoder,
+    BooleanEncoder, ContainerEncoder, DeepMatch, Encoder, FloatEncoder, IntEncoder, MatchResult,
+    StringEncoder, TEncoder,
 };
 
 /// A child encoder slot. The hot scalar leaves are variants so their dispatch is a static
@@ -126,6 +127,11 @@ impl Encoder for Child {
     #[inline(always)]
     fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
         with_child!(self, e => e.dump_accepts(value))
+    }
+
+    #[inline]
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        with_child!(self, e => e.dump_matches(value, ctx, m))
     }
 
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {

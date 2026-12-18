@@ -400,20 +400,32 @@ pub fn get_encoder(
             let item_types = type_info.item_types.bind(py).cast::<PyList>()?;
 
             let mut encoders = vec![];
+            // Outer shape of each non-scalar member: its class for an entity, `None` for others.
+            let mut shapes: Vec<Option<Bound<'_, PyType>>> = vec![];
 
             for value in item_types.iter() {
-                let encoder = get_encoder(
-                    py,
-                    get_object_type(&value)?,
-                    encoder_state,
-                    naive_datetime_to_utc,
-                )?;
+                let item_type = get_object_type(&value)?;
+                if !is_scalar_type(&item_type) {
+                    shapes.push(match &item_type {
+                        Type::Entity(info, ..) => Some(info.cls.bind(py).clone()),
+                        _ => None,
+                    });
+                }
+                let encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
                 encoders.push(encoder);
+            }
+
+            let mut may_overlap = false;
+            for (i, a) in shapes.iter().enumerate() {
+                for b in &shapes[i + 1..] {
+                    may_overlap |= shapes_may_overlap(a.as_ref(), b.as_ref());
+                }
             }
 
             let encoder = UnionEncoder {
                 encoders,
                 repr: type_info.repr.as_str().into(),
+                may_overlap,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -634,6 +646,41 @@ fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
     } else {
         MapKeyForm::Members(Arc::new(spellings))
     })
+}
+
+/// A leaf whose dump guard is its whole check, so a deep match cannot tell such members
+/// apart any better than the guard does (#332).
+fn is_scalar_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::None(..)
+            | Type::Never(..)
+            | Type::Integer(..)
+            | Type::Float(..)
+            | Type::Decimal(..)
+            | Type::String(..)
+            | Type::Boolean(..)
+            | Type::Uuid(..)
+            | Type::Bytes(..)
+            | Type::Time(..)
+            | Type::DateTime(..)
+            | Type::Date(..)
+            | Type::Enum(..)
+            | Type::Literal(..)
+    )
+}
+
+/// Two entity members of unrelated classes take no value in common, so a union of them needs
+/// no deep match. An instance of a class deriving from both still goes to the first (#332).
+fn shapes_may_overlap(a: Option<&Bound<'_, PyType>>, b: Option<&Bound<'_, PyType>>) -> bool {
+    match (a, b) {
+        // `PyType_IsSubtype` reads the MRO; `issubclass` could run a metaclass hook.
+        (Some(a), Some(b)) => unsafe {
+            pyo3::ffi::PyType_IsSubtype(a.as_type_ptr(), b.as_type_ptr()) != 0
+                || pyo3::ffi::PyType_IsSubtype(b.as_type_ptr(), a.as_type_ptr()) != 0
+        },
+        _ => true,
+    }
 }
 
 fn wrap_with_custom_encoder(
