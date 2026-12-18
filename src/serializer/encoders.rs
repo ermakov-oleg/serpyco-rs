@@ -2989,7 +2989,8 @@ impl UnionEncoder {
 
     /// Try the members that take the outer type with inner values checked too; then retry,
     /// unchecked, those refused only by such a check, so the union is no stricter than a plain
-    /// field (which the dict path does not check on dump).
+    /// field (which the dict path does not check on dump). A retry runs the member's
+    /// `serialize_with` callbacks again: they are expected to be pure.
     #[inline(never)]
     fn dump_strict<'a>(
         &self,
