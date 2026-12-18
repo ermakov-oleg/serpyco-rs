@@ -136,10 +136,11 @@ pub(crate) fn parse_any<'py>(
             let (mut has_entry, len) = parser.enter_map_value_keys()?;
             let dict = create_py_dict_known_size(py, len)?;
             while has_entry {
-                if matches!(parser.peek()?, Kind::Map | Kind::Array) {
-                    return Err(wrong_type_at_cursor(parser, "map key"));
-                }
-                let key = parse_any(py, parser, ctx)?;
+                let key = match parser.peek()? {
+                    Kind::Str => parser.take_pystring_known(py)?.into_any(),
+                    Kind::Map | Kind::Array => return Err(wrong_type_at_cursor(parser, "map key")),
+                    _ => parse_any(py, parser, ctx)?,
+                };
                 let value = parse_any(py, parser, ctx)?;
                 dict.set_item(key, value)?;
                 has_entry = parser.next_map_value_key()?;
