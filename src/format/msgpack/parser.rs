@@ -277,6 +277,40 @@ impl<'a> MsgpackParser<'a> {
         }
     }
 
+    /// Enter a map whose keys the caller reads as values (`int`/`bool`/`float` dict keys, #350):
+    /// returns whether it has an entry, and its entry count. The key is left unread.
+    pub(crate) fn enter_map_value_keys(&mut self) -> Result<(bool, usize), SerdeError> {
+        let len = self.read_map_len()?;
+        if len == 0 {
+            return Ok((false, 0));
+        }
+        self.containers.push(Container {
+            kind: ContainerKind::Map,
+            remaining: len - 1,
+        });
+        Ok((
+            true,
+            self.clamp_stated_len(ContainerKind::Map, len as usize),
+        ))
+    }
+
+    /// `next_key` for a map entered with `enter_map_value_keys`: the key is left unread.
+    pub(crate) fn next_map_value_key(&mut self) -> Result<bool, SerdeError> {
+        let Some(container) = self.containers.last_mut() else {
+            return Err(self.err_at("map iterator is not active", self.index));
+        };
+        if container.kind != ContainerKind::Map {
+            return Err(self.err_at("expected active map", self.index));
+        }
+        if container.remaining == 0 {
+            self.containers.pop();
+            Ok(false)
+        } else {
+            container.remaining -= 1;
+            Ok(true)
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn next_array_item(&mut self) -> Result<bool, SerdeError> {
         let Some(container) = self.containers.last_mut() else {

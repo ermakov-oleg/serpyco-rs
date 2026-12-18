@@ -905,7 +905,8 @@ pub struct DictionaryEncoder {
     pub(crate) key_form: MapKeyForm,
 }
 
-/// How the codec load path turns a wire key, always a string, into the key `key_encoder` loads.
+/// How the codec load path reads a dict key back: as a value where the format has typed map
+/// keys (MessagePack), else from its string form (JSON).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MapKeyForm {
     /// Plain `str` key (no constraints/custom encoder): the parsed key is used directly instead
@@ -913,12 +914,23 @@ pub(crate) enum MapKeyForm {
     /// `dict[str, int]` (500k iterations); see PR #272.
     PlainStr,
     Str,
-    /// Keys dumped as `str(int)`, `str(float)` or `true`/`false` (#350).
+    /// In JSON, keys dumped as `str(int)`, `str(float)` or `true`/`false` (#350).
     Int,
     Float,
     Bool,
     /// Enum or Literal with int values: an int-shaped key is tried as the int first.
     IntOrStr,
+}
+
+impl MapKeyForm {
+    /// Keys a format with typed map keys (MessagePack) carries as values, not strings.
+    #[inline(always)]
+    pub(crate) fn is_value(self) -> bool {
+        matches!(
+            self,
+            MapKeyForm::Int | MapKeyForm::Float | MapKeyForm::Bool | MapKeyForm::IntOrStr
+        )
+    }
 }
 
 impl Encoder for DictionaryEncoder {
@@ -1056,6 +1068,9 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
     parser: &mut Parser<'_>,
     ctx: &Context,
 ) -> SerdeResult<Bound<'py, PyAny>> {
+    if key_form.is_value() && parser.has_value_map_keys() {
+        return dict_load_format_value_keys(value_encoder, key_encoder, py, parser, ctx);
+    }
     // Materializing the key ends its borrow of the parser buffer and then
     // serves both the error path and the insert.
     let (mut key_opt, len_hint) = parser.enter_map_known_sized()?;
@@ -1087,6 +1102,31 @@ fn dict_load_format_entries<'py, E: Encoder + ?Sized>(
             })?;
         py_dict_set_item(&result_dict, key_ptr, py_value)?;
         key_opt = parser.next_key()?;
+    }
+    Ok(result_dict.into_any())
+}
+
+/// MessagePack map with `int`/`bool`/`float` keys, written as those values: each key is
+/// loaded like any other value.
+fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
+    value_encoder: &E,
+    key_encoder: &Child,
+    py: Python<'py>,
+    parser: &mut Parser<'_>,
+    ctx: &Context,
+) -> SerdeResult<Bound<'py, PyAny>> {
+    let (mut has_entry, len) = parser.enter_map_value_keys()?;
+    let result_dict = create_py_dict_known_size(py, len)?;
+    while has_entry {
+        let key = key_encoder.load_format(py, parser, ctx)?;
+        let value = value_encoder
+            .load_format(py, parser, ctx)
+            .map_err(|mut e| {
+                e.push_key(&key);
+                e
+            })?;
+        py_dict_set_item(&result_dict, key.as_ptr(), value)?;
+        has_entry = parser.next_map_value_key()?;
     }
     Ok(result_dict.into_any())
 }

@@ -117,14 +117,15 @@ def _tagged_union(draw: st.DrawFn, children: st.SearchStrategy[Shape]) -> Shape:
 
 def _containers(codec: Codec | None):
     text = st.text(_CODEC_TEXT if codec is not None else st.characters(), max_size=10)
+    ints = _MSGPACK_INTS if codec is MSGPACK else st.integers()
 
     def extend(children: st.SearchStrategy[Shape]) -> st.SearchStrategy[Shape]:
         return st.one_of(
             children.map(lambda s: Shape(list[s.annotation], st.lists(s.values, max_size=4))),
             children.map(lambda s: Shape(tuple[s.annotation, ...], st.lists(s.values, max_size=4).map(tuple))),
             children.map(lambda s: Shape(dict[str, s.annotation], st.dictionaries(text, s.values, max_size=4))),
-            # Strings on the wire, read back as ints (#350).
-            children.map(lambda s: Shape(dict[int, s.annotation], st.dictionaries(st.integers(), s.values, max_size=4))),
+            # Strings in JSON, ints in MessagePack (#350).
+            children.map(lambda s: Shape(dict[int, s.annotation], st.dictionaries(ints, s.values, max_size=4))),
             children.map(lambda s: Shape(s.annotation | None, st.none() | s.values)),
             st.tuples(children, children).map(
                 lambda p: Shape(tuple[p[0].annotation, p[1].annotation], st.tuples(p[0].values, p[1].values))
@@ -169,12 +170,12 @@ def assert_same(actual: Any, expected: Any, path: str = '$') -> None:
         assert actual == expected, f'{path}: {actual!r} != {expected!r}'
 
 
-def _as_wire(value: Any) -> Any:
-    """A dict-path dump as a codec carries it: one array type, and every map key a string."""
+def _as_wire(value: Any, codec: Codec) -> Any:
+    """A dict-path dump as a codec carries it: one array type, and in JSON every map key a string."""
     if isinstance(value, (list, tuple)):
-        return [_as_wire(v) for v in value]
+        return [_as_wire(v, codec) for v in value]
     if isinstance(value, dict):
-        return {k if isinstance(k, str) else str(k): _as_wire(v) for k, v in value.items()}
+        return {str(k) if codec is JSON and not isinstance(k, str) else k: _as_wire(v, codec) for k, v in value.items()}
     return value
 
 
@@ -200,7 +201,7 @@ def test_codec_matches_dict_path(codec: Codec, data: st.DataObject) -> None:
     shape, value = data.draw(shape_and_value(codec))
     by_dict = Serializer(shape.annotation).dump(value)
     by_codec = Serializer(shape.annotation, codec=codec)
-    assert_same(load_any(codec, by_codec.dump(value)), _as_wire(by_dict))
+    assert_same(load_any(codec, by_codec.dump(value)), _as_wire(by_dict, codec))
     assert_same(by_codec.load(dump_any(codec, by_dict)), value)
 
 

@@ -131,6 +131,21 @@ pub(crate) fn parse_any<'py>(
             }
             Ok(PyList::new(py, items)?.into_any())
         }
+        Kind::Map if parser.has_value_map_keys() => {
+            // MessagePack keys are values: int/bool/float keys are written natively (#350).
+            let (mut has_entry, len) = parser.enter_map_value_keys()?;
+            let dict = create_py_dict_known_size(py, len)?;
+            while has_entry {
+                if matches!(parser.peek()?, Kind::Map | Kind::Array) {
+                    return Err(wrong_type_at_cursor(parser, "map key"));
+                }
+                let key = parse_any(py, parser, ctx)?;
+                let value = parse_any(py, parser, ctx)?;
+                dict.set_item(key, value)?;
+                has_entry = parser.next_map_value_key()?;
+            }
+            Ok(dict.into_any())
+        }
         Kind::Map => {
             // Materializing the key ends its borrow of the parser buffer, freeing
             // the parser for the recursive value parse.
@@ -151,7 +166,7 @@ pub(crate) fn parse_any<'py>(
 }
 
 /// Arbitrary Python tree -> writer events. isinstance-based type sniffing
-/// (accepts subclasses). Non-string dict keys are stringified via str(key).
+/// (accepts subclasses). Dict keys go through [`write_map_key`].
 pub(crate) fn write_any(
     value: &Bound<'_, PyAny>,
     writer: &mut Writer,
@@ -224,16 +239,31 @@ pub(crate) fn write_any(
     ))))
 }
 
-/// Write a dict key as a map key: wire keys are always strings.
+/// Write a dict key as a map key: an int, bool or float key as that value where the format
+/// allows it (MessagePack), otherwise as a string, as JSON requires (#350).
 #[inline]
 pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
-    match key.cast::<PyString>() {
-        Ok(s) => writer.map_key(s.to_str()?),
-        // JSON's spelling, which the typed load reads back (#350); `str()` would give `True`.
-        Err(_) if key.is_instance_of::<PyBool>() => {
-            writer.map_key(if key.is_truthy()? { "true" } else { "false" })
+    if let Ok(s) = key.cast::<PyString>() {
+        writer.map_key(s.to_str()?);
+        return Ok(());
+    }
+    if writer.has_value_map_keys() {
+        if let Ok(b) = key.cast::<PyBool>() {
+            writer.write_bool(b.is_true());
+            return Ok(());
         }
-        Err(_) => writer.map_key(key.str()?.to_str()?),
+        if let Ok(i) = key.cast::<PyInt>() {
+            return write_py_int(writer, i);
+        }
+        if let Ok(f) = key.cast::<PyFloat>() {
+            return write_py_float(writer, f);
+        }
+    }
+    if let Ok(b) = key.cast::<PyBool>() {
+        // JSON's spelling, which the typed load reads back; `str()` would give `True`.
+        writer.map_key(if b.is_true() { "true" } else { "false" });
+    } else {
+        writer.map_key(key.str()?.to_str()?);
     }
     Ok(())
 }

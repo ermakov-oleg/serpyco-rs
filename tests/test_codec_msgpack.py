@@ -308,8 +308,7 @@ def test_msgpack_schema_error_renders_undecodable_value(value, rendered):
     assert rendered in str(exc.value)
 
 
-def test_msgpack_requires_string_map_keys():
-    # {1: "value"} is legal MessagePack, but serpyco-rs' shared object model
-    # requires string keys (matching JSON and aliases/entity field names).
-    with pytest.raises(serpyco_rs.DecodeError, match='map keys must be strings'):
-        Serializer(Any, codec=MSGPACK).load(b'\x81\x01\xa5value')
+def test_msgpack_any_reads_scalar_map_keys():
+    # MessagePack keys are values: int/bool/float/None keys load as themselves (#350).
+    assert Serializer(Any, codec=MSGPACK).load(b'\x81\x01\xa5value') == {1: 'value'}
+    assert Serializer(Any, codec=MSGPACK).dump({1: 'value'}) == b'\x81\x01\xa5value'
