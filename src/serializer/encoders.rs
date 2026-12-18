@@ -1,4 +1,4 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{smallvec, SmallVec};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
@@ -105,8 +105,8 @@ pub(crate) trait Encoder: DynClone + Debug {
 
 /// Why `dump_matches` gave no answer.
 pub(crate) enum MatchStop {
-    /// The walk reached the depth limit: the union leaves this member to `dump`, after the
-    /// members that matched. Unwinds at once, so siblings above are not walked.
+    /// The walk reached the depth limit or a cycle: the union picks this member as the plain
+    /// loop would, so its `dump` raises RecursionError. Ends the whole match at once.
     DepthLimit,
     Error(SerdeError),
 }
@@ -129,33 +129,24 @@ pub(crate) type MatchResult = Result<bool, MatchStop>;
 pub(crate) struct DeepMatch {
     /// An entity must also be of its class, not only of its shape.
     pub(crate) entity_class: bool,
-    /// Results at recursive slots by (slot, value), so a recursive type walks each value once
-    /// instead of once per union member above it.
+    /// Answers at recursive slots by (slot, value), so a recursive type walks each value once
+    /// instead of once per union member above it. Only answers: a depth limit ends the match.
     results: RefCell<FxHashMap<(usize, usize), Known>>,
-    /// (slot, value) pairs being matched, with their place on the stack: a pair met again is a
-    /// cycle, which `dump` would only end at the depth limit.
-    active: RefCell<FxHashMap<(usize, usize), usize>>,
-    /// Deepest depth the current walk reached, for the headroom a result needs.
+    /// (slot, value) pairs being matched: a pair met again is a cycle, which `dump` would only
+    /// end at the depth limit.
+    active: RefCell<FxHashSet<(usize, usize)>>,
+    /// Deepest depth the current walk reached, for the headroom an answer needs.
     deepest: Cell<usize>,
-    /// Lowest stack place a cycle in the current walk went back to: a result under it depends
-    /// on what is still on the stack, so it is not kept.
-    cycle_to: Cell<usize>,
-    /// Results computed but not kept; bounds the walks of a value with many cycles.
-    unkept: Cell<u32>,
     /// Keeps the keyed values alive, so their addresses stay theirs for the whole match.
     retained: RefCell<Vec<Py<PyAny>>>,
 }
 
+/// An answer that holds from any depth with `headroom` levels left below it.
 #[derive(Clone, Copy)]
-enum Known {
-    /// Holds from any depth with `headroom` levels left below it.
-    Matched { matched: bool, headroom: usize },
-    /// Reached the depth limit from this depth, so from any deeper one too.
-    Limited(usize),
+struct Known {
+    matched: bool,
+    headroom: usize,
 }
-
-/// See `DeepMatch::unkept`.
-const MAX_UNKEPT: u32 = 1 << 14;
 
 impl DeepMatch {
     fn new(entity_class: bool) -> Self {
@@ -164,27 +155,18 @@ impl DeepMatch {
             results: RefCell::default(),
             active: RefCell::default(),
             deepest: Cell::new(0),
-            cycle_to: Cell::new(usize::MAX),
-            unkept: Cell::new(0),
             retained: RefCell::default(),
         }
     }
 
     /// `ctx.enter_depth` that records how deep the walk went.
     fn enter_depth<'c>(&self, ctx: &'c Context) -> Result<impl Sized + 'c, MatchStop> {
-        match ctx.enter_depth() {
-            Ok(guard) => {
-                self.deepest.set(self.deepest.get().max(ctx.depth()));
-                Ok(guard)
-            }
-            Err(_) => {
-                self.deepest.set(ctx.max_depth());
-                Err(MatchStop::DepthLimit)
-            }
-        }
+        let guard = ctx.enter_depth().map_err(|_| MatchStop::DepthLimit)?;
+        self.deepest.set(self.deepest.get().max(ctx.depth()));
+        Ok(guard)
     }
 
-    /// `encode` matched at recursive slot `slot`, reusing a result for the same value.
+    /// `encode` matched at recursive slot `slot`, reusing an answer for the same value.
     fn at_slot(
         &self,
         slot: usize,
@@ -194,59 +176,33 @@ impl DeepMatch {
     ) -> MatchResult {
         let pair = (slot, value.as_ptr() as usize);
         let depth = ctx.depth();
-        match self.results.borrow().get(&pair) {
-            Some(&Known::Matched { matched, headroom }) if depth + headroom <= ctx.max_depth() => {
-                self.deepest.set(self.deepest.get().max(depth + headroom));
-                return Ok(matched);
+        if let Some(known) = self.results.borrow().get(&pair) {
+            if depth + known.headroom <= ctx.max_depth() {
+                self.deepest
+                    .set(self.deepest.get().max(depth + known.headroom));
+                return Ok(known.matched);
             }
-            Some(&Known::Limited(from)) if depth >= from => {
-                self.deepest.set(ctx.max_depth());
-                return Err(MatchStop::DepthLimit);
-            }
-            _ => {}
+            // Too little depth left for this answer: walking again reaches the limit.
+            return Err(MatchStop::DepthLimit);
         }
-        let place = {
-            let mut active = self.active.borrow_mut();
-            if let Some(&place) = active.get(&pair) {
-                self.cycle_to.set(self.cycle_to.get().min(place));
-                return Err(MatchStop::DepthLimit);
-            }
-            let place = active.len();
-            active.insert(pair, place);
-            place
-        };
+        if !self.active.borrow_mut().insert(pair) {
+            return Err(MatchStop::DepthLimit);
+        }
         let outer_deepest = self.deepest.replace(depth);
-        let outer_cycle_to = self.cycle_to.replace(usize::MAX);
         let result = encode();
         self.active.borrow_mut().remove(&pair);
         let deepest = self.deepest.get();
-        let cycle_to = self.cycle_to.get();
         self.deepest.set(outer_deepest.max(deepest));
-        let open_cycle = cycle_to < place;
-        self.cycle_to
-            .set(outer_cycle_to.min(if open_cycle { cycle_to } else { usize::MAX }));
-        let known = match result {
-            Err(MatchStop::Error(_)) => return result,
-            _ if open_cycle => {
-                let unkept = self.unkept.get() + 1;
-                self.unkept.set(unkept);
-                if unkept > MAX_UNKEPT {
-                    return Err(MatchStop::Error(SerdeError::Py(
-                        pyo3::exceptions::PyRecursionError::new_err(
-                            "too many cycles in the value to pick an untagged union member",
-                        ),
-                    )));
-                }
-                return result;
-            }
-            Ok(matched) => Known::Matched {
-                matched,
-                headroom: deepest - depth,
-            },
-            Err(MatchStop::DepthLimit) => Known::Limited(depth),
-        };
-        self.retained.borrow_mut().push(value.clone().unbind());
-        self.results.borrow_mut().insert(pair, known);
+        if let Ok(matched) = result {
+            self.retained.borrow_mut().push(value.clone().unbind());
+            self.results.borrow_mut().insert(
+                pair,
+                Known {
+                    matched,
+                    headroom: deepest - depth,
+                },
+            );
+        }
         result
     }
 }
@@ -3306,22 +3262,22 @@ impl UnionEncoder {
         ctx: &Context,
         tried: &Members,
     ) -> SerdeResult<Option<usize>> {
-        let mut deep = Members::new();
         for entity_class in [true, false] {
             let m = DeepMatch::new(entity_class);
             for (i, encoder) in self.encoders.iter().enumerate() {
-                if tried.contains(&i) || deep.contains(&i) || !encoder.dump_accepts(value) {
+                if tried.contains(&i) || !encoder.dump_accepts(value) {
                     continue;
                 }
                 match encoder.dump_matches(value, ctx, &m) {
-                    Ok(true) => return Ok(Some(i)),
+                    // A member too deep to tell is picked as the plain loop would, so its dump
+                    // raises RecursionError; skipping it would cut the value short at the limit.
+                    Ok(true) | Err(MatchStop::DepthLimit) => return Ok(Some(i)),
                     Ok(false) => {}
-                    Err(MatchStop::DepthLimit) => deep.push(i),
                     Err(MatchStop::Error(e)) => return Err(e),
                 }
             }
         }
-        Ok(deep.first().copied())
+        Ok(None)
     }
 
     #[inline(never)]
@@ -3389,25 +3345,17 @@ impl Encoder for UnionEncoder {
     }
 
     fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
-        // A member that reached the depth limit makes the union's answer unknown only if no
-        // other member matches.
-        let mut unknown = false;
+        // Same order as `next_overlapping`: the first member that matches or is too deep to tell.
         for encoder in &self.encoders {
             if !encoder.dump_accepts(value) {
                 continue;
             }
             match encoder.dump_matches(value, ctx, m) {
-                Ok(true) => return Ok(true),
                 Ok(false) => {}
-                Err(MatchStop::DepthLimit) => unknown = true,
-                Err(stop) => return Err(stop),
+                result => return result,
             }
         }
-        if unknown {
-            Err(MatchStop::DepthLimit)
-        } else {
-            Ok(false)
-        }
+        Ok(false)
     }
 
     #[inline]

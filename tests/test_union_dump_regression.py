@@ -3,7 +3,7 @@ import enum
 from decimal import Decimal
 from dataclasses import dataclass
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
 from uuid import UUID
@@ -547,13 +547,6 @@ class LeafNested(TypedDict):
     child: LeafNode
 
 
-@parametrize_codec_or_dict
-def test_dump_untagged_union_tries_definite_match_before_a_member_at_the_depth_limit(codec):
-    value = {'kind': 'a', 'child': {'kind': 'b', 'child': None}}
-    s = Serializer(Union[SelfNested, LeafNested], codec=codec, max_recursion_depth=2)
-    assert as_python(codec, s.dump(value)) == value
-
-
 _shrinking: list[Any] = []
 
 
@@ -624,11 +617,10 @@ class KindB(TypedDict):
 
 
 @parametrize_codec_or_dict
-@pytest.mark.parametrize('first', [KindA, PayloadFirstA], ids=['kind-first', 'payload-first'])
-def test_dump_untagged_union_match_does_not_fail_on_a_deep_unpicked_member(codec, first):
-    # The literal rules out the first member; past the depth limit a match leaves it to dump.
+def test_dump_untagged_union_match_does_not_fail_on_a_deep_unpicked_member(codec):
+    # The literal rules out the first member before its payload reaches the depth limit.
     value = {'kind': 'b', 'payload': DeepNode(1, DeepNode(2, DeepNode(3, DeepNode(4))))}
-    s = Serializer(Union[first, KindB], codec=codec, max_recursion_depth=4)
+    s = Serializer(Union[KindA, KindB], codec=codec, max_recursion_depth=4)
     assert as_python(codec, s.dump(value)) == {'kind': 'b', 'payload': {'x': 1}}
 
 
@@ -656,14 +648,6 @@ class KeepsXA(TypedDict):
     keep: XA
 
 
-@parametrize_codec_or_dict
-def test_dump_untagged_union_nested_union_looks_past_a_member_at_the_depth_limit(codec):
-    # The nested union still matches LeafNested, so the outer union picks KeepsXY by class.
-    value = {'payload': {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 'keep': XY(4, 5)}
-    s = Serializer(Union[KeepsXY, KeepsXA], codec=codec, max_recursion_depth=3)
-    assert as_python(codec, s.dump(value)) == {**value, 'keep': {'x': 4, 'y': 5}}
-
-
 @dataclass
 class FanNode(Generic[T]):
     kids: list[Union['FanNode[int]', 'FanNode[str]']]
@@ -687,15 +671,6 @@ def test_dump_untagged_recursive_union_bounds_matches_past_the_depth_limit(codec
     with pytest.raises(RecursionError):
         Serializer(Union[FanNode[int], FanNode[str]], codec=codec, max_recursion_depth=48).dump(node)
     assert len(node.reads) < 40 * 48
-
-
-@parametrize_codec_or_dict
-def test_dump_untagged_union_keeps_nominal_pick_for_many_values_near_the_depth_limit(codec):
-    def value() -> dict[str, Any]:
-        return {'payload': {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 'keep': XY(4, 5)}
-
-    s = Serializer(Union[list[KeepsXY], list[KeepsXA]], codec=codec, max_recursion_depth=4)
-    assert [item['keep'] for item in as_python(codec, s.dump([value() for _ in range(40)]))] == [{'x': 4, 'y': 5}] * 40
 
 
 @parametrize_codec_or_dict
@@ -783,14 +758,26 @@ class HeadroomTree(HeadroomBase):
     kids: list['HeadroomTree']
 
 
+def _dump_outcome(s: Serializer[Any], value: Any) -> Any:
+    try:
+        return s.dump(value)
+    except RecursionError:
+        return RecursionError
+
+
 @parametrize_codec_or_dict
 def test_dump_untagged_union_reuses_a_match_only_with_enough_depth_left(codec):
-    # The shared leaf matched near the top must not count as a match where it sits deeper.
-    leaf = HeadroomTree(1, [])
-    shared = HeadroomTree(0, [leaf, HeadroomTree(2, [leaf])])
-    copied = HeadroomTree(0, [HeadroomTree(1, []), HeadroomTree(2, [HeadroomTree(1, [])])])
-    s = Serializer(Union[HeadroomTree, HeadroomBase], codec=codec, max_recursion_depth=5)
-    assert s.dump(shared) == s.dump(copied)
+    # The leaf matched near the top must not count as a match where it sits too deep: reused
+    # there, the last kid would demote the tree to its base instead of raising like a copy does.
+    def tree(leaf: Callable[[], HeadroomTree]) -> HeadroomTree:
+        bad = HeadroomTree.__new__(HeadroomTree)
+        bad.x, bad.kids = 'bad', []
+        return HeadroomTree(0, [leaf(), HeadroomTree(2, [HeadroomTree(3, [leaf()])]), bad])
+
+    shared = HeadroomTree(1, [])
+    s = Serializer(Union[HeadroomTree, HeadroomBase], codec=codec, max_recursion_depth=10)
+    assert _dump_outcome(s, tree(lambda: shared)) is RecursionError
+    assert _dump_outcome(s, tree(lambda: HeadroomTree(1, []))) is RecursionError
 
 
 class SelfEnd(TypedDict):
@@ -828,11 +815,45 @@ def test_dump_untagged_union_of_a_densely_cyclic_value_ends():
     for node in nodes:
         node['kids'] = nodes
     s = Serializer(Union[DenseWrap, DenseOther], max_recursion_depth=40)
-    with pytest.raises(RecursionError, match='too many cycles'):
+    with pytest.raises(RecursionError):
         s.dump({'root': nodes[0], 'stop': 's'})
 
 
 @parametrize_codec_or_dict
 def test_dump_untagged_union_of_tuples_counts_tuple_depth_on_every_path(codec):
     s = Serializer(Union[tuple[HeadroomTree], tuple[HeadroomBase]], codec=codec, max_recursion_depth=2)
-    assert as_python(codec, s.dump((HeadroomTree(1, []),))) == [{'x': 1}]
+    with pytest.raises(RecursionError):
+        s.dump((HeadroomTree(1, []),))
+
+
+def _near_limit_value() -> dict[str, Any]:
+    return {'payload': {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 'keep': XY(4, 5)}
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('root', 'value', 'depth'),
+    [
+        (Union[SelfNested, LeafNested], {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 2),
+        (Union[PayloadFirstA, KindB], {'kind': 'b', 'payload': DeepNode(1, DeepNode(2, DeepNode(3, DeepNode(4))))}, 4),
+        (Union[KeepsXY, KeepsXA], _near_limit_value(), 3),
+        (Union[list[KeepsXY], list[KeepsXA]], [_near_limit_value() for _ in range(40)], 4),
+    ],
+    ids=['first-member', 'payload-first', 'nested-union', 'many-values'],
+)
+def test_dump_untagged_union_raises_when_a_member_before_a_match_reaches_the_depth_limit(codec, root, value, depth):
+    # As the plain loop: skipping the member would cut the value short at the depth limit.
+    with pytest.raises(RecursionError):
+        Serializer(root, codec=codec, max_recursion_depth=depth).dump(value)
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('root', [Union[SelfNode, SelfEnd], SelfNode], ids=['union', 'node'])
+def test_dump_untagged_union_of_a_ring_longer_than_the_depth_limit_raises(codec, root):
+    # Each node's kids are the next node twice: cut short at the limit, the ring would unroll
+    # into a tree exponential in the depth limit.
+    nodes: list[dict[str, Any]] = [{'x': i} for i in range(12)]
+    for i, node in enumerate(nodes):
+        node['kids'] = [nodes[(i + 1) % 12]] * 2
+    with pytest.raises(RecursionError):
+        Serializer(root, codec=codec, max_recursion_depth=30).dump(nodes[0])
