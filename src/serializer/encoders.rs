@@ -1,6 +1,6 @@
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
@@ -132,19 +132,30 @@ pub(crate) struct DeepMatch {
     /// Results at recursive slots by (slot, value), so a recursive type walks each value once
     /// instead of once per union member above it.
     results: RefCell<FxHashMap<(usize, usize), Known>>,
-    /// (slot, value) pairs being matched: a pair met again is a cycle, which `dump` would only
-    /// end at the depth limit.
-    active: RefCell<FxHashSet<(usize, usize)>>,
+    /// (slot, value) pairs being matched, with their place on the stack: a pair met again is a
+    /// cycle, which `dump` would only end at the depth limit.
+    active: RefCell<FxHashMap<(usize, usize), usize>>,
+    /// Deepest depth the current walk reached, for the headroom a result needs.
+    deepest: Cell<usize>,
+    /// Lowest stack place a cycle in the current walk went back to: a result under it depends
+    /// on what is still on the stack, so it is not kept.
+    cycle_to: Cell<usize>,
+    /// Results computed but not kept; bounds the walks of a value with many cycles.
+    unkept: Cell<u32>,
     /// Keeps the keyed values alive, so their addresses stay theirs for the whole match.
     retained: RefCell<Vec<Py<PyAny>>>,
 }
 
 #[derive(Clone, Copy)]
 enum Known {
-    Matched(bool),
+    /// Holds from any depth with `headroom` levels left below it.
+    Matched { matched: bool, headroom: usize },
     /// Reached the depth limit from this depth, so from any deeper one too.
     Limited(usize),
 }
+
+/// See `DeepMatch::unkept`.
+const MAX_UNKEPT: u32 = 1 << 14;
 
 impl DeepMatch {
     fn new(entity_class: bool) -> Self {
@@ -152,11 +163,28 @@ impl DeepMatch {
             entity_class,
             results: RefCell::default(),
             active: RefCell::default(),
+            deepest: Cell::new(0),
+            cycle_to: Cell::new(usize::MAX),
+            unkept: Cell::new(0),
             retained: RefCell::default(),
         }
     }
 
-    /// `encode` matched at recursive slot `slot`, once per value and depth.
+    /// `ctx.enter_depth` that records how deep the walk went.
+    fn enter_depth<'c>(&self, ctx: &'c Context) -> Result<impl Sized + 'c, MatchStop> {
+        match ctx.enter_depth() {
+            Ok(guard) => {
+                self.deepest.set(self.deepest.get().max(ctx.depth()));
+                Ok(guard)
+            }
+            Err(_) => {
+                self.deepest.set(ctx.max_depth());
+                Err(MatchStop::DepthLimit)
+            }
+        }
+    }
+
+    /// `encode` matched at recursive slot `slot`, reusing a result for the same value.
     fn at_slot(
         &self,
         slot: usize,
@@ -167,19 +195,55 @@ impl DeepMatch {
         let pair = (slot, value.as_ptr() as usize);
         let depth = ctx.depth();
         match self.results.borrow().get(&pair) {
-            Some(Known::Matched(matched)) => return Ok(*matched),
-            Some(Known::Limited(from)) if depth >= *from => return Err(MatchStop::DepthLimit),
+            Some(&Known::Matched { matched, headroom }) if depth + headroom <= ctx.max_depth() => {
+                self.deepest.set(self.deepest.get().max(depth + headroom));
+                return Ok(matched);
+            }
+            Some(&Known::Limited(from)) if depth >= from => {
+                self.deepest.set(ctx.max_depth());
+                return Err(MatchStop::DepthLimit);
+            }
             _ => {}
         }
-        if !self.active.borrow_mut().insert(pair) {
-            return Err(MatchStop::DepthLimit);
-        }
+        let place = {
+            let mut active = self.active.borrow_mut();
+            if let Some(&place) = active.get(&pair) {
+                self.cycle_to.set(self.cycle_to.get().min(place));
+                return Err(MatchStop::DepthLimit);
+            }
+            let place = active.len();
+            active.insert(pair, place);
+            place
+        };
+        let outer_deepest = self.deepest.replace(depth);
+        let outer_cycle_to = self.cycle_to.replace(usize::MAX);
         let result = encode();
         self.active.borrow_mut().remove(&pair);
+        let deepest = self.deepest.get();
+        let cycle_to = self.cycle_to.get();
+        self.deepest.set(outer_deepest.max(deepest));
+        let open_cycle = cycle_to < place;
+        self.cycle_to
+            .set(outer_cycle_to.min(if open_cycle { cycle_to } else { usize::MAX }));
         let known = match result {
-            Ok(matched) => Known::Matched(matched),
-            Err(MatchStop::DepthLimit) => Known::Limited(depth),
             Err(MatchStop::Error(_)) => return result,
+            _ if open_cycle => {
+                let unkept = self.unkept.get() + 1;
+                self.unkept.set(unkept);
+                if unkept > MAX_UNKEPT {
+                    return Err(MatchStop::Error(SerdeError::Py(
+                        pyo3::exceptions::PyRecursionError::new_err(
+                            "too many cycles in the value to pick an untagged union member",
+                        ),
+                    )));
+                }
+                return result;
+            }
+            Ok(matched) => Known::Matched {
+                matched,
+                headroom: deepest - depth,
+            },
+            Err(MatchStop::DepthLimit) => Known::Limited(depth),
         };
         self.retained.borrow_mut().push(value.clone().unbind());
         self.results.borrow_mut().insert(pair, known);
@@ -1109,9 +1173,7 @@ impl Encoder for DictionaryEncoder {
         let Ok(dict) = value.cast::<PyDict>() else {
             return Ok(false);
         };
-        let Ok(_guard) = ctx.enter_depth() else {
-            return Err(MatchStop::DepthLimit);
-        };
+        let _guard = m.enter_depth(ctx)?;
         for (k, v) in dict.iter() {
             if !self.key_encoder.dump_matches(&k, ctx, m)?
                 || !self.value_encoder.dump_matches(&v, ctx, m)?
@@ -1491,9 +1553,7 @@ impl Encoder for ArrayEncoder {
         let Ok(list) = value.cast::<PyList>() else {
             return Ok(false);
         };
-        let Ok(_guard) = ctx.enter_depth() else {
-            return Err(MatchStop::DepthLimit);
-        };
+        let _guard = m.enter_depth(ctx)?;
         for i in 0..list.len() {
             // Bounds-checked: a property read further down may shrink the list (#345).
             let item = py_list_get_item(list, i)?;
@@ -1659,9 +1719,7 @@ impl Encoder for AnySequenceEncoder {
             return self.inner.dump_matches(value, ctx, m);
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
-            let Ok(_guard) = ctx.enter_depth() else {
-                return Err(MatchStop::DepthLimit);
-            };
+            let _guard = m.enter_depth(ctx)?;
             for item in tuple.iter() {
                 if !self.inner.encoder.dump_matches(&item, ctx, m)? {
                     return Ok(false);
@@ -2287,9 +2345,7 @@ impl Encoder for EntityEncoder {
             return Ok(false);
         }
         m.at_slot(self as *const Self as usize, value, ctx, || {
-            let Ok(_guard) = ctx.enter_depth() else {
-                return Err(MatchStop::DepthLimit);
-            };
+            let _guard = m.enter_depth(ctx)?;
             for field in &self.fields {
                 let field_val = match self.read_field(value, field) {
                     Ok(v) => v,
@@ -2506,9 +2562,7 @@ impl Encoder for TypedDictEncoder {
             return Ok(false);
         };
         m.at_slot(self as *const Self as usize, value, ctx, || {
-            let Ok(_guard) = ctx.enter_depth() else {
-                return Err(MatchStop::DepthLimit);
-            };
+            let _guard = m.enter_depth(ctx)?;
             for field in &self.fields {
                 match dict.get_item(&field.name) {
                     Ok(Some(v)) => {
@@ -3881,9 +3935,7 @@ impl Encoder for LazyEncoder {
         // Keyed by the reference cell, not by the target: the target keys its own results.
         let slot = Arc::as_ptr(&self.inner) as *const () as usize;
         m.at_slot(slot, value, ctx, || {
-            let Ok(_guard) = ctx.enter_depth() else {
-                return Err(MatchStop::DepthLimit);
-            };
+            let _guard = m.enter_depth(ctx)?;
             encoder.dump_matches(value, ctx, m)
         })
     }

@@ -679,7 +679,7 @@ class CountingFanNode(FanNode):
 
 @parametrize_codec_or_dict
 def test_dump_untagged_recursive_union_bounds_matches_past_the_depth_limit(codec):
-    # Each nested union may look past a member at the depth limit; a budget per match keeps a
+    # Each nested union may look past a member at the depth limit; remembered results keep a
     # recursive union from fanning out over every level.
     node = CountingFanNode.__new__(CountingFanNode)
     node.v, node.reads = 1.5, []
@@ -712,3 +712,93 @@ def test_dump_untagged_recursive_union_matches_a_deep_chain_in_linear_reads(code
     with pytest.raises(SchemaValidationError):
         Serializer(Union[FanNode[int], FanNode[str]], codec=codec).dump(node)
     assert len(reads) < 10 * 100
+
+
+def _fan_chain(values: list[Any]) -> tuple[Any, list[int]]:
+    reads: list[int] = []
+    node = None
+    for v in values:
+        node_ = CountingFanNode.__new__(CountingFanNode)
+        node_.v, node_.reads, node_.items = v, reads, [node] if node else []
+        node = node_
+    return node, reads
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_recursive_union_dumps_a_deep_chain_in_bounded_reads(codec):
+    # Each nested union picks over its own subtree, so a chain costs reads quadratic in its length.
+    node, reads = _fan_chain(['x'] * 80)
+    Serializer(Union[FanNode[int], FanNode[str]], codec=codec).dump(node)
+    assert len(reads) < 2 * 80 * 80
+
+
+class CycleEnd(TypedDict):
+    x: int
+
+
+class CycleNode(TypedDict):
+    kids: list['CycleNode']
+    alt: Union['CycleNode', CycleEnd, None]
+
+
+class CycleGood(TypedDict):
+    root: CycleNode
+    keep: XY
+
+
+class CycleBad(TypedDict):
+    root: CycleEnd
+    keep: XA
+
+
+def _cycle_node(*kids: Any) -> dict[str, Any]:
+    return {'kids': list(kids), 'alt': None}
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_does_not_keep_a_result_that_depends_on_an_open_cycle(codec):
+    a = _cycle_node()
+    b = _cycle_node(a)
+    b['x'] = 1
+    a['alt'] = b
+    value = {'root': {**_cycle_node(a, _cycle_node(b)), 'x': 0}, 'keep': XY(4, 5)}
+    alone = Serializer(CycleGood, codec=codec).dump(value)
+    assert Serializer(Union[CycleGood, CycleBad], codec=codec).dump(value) == alone
+
+
+@dataclass
+class HeadroomBase:
+    x: int
+
+
+@dataclass
+class HeadroomTree(HeadroomBase):
+    kids: list['HeadroomTree']
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_reuses_a_match_only_with_enough_depth_left(codec):
+    # The shared leaf matched near the top must not count as a match where it sits deeper.
+    leaf = HeadroomTree(1, [])
+    shared = HeadroomTree(0, [leaf, HeadroomTree(2, [leaf])])
+    copied = HeadroomTree(0, [HeadroomTree(1, []), HeadroomTree(2, [HeadroomTree(1, [])])])
+    s = Serializer(Union[HeadroomTree, HeadroomBase], codec=codec, max_recursion_depth=5)
+    assert s.dump(shared) == s.dump(copied)
+
+
+class DenseNode(TypedDict):
+    kids: list['DenseNode']
+    v: int
+
+
+class DenseOther(TypedDict):
+    kids: list['DenseNode']
+    v: str
+
+
+def test_dump_untagged_union_of_a_densely_cyclic_value_ends():
+    nodes = [{'kids': [], 'v': 1} for _ in range(12)]
+    for node in nodes:
+        node['kids'] = nodes
+    with pytest.raises(RecursionError):
+        Serializer(Union[DenseNode, DenseOther]).dump(nodes[0])

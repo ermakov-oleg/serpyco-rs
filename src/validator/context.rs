@@ -45,6 +45,11 @@ impl Context {
     pub fn depth(&self) -> usize {
         self.depth.get()
     }
+
+    #[inline]
+    pub fn max_depth(&self) -> usize {
+        self.max_depth
+    }
 }
 
 pub struct DepthGuard<'a> {
