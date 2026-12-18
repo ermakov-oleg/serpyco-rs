@@ -89,6 +89,14 @@ rust-lint: (_rust-fmt "fix") _rust-clippy
 
 ci-test args="tests/": (_sync-ci "dev") (_install-wheel "wheels") (_run-tests args)
 
+# A crash leaves no shrunk example, so the seed is printed first: rerun with HYPOTHESIS_SEED=<seed>.
+
+# Weekly CI: the property tests with a wide random search
+ci-property-thorough: (_sync-ci "dev")
+    {{uv}} run --no-sync maturin develop --release
+    seed="${HYPOTHESIS_SEED:-$RANDOM}"; echo "hypothesis seed: $seed"; \
+    HYPOTHESIS_PROFILE=thorough {{uv}} run --no-sync python -X faulthandler -m pytest tests/test_property.py -q --hypothesis-seed="$seed"
+
 ci-test-versions +versions:
     #!/usr/bin/env bash
     set -uo pipefail

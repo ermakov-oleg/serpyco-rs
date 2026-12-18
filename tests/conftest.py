@@ -10,7 +10,7 @@ from serpyco_rs._describe import _NAME_CACHE, _generate_name
 # never blocks an unrelated PR. `HYPOTHESIS_PROFILE=thorough` searches far wider with a random seed.
 _PROPERTY_SETTINGS = {'deadline': None, 'suppress_health_check': [HealthCheck.too_slow, HealthCheck.data_too_large]}
 settings.register_profile('ci', max_examples=30, derandomize=True, database=None, **_PROPERTY_SETTINGS)
-settings.register_profile('thorough', max_examples=5000, **_PROPERTY_SETTINGS)
+settings.register_profile('thorough', max_examples=5000, print_blob=True, **_PROPERTY_SETTINGS)
 settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'ci'))
 
 collect_ignore_glob = []
