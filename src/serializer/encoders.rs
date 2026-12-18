@@ -550,6 +550,17 @@ impl Encoder for DecimalEncoder {
         Ok(value.str()?.into_any())
     }
 
+    // `dump` stringifies anything: in a union, take only what `load` reads as a decimal (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyFloat>()
+            || value.is_instance_of::<PyInt>()
+            || value
+                .is_instance(self.decimal_cls.bind(value.py()))
+                .unwrap_or(true)
+    }
+
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let valid = if let Ok(val) = value.cast::<PyFloat>() {
@@ -2413,6 +2424,15 @@ impl Encoder for UUIDEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         Ok(value.str()?.into_any())
+    }
+
+    // `dump` stringifies anything: in a union, take only what `load` reads as a UUID (#333).
+    #[inline(always)]
+    fn dump_accepts(&self, value: &Bound<'_, PyAny>) -> bool {
+        value.is_instance_of::<PyString>()
+            || value
+                .is_instance(self.uuid_cls.bind(value.py()))
+                .unwrap_or(true)
     }
 
     #[inline]

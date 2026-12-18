@@ -1,7 +1,9 @@
 import datetime
 import enum
+from decimal import Decimal
 from dataclasses import dataclass
 from typing import Annotated, Generic, Literal, Optional, TypedDict, TypeVar, Union
+from uuid import UUID
 
 import pytest
 
@@ -215,6 +217,12 @@ UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
         pytest.param(Union[str, LabelDict], {'name': 'x'}, {'name': 'x'}, id='typed-dict'),
         pytest.param(Union[Literal['a'], Label], Label('x'), {'name': 'x'}, id='literal-first'),
         pytest.param(Union[Color, Label], Label('x'), {'name': 'x'}, id='enum-first'),
+        pytest.param(Union[Decimal, Label], Label('x'), {'name': 'x'}, id='decimal-first-takes-entity'),
+        pytest.param(Union[Decimal, Label], Decimal('1.5'), '1.5', id='decimal-first-takes-decimal'),
+        pytest.param(Union[Decimal, Label], 2, '2', id='decimal-first-takes-int'),
+        pytest.param(Union[Decimal, list[int]], [1], [1], id='decimal-first-takes-list'),
+        pytest.param(Union[UUID, Label], Label('x'), {'name': 'x'}, id='uuid-first-takes-entity'),
+        pytest.param(Union[UUID, Label], UUID(int=1), str(UUID(int=1)), id='uuid-first-takes-uuid'),
         pytest.param(Optional[Union[str, Label]], Label('x'), {'name': 'x'}, id='optional'),
         pytest.param(list[Union[str, Label]], ['a', Label('x')], ['a', {'name': 'x'}], id='in-list'),
         pytest.param(dict[str, Union[int, Label]], {'k': Label('x')}, {'k': {'name': 'x'}}, id='in-dict'),
