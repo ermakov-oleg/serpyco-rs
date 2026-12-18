@@ -687,3 +687,28 @@ def test_dump_untagged_recursive_union_bounds_matches_past_the_depth_limit(codec
     with pytest.raises(RecursionError):
         Serializer(Union[FanNode[int], FanNode[str]], codec=codec, max_recursion_depth=48).dump(node)
     assert len(node.reads) < 40 * 48
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_keeps_nominal_pick_for_many_values_near_the_depth_limit(codec):
+    def value() -> dict[str, Any]:
+        return {'payload': {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 'keep': XY(4, 5)}
+
+    s = Serializer(Union[list[KeepsXY], list[KeepsXA]], codec=codec, max_recursion_depth=4)
+    assert [item['keep'] for item in as_python(codec, s.dump([value() for _ in range(40)]))] == [{'x': 4, 'y': 5}] * 40
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_recursive_union_matches_a_deep_chain_in_linear_reads(codec):
+    # Each member is decided last (`v` after `kids`), so without remembered results every
+    # member above would walk the chain again. The top value matches neither member, so this
+    # counts one pick.
+    reads: list[int] = []
+    node = None
+    for v in ['x'] * 99 + [1.5]:
+        node_ = CountingFanNode.__new__(CountingFanNode)
+        node_.v, node_.reads, node_.items = v, reads, [node] if node else []
+        node = node_
+    with pytest.raises(SchemaValidationError):
+        Serializer(Union[FanNode[int], FanNode[str]], codec=codec).dump(node)
+    assert len(reads) < 10 * 100

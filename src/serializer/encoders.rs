@@ -1,5 +1,6 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::{smallvec, SmallVec};
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
@@ -90,14 +91,9 @@ pub(crate) trait Encoder: DynClone + Debug {
     }
 
     /// Whether `dump` takes `value` all the way down, not only its outer type: an untagged
-    /// union whose members take the same outer type picks by it (#332). With `entity_class`,
-    /// an entity must also be of its class. Never stricter than `dump`; runs no callbacks.
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult;
+    /// union whose members take the same outer type picks by it (#332). Never stricter than
+    /// `dump`; runs no callbacks.
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult;
 
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         None
@@ -129,6 +125,68 @@ impl From<PyErr> for MatchStop {
 
 pub(crate) type MatchResult = Result<bool, MatchStop>;
 
+/// One union's deep match of one value.
+pub(crate) struct DeepMatch {
+    /// An entity must also be of its class, not only of its shape.
+    pub(crate) entity_class: bool,
+    /// Results at recursive slots by (slot, value), so a recursive type walks each value once
+    /// instead of once per union member above it.
+    results: RefCell<FxHashMap<(usize, usize), Known>>,
+    /// (slot, value) pairs being matched: a pair met again is a cycle, which `dump` would only
+    /// end at the depth limit.
+    active: RefCell<FxHashSet<(usize, usize)>>,
+    /// Keeps the keyed values alive, so their addresses stay theirs for the whole match.
+    retained: RefCell<Vec<Py<PyAny>>>,
+}
+
+#[derive(Clone, Copy)]
+enum Known {
+    Matched(bool),
+    /// Reached the depth limit from this depth, so from any deeper one too.
+    Limited(usize),
+}
+
+impl DeepMatch {
+    fn new(entity_class: bool) -> Self {
+        DeepMatch {
+            entity_class,
+            results: RefCell::default(),
+            active: RefCell::default(),
+            retained: RefCell::default(),
+        }
+    }
+
+    /// `encode` matched at recursive slot `slot`, once per value and depth.
+    fn at_slot(
+        &self,
+        slot: usize,
+        value: &Bound<'_, PyAny>,
+        ctx: &Context,
+        encode: impl FnOnce() -> MatchResult,
+    ) -> MatchResult {
+        let pair = (slot, value.as_ptr() as usize);
+        let depth = ctx.depth();
+        match self.results.borrow().get(&pair) {
+            Some(Known::Matched(matched)) => return Ok(*matched),
+            Some(Known::Limited(from)) if depth >= *from => return Err(MatchStop::DepthLimit),
+            _ => {}
+        }
+        if !self.active.borrow_mut().insert(pair) {
+            return Err(MatchStop::DepthLimit);
+        }
+        let result = encode();
+        self.active.borrow_mut().remove(&pair);
+        let known = match result {
+            Ok(matched) => Known::Matched(matched),
+            Err(MatchStop::DepthLimit) => Known::Limited(depth),
+            Err(MatchStop::Error(_)) => return result,
+        };
+        self.retained.borrow_mut().push(value.clone().unbind());
+        self.results.borrow_mut().insert(pair, known);
+        result
+    }
+}
+
 /// `dump_matches` of an encoder whose union guard is its whole check on dump.
 macro_rules! dump_matches_by_guard {
     () => {
@@ -137,7 +195,7 @@ macro_rules! dump_matches_by_guard {
             &self,
             value: &Bound<'_, PyAny>,
             _ctx: &Context,
-            _entity_class: bool,
+            _m: &DeepMatch,
         ) -> MatchResult {
             Ok(self.dump_accepts(value))
         }
@@ -178,13 +236,8 @@ impl<E> Checked<E> {
 }
 
 impl<E: Encoder + Clone> Encoder for Checked<E> {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        self.inner.dump_matches(value, ctx, entity_class)
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        self.inner.dump_matches(value, ctx, m)
     }
 
     #[inline]
@@ -1052,12 +1105,7 @@ fn ambiguous_json_key_err() -> SerdeError {
 }
 
 impl Encoder for DictionaryEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         let Ok(dict) = value.cast::<PyDict>() else {
             return Ok(false);
         };
@@ -1065,8 +1113,8 @@ impl Encoder for DictionaryEncoder {
             return Err(MatchStop::DepthLimit);
         };
         for (k, v) in dict.iter() {
-            if !self.key_encoder.dump_matches(&k, ctx, entity_class)?
-                || !self.value_encoder.dump_matches(&v, ctx, entity_class)?
+            if !self.key_encoder.dump_matches(&k, ctx, m)?
+                || !self.value_encoder.dump_matches(&v, ctx, m)?
             {
                 return Ok(false);
             }
@@ -1439,12 +1487,7 @@ pub struct ArrayEncoder {
 }
 
 impl Encoder for ArrayEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         let Ok(list) = value.cast::<PyList>() else {
             return Ok(false);
         };
@@ -1454,7 +1497,7 @@ impl Encoder for ArrayEncoder {
         for i in 0..list.len() {
             // Bounds-checked: a property read further down may shrink the list (#345).
             let item = py_list_get_item(list, i)?;
-            if !self.encoder.dump_matches(&item, ctx, entity_class)? {
+            if !self.encoder.dump_matches(&item, ctx, m)? {
                 return Ok(false);
             }
         }
@@ -1611,28 +1654,23 @@ fn copy_sequence_to_list<'py>(value: &Bound<'py, PyAny>) -> Option<PyResult<Boun
 }
 
 impl Encoder for AnySequenceEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         if value.is_instance_of::<PyList>() {
-            return self.inner.dump_matches(value, ctx, entity_class);
+            return self.inner.dump_matches(value, ctx, m);
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
             let Ok(_guard) = ctx.enter_depth() else {
                 return Err(MatchStop::DepthLimit);
             };
             for item in tuple.iter() {
-                if !self.inner.encoder.dump_matches(&item, ctx, entity_class)? {
+                if !self.inner.encoder.dump_matches(&item, ctx, m)? {
                     return Ok(false);
                 }
             }
             return Ok(true);
         }
         match Self::to_list(value) {
-            Ok(list) => self.inner.dump_matches(list.as_any(), ctx, entity_class),
+            Ok(list) => self.inner.dump_matches(list.as_any(), ctx, m),
             Err(SerdeError::Schema(_)) => Ok(false),
             Err(e) => Err(e.into()),
         }
@@ -1741,17 +1779,12 @@ impl AnyMappingEncoder {
 }
 
 impl Encoder for AnyMappingEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         if value.is_instance_of::<PyDict>() {
-            return self.inner.dump_matches(value, ctx, entity_class);
+            return self.inner.dump_matches(value, ctx, m);
         }
         match Self::to_dict(value) {
-            Ok(dict) => self.inner.dump_matches(dict.as_any(), ctx, entity_class),
+            Ok(dict) => self.inner.dump_matches(dict.as_any(), ctx, m),
             Err(SerdeError::Schema(_)) => Ok(false),
             Err(e) => Err(e.into()),
         }
@@ -2249,29 +2282,26 @@ impl EntityEncoder {
 }
 
 impl Encoder for EntityEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        if entity_class && !self.dump_accepts(value) {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        if m.entity_class && !self.dump_accepts(value) {
             return Ok(false);
         }
-        let Ok(_guard) = ctx.enter_depth() else {
-            return Err(MatchStop::DepthLimit);
-        };
-        for field in &self.fields {
-            let field_val = match self.read_field(value, field) {
-                Ok(v) => v,
-                Err(SerdeError::Schema(_)) => return Ok(false),
-                Err(e) => return Err(e.into()),
+        m.at_slot(self as *const Self as usize, value, ctx, || {
+            let Ok(_guard) = ctx.enter_depth() else {
+                return Err(MatchStop::DepthLimit);
             };
-            if !field.encoder.dump_matches(&field_val, ctx, entity_class)? {
-                return Ok(false);
+            for field in &self.fields {
+                let field_val = match self.read_field(value, field) {
+                    Ok(v) => v,
+                    Err(SerdeError::Schema(_)) => return Ok(false),
+                    Err(e) => return Err(e.into()),
+                };
+                if !field.encoder.dump_matches(&field_val, ctx, m)? {
+                    return Ok(false);
+                }
             }
-        }
-        Ok(true)
+            Ok(true)
+        })
     }
 
     #[inline]
@@ -2471,30 +2501,27 @@ fn missing_dict_key_err(py: Python<'_>, field: &Field) -> SerdeError {
 }
 
 impl Encoder for TypedDictEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         let Ok(dict) = value.cast::<PyDict>() else {
             return Ok(false);
         };
-        let Ok(_guard) = ctx.enter_depth() else {
-            return Err(MatchStop::DepthLimit);
-        };
-        for field in &self.fields {
-            match dict.get_item(&field.name) {
-                Ok(Some(v)) => {
-                    if !field.encoder.dump_matches(&v, ctx, entity_class)? {
-                        return Ok(false);
+        m.at_slot(self as *const Self as usize, value, ctx, || {
+            let Ok(_guard) = ctx.enter_depth() else {
+                return Err(MatchStop::DepthLimit);
+            };
+            for field in &self.fields {
+                match dict.get_item(&field.name) {
+                    Ok(Some(v)) => {
+                        if !field.encoder.dump_matches(&v, ctx, m)? {
+                            return Ok(false);
+                        }
                     }
+                    _ if field.required => return Ok(false),
+                    _ => {}
                 }
-                _ if field.required => return Ok(false),
-                _ => {}
             }
-        }
-        Ok(true)
+            Ok(true)
+        })
     }
 
     #[inline]
@@ -2739,7 +2766,7 @@ impl Encoder for EnumEncoder {
         &self,
         value: &Bound<'_, PyAny>,
         _ctx: &Context,
-        _entity_class: bool,
+        _m: &DeepMatch,
     ) -> MatchResult {
         Ok(self.dump_map.contains_key(&(value.as_ptr() as usize)))
     }
@@ -2818,7 +2845,7 @@ impl Encoder for LiteralEncoder {
         &self,
         value: &Bound<'_, PyAny>,
         _ctx: &Context,
-        _entity_class: bool,
+        _m: &DeepMatch,
     ) -> MatchResult {
         Ok(matches!(
             self.dump_map.bind(value.py()).get_item(value),
@@ -2889,13 +2916,8 @@ pub struct OptionalEncoder {
 }
 
 impl Encoder for OptionalEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        Ok(value.is_none() || self.encoder.dump_matches(value, ctx, entity_class)?)
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        Ok(value.is_none() || self.encoder.dump_matches(value, ctx, m)?)
     }
 
     #[inline]
@@ -2967,12 +2989,7 @@ pub struct TupleEncoder {
 }
 
 impl Encoder for TupleEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         let Ok(seq) = value.cast::<PySequence>() else {
             return Ok(false);
         };
@@ -2980,7 +2997,7 @@ impl Encoder for TupleEncoder {
             return Ok(false);
         }
         for (index, encoder) in self.encoders.iter().enumerate() {
-            if !encoder.dump_matches(&seq.get_item(index)?, ctx, entity_class)? {
+            if !encoder.dump_matches(&seq.get_item(index)?, ctx, m)? {
                 return Ok(false);
             }
         }
@@ -3133,13 +3150,8 @@ impl VarTupleEncoder {
 }
 
 impl Encoder for VarTupleEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        self.inner.dump_matches(value, ctx, entity_class)
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        self.inner.dump_matches(value, ctx, m)
     }
 
     #[inline]
@@ -3239,13 +3251,13 @@ impl UnionEncoder {
         tried: &Members,
     ) -> SerdeResult<Option<usize>> {
         let mut deep = Members::new();
-        ctx.reset_match_retries();
         for entity_class in [true, false] {
+            let m = DeepMatch::new(entity_class);
             for (i, encoder) in self.encoders.iter().enumerate() {
                 if tried.contains(&i) || deep.contains(&i) || !encoder.dump_accepts(value) {
                     continue;
                 }
-                match encoder.dump_matches(value, ctx, entity_class) {
+                match encoder.dump_matches(value, ctx, &m) {
                     Ok(true) => return Ok(Some(i)),
                     Ok(false) => {}
                     Err(MatchStop::DepthLimit) => deep.push(i),
@@ -3318,23 +3330,18 @@ impl Encoder for UnionEncoder {
         Err(invalid_type_dump_err(Arc::clone(&self.repr), value))
     }
 
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         // A member that reached the depth limit makes the union's answer unknown only if no
-        // other member matches; looking past it is bounded per deep match.
+        // other member matches.
         let mut unknown = false;
         for encoder in &self.encoders {
             if !encoder.dump_accepts(value) {
                 continue;
             }
-            match encoder.dump_matches(value, ctx, entity_class) {
+            match encoder.dump_matches(value, ctx, m) {
                 Ok(true) => return Ok(true),
                 Ok(false) => {}
-                Err(MatchStop::DepthLimit) if ctx.take_match_retry() => unknown = true,
+                Err(MatchStop::DepthLimit) => unknown = true,
                 Err(stop) => return Err(stop),
             }
         }
@@ -3546,14 +3553,9 @@ impl DiscriminatedUnionEncoder {
 }
 
 impl Encoder for DiscriminatedUnionEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         match self.dump_variant(value) {
-            Ok(variant) => variant.dump_matches(value, ctx, entity_class),
+            Ok(variant) => variant.dump_matches(value, ctx, m),
             Err(SerdeError::Schema(_)) => Ok(false),
             Err(e) => Err(e.into()),
         }
@@ -3869,22 +3871,21 @@ pub struct LazyEncoder {
 }
 
 impl Encoder for LazyEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        let Ok(_guard) = ctx.enter_depth() else {
-            return Err(MatchStop::DepthLimit);
-        };
-        match self.inner.get() {
-            Some(encoder) => encoder.dump_matches(value, ctx, entity_class),
-            None => Err(SerdeError::Py(PyRuntimeError::new_err(
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        let Some(encoder) = self.inner.get() else {
+            return Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
             ))
-            .into()),
-        }
+            .into());
+        };
+        // Keyed by the reference cell, not by the target: the target keys its own results.
+        let slot = Arc::as_ptr(&self.inner) as *const () as usize;
+        m.at_slot(slot, value, ctx, || {
+            let Ok(_guard) = ctx.enter_depth() else {
+                return Err(MatchStop::DepthLimit);
+            };
+            encoder.dump_matches(value, ctx, m)
+        })
     }
 
     #[inline]
@@ -3957,15 +3958,10 @@ pub struct CustomEncoder {
 }
 
 impl Encoder for CustomEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
         match self.dump {
             Some(_) => Ok(true),
-            None => self.inner.dump_matches(value, ctx, entity_class),
+            None => self.inner.dump_matches(value, ctx, m),
         }
     }
 
@@ -4052,13 +4048,8 @@ impl PostLoadEncoder {
 }
 
 impl Encoder for PostLoadEncoder {
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        self.inner.dump_matches(value, ctx, entity_class)
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        self.inner.dump_matches(value, ctx, m)
     }
 
     #[inline]

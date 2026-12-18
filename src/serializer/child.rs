@@ -6,7 +6,7 @@ use crate::serde_error::SerdeResult;
 use crate::validator::Context;
 
 use super::encoders::{
-    BooleanEncoder, ContainerEncoder, Encoder, FloatEncoder, IntEncoder, MatchResult,
+    BooleanEncoder, ContainerEncoder, DeepMatch, Encoder, FloatEncoder, IntEncoder, MatchResult,
     StringEncoder, TEncoder,
 };
 
@@ -130,13 +130,8 @@ impl Encoder for Child {
     }
 
     #[inline]
-    fn dump_matches(
-        &self,
-        value: &Bound<'_, PyAny>,
-        ctx: &Context,
-        entity_class: bool,
-    ) -> MatchResult {
-        with_child!(self, e => e.dump_matches(value, ctx, entity_class))
+    fn dump_matches(&self, value: &Bound<'_, PyAny>, ctx: &Context, m: &DeepMatch) -> MatchResult {
+        with_child!(self, e => e.dump_matches(value, ctx, m))
     }
 
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
