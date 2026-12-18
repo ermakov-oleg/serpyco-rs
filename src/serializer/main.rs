@@ -418,7 +418,7 @@ pub fn get_encoder(
             let mut may_overlap = false;
             for (i, a) in shapes.iter().enumerate() {
                 for b in &shapes[i + 1..] {
-                    may_overlap |= shapes_may_overlap(a.as_ref(), b.as_ref())?;
+                    may_overlap |= shapes_may_overlap(a.as_ref(), b.as_ref());
                 }
             }
 
@@ -672,13 +672,14 @@ fn is_scalar_type(t: &Type) -> bool {
 
 /// Two entity members of unrelated classes take no value in common, so a union of them needs
 /// no deep match. An instance of a class deriving from both still goes to the first (#332).
-fn shapes_may_overlap(
-    a: Option<&Bound<'_, PyType>>,
-    b: Option<&Bound<'_, PyType>>,
-) -> PyResult<bool> {
+fn shapes_may_overlap(a: Option<&Bound<'_, PyType>>, b: Option<&Bound<'_, PyType>>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => Ok(a.is_subclass(b)? || b.is_subclass(a)?),
-        _ => Ok(true),
+        // `PyType_IsSubtype` reads the MRO; `issubclass` could run a metaclass hook.
+        (Some(a), Some(b)) => unsafe {
+            pyo3::ffi::PyType_IsSubtype(a.as_type_ptr(), b.as_type_ptr()) != 0
+                || pyo3::ffi::PyType_IsSubtype(b.as_type_ptr(), a.as_type_ptr()) != 0
+        },
+        _ => true,
     }
 }
 

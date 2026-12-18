@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
-from serpyco_rs.metadata import MinLength, deserialize_with, post_load, serialize_with
+from serpyco_rs.metadata import Discriminator, MinLength, deserialize_with, post_load, serialize_with
 from serpyco_rs._impl import ErrorItem
 
 from tests._codecs import as_python, parametrize_codec_or_dict
@@ -427,6 +427,21 @@ def _same(value: Any) -> Any:
     return value
 
 
+@dataclass
+class Box(Generic[T]):
+    kind: Literal['box']
+    v: T
+
+
+@dataclass
+class Other:
+    kind: Literal['other']
+
+
+def _tagged(t: Any) -> Any:
+    return Annotated[Union[Box[t], Other], Discriminator('kind')]
+
+
 # A layer between the union and the leaf that tells its members apart, as (annotation, value, dumped).
 _LAYERS = {
     'list': (lambda t: list[t], lambda v: [v], lambda e: [e]),
@@ -444,6 +459,11 @@ _LAYERS = {
     'post-load': (lambda t: list[Annotated[t, post_load(_same)]], lambda v: [v], lambda e: [e]),
     'deserialize-only': (lambda t: list[Annotated[t, deserialize_with(_same)]], lambda v: [v], lambda e: [e]),
     'generic': (lambda t: Generic1[t], lambda v: Generic1(v), lambda e: {'v': e}),
+    'discriminated': (
+        lambda t: list[_tagged(t)],
+        lambda v: [Box('box', v)],
+        lambda e: [{'kind': 'box', 'v': e}],
+    ),
     'recursive': (
         lambda t: GTree[Optional[t]],
         lambda v: GTree(None, [GTree(v, [])]),
@@ -512,3 +532,63 @@ def test_dump_untagged_union_does_not_retry_a_member_whose_callback_failed():
     s = Serializer(Union[list[Annotated[str, serialize_with(upper)]], list[str], list[Label]])
     assert s.dump([Label('x')]) == [{'name': 'x'}]
     assert calls == [Label('x')]
+
+
+@dataclass
+class BoxLike:
+    kind: str
+    v: int
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_takes_duck_typed_variant_of_a_discriminated_union(codec):
+    s = Serializer(Union[list[_tagged(int)], list[int]], codec=codec)
+    assert as_python(codec, s.dump([BoxLike('box', 4)])) == [{'kind': 'box', 'v': 4}]
+
+
+@dataclass
+class DeepBase:
+    x: int
+
+
+@dataclass
+class DeepNode(DeepBase):
+    child: Optional['DeepNode'] = None
+
+
+class KindA(TypedDict):
+    kind: Literal['a']
+    payload: DeepNode
+
+
+class PayloadFirstA(TypedDict):
+    payload: DeepNode
+    kind: Literal['a']
+
+
+class KindB(TypedDict):
+    kind: Literal['b']
+    payload: DeepBase
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('first', [KindA, PayloadFirstA], ids=['kind-first', 'payload-first'])
+def test_dump_untagged_union_match_does_not_fail_on_a_deep_unpicked_member(codec, first):
+    # The literal rules out the first member; past the depth limit a match leaves it to dump.
+    value = {'kind': 'b', 'payload': DeepNode(1, DeepNode(2, DeepNode(3, DeepNode(4))))}
+    s = Serializer(Union[first, KindB], codec=codec, max_recursion_depth=4)
+    assert as_python(codec, s.dump(value)) == {'kind': 'b', 'payload': {'x': 1}}
+
+
+class RaisingSubclassCheck(type):
+    def __subclasscheck__(cls, subclass: type) -> bool:
+        raise RuntimeError('no')
+
+
+@dataclass
+class WithHookedMeta(metaclass=RaisingSubclassCheck):
+    x: int
+
+
+def test_union_of_entities_does_not_run_metaclass_subclass_hook():
+    assert Serializer(Union[WithHookedMeta, XA]).dump(XA(1)) == {'x': 1}

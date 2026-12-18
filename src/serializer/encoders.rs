@@ -91,7 +91,8 @@ pub(crate) trait Encoder: DynClone + Debug {
 
     /// Whether `dump` takes `value` all the way down, not only its outer type: an untagged
     /// union whose members take the same outer type picks by it (#332). With `entity_class`,
-    /// an entity must also be of its class. Never stricter than `dump`; runs no callbacks.
+    /// an entity must also be of its class. Never stricter than `dump`; runs no callbacks. Past
+    /// the depth limit it cannot tell, so it answers `true` and leaves the value to `dump`.
     fn dump_matches(
         &self,
         value: &Bound<'_, PyAny>,
@@ -1039,7 +1040,9 @@ impl Encoder for DictionaryEncoder {
         let Ok(dict) = value.cast::<PyDict>() else {
             return Ok(false);
         };
-        let _guard = ctx.enter_depth()?;
+        let Ok(_guard) = ctx.enter_depth() else {
+            return Ok(true);
+        };
         for (k, v) in dict.iter() {
             if !self.key_encoder.dump_matches(&k, ctx, entity_class)?
                 || !self.value_encoder.dump_matches(&v, ctx, entity_class)?
@@ -1424,7 +1427,9 @@ impl Encoder for ArrayEncoder {
         let Ok(list) = value.cast::<PyList>() else {
             return Ok(false);
         };
-        let _guard = ctx.enter_depth()?;
+        let Ok(_guard) = ctx.enter_depth() else {
+            return Ok(true);
+        };
         for i in 0..list.len() {
             // Bounds-checked: a property read further down may shrink the list (#345).
             let item = py_list_get_item(list, i)?;
@@ -1595,7 +1600,9 @@ impl Encoder for AnySequenceEncoder {
             return self.inner.dump_matches(value, ctx, entity_class);
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
-            let _guard = ctx.enter_depth()?;
+            let Ok(_guard) = ctx.enter_depth() else {
+                return Ok(true);
+            };
             for item in tuple.iter() {
                 if !self.inner.encoder.dump_matches(&item, ctx, entity_class)? {
                     return Ok(false);
@@ -2230,7 +2237,9 @@ impl Encoder for EntityEncoder {
         if entity_class && !self.dump_accepts(value) {
             return Ok(false);
         }
-        let _guard = ctx.enter_depth()?;
+        let Ok(_guard) = ctx.enter_depth() else {
+            return Ok(true);
+        };
         for field in &self.fields {
             let field_val = match self.read_field(value, field) {
                 Ok(v) => v,
@@ -2450,7 +2459,9 @@ impl Encoder for TypedDictEncoder {
         let Ok(dict) = value.cast::<PyDict>() else {
             return Ok(false);
         };
-        let _guard = ctx.enter_depth()?;
+        let Ok(_guard) = ctx.enter_depth() else {
+            return Ok(true);
+        };
         for field in &self.fields {
             match dict.get_item(&field.name) {
                 Ok(Some(v)) => {
@@ -2701,7 +2712,16 @@ pub struct EnumEncoder {
 }
 
 impl Encoder for EnumEncoder {
-    dump_matches_by_guard!();
+    // `dump` takes members only.
+    #[inline]
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _entity_class: bool,
+    ) -> SerdeResult<bool> {
+        Ok(self.dump_map.contains_key(&(value.as_ptr() as usize)))
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -2771,7 +2791,19 @@ pub struct LiteralEncoder {
 }
 
 impl Encoder for LiteralEncoder {
-    dump_matches_by_guard!();
+    // `dump` takes members only.
+    #[inline]
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        _ctx: &Context,
+        _entity_class: bool,
+    ) -> SerdeResult<bool> {
+        Ok(matches!(
+            self.dump_map.bind(value.py()).get_item(value),
+            Ok(Some(_))
+        ))
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -3471,7 +3503,18 @@ impl DiscriminatedUnionEncoder {
 }
 
 impl Encoder for DiscriminatedUnionEncoder {
-    dump_matches_by_guard!();
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        ctx: &Context,
+        entity_class: bool,
+    ) -> SerdeResult<bool> {
+        match self.dump_variant(value) {
+            Ok(variant) => variant.dump_matches(value, ctx, entity_class),
+            Err(SerdeError::Schema(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
 
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -3789,7 +3832,9 @@ impl Encoder for LazyEncoder {
         ctx: &Context,
         entity_class: bool,
     ) -> SerdeResult<bool> {
-        let _guard = ctx.enter_depth()?;
+        let Ok(_guard) = ctx.enter_depth() else {
+            return Ok(true);
+        };
         match self.inner.get() {
             Some(encoder) => encoder.dump_matches(value, ctx, entity_class),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
