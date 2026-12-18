@@ -4,7 +4,7 @@ use pyo3::IntoPyObjectExt;
 
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::{Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
-use crate::python::{create_py_dict_known_size, create_py_string};
+use crate::python::{create_py_dict_known_size, create_py_string, py_list_get_item};
 use std::sync::Arc;
 
 use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
@@ -186,8 +186,12 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(list) = value.cast::<PyList>() {
-        writer.begin_array(Len::Exact(list.len()));
-        for item in list.iter() {
+        // By index against one size: the iterator would stop early on a shrunk list and
+        // leave the header's count unmet (#345).
+        let size = list.len();
+        writer.begin_array(Len::Exact(size));
+        for index in 0..size {
+            let item = py_list_get_item(list, index)?;
             write_any(&item, writer, ctx)?;
             writer.item_end();
         }
@@ -204,8 +208,9 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(dict) = value.cast::<PyDict>() {
-        writer.begin_map(Len::Exact(dict.len()));
-        for (k, v) in dict.iter() {
+        let entries = dict.iter();
+        writer.begin_map(Len::Exact(entries.len()));
+        for (k, v) in entries {
             match k.cast::<PyString>() {
                 Ok(s) => writer.map_key(s.to_str()?),
                 Err(_) => writer.map_key(k.str()?.to_str()?),
