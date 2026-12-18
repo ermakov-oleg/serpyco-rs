@@ -1,6 +1,7 @@
 """A list resized while it is being dumped or loaded: an error or a consistent result, never a read past its end (#345)."""
 
 import threading
+from collections.abc import Sequence
 from typing import Annotated, Any, Optional
 
 import pytest
@@ -23,9 +24,12 @@ def clearing(items: list[int]) -> CustomEncoder[int, int]:
 
 
 @parametrize_codec_or_dict
-def test_dump_of_list_shrunk_by_item_callback(codec):
+@pytest.mark.parametrize('container', [list, Sequence, 'var_tuple'])
+def test_dump_of_list_shrunk_by_item_callback(codec, container):
     items = [1, 2, 3, 4]
-    serializer = make(list[Annotated[int, clearing(items)]], codec)
+    item = Annotated[int, clearing(items)]
+    t = tuple[item, ...] if container == 'var_tuple' else container[item]  # type: ignore[index]
+    serializer = make(t, codec)
     with pytest.raises(RuntimeError, match='list changed size'):
         serializer.dump(items)
 
