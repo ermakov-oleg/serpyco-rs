@@ -213,6 +213,7 @@ pub struct ArrayTypeInfo {
     pub min_length: Option<usize>,
     pub max_length: Option<usize>,
     pub dump_any_sequence: bool,
+    pub load_as_tuple: bool,
 }
 
 impl ArrayTypeInfo {
@@ -222,6 +223,7 @@ impl ArrayTypeInfo {
             min_length: type_info.getattr("min_length")?.extract()?,
             max_length: type_info.getattr("max_length")?.extract()?,
             dump_any_sequence: type_info.getattr("dump_any_sequence")?.extract()?,
+            load_as_tuple: type_info.getattr("load_as_tuple")?.extract()?,
         })
     }
 }

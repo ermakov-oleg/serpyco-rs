@@ -538,12 +538,21 @@ def test_describe__tuple__parsed():
     )
 
 
-@pytest.mark.parametrize('t', [tuple, tuple[int, ...]])
-def test_describe__invalid_tuple__error(t):
+def test_describe__invalid_tuple__error():
     with pytest.raises(RuntimeError) as exc_info:
-        describe_type(t)
+        describe_type(tuple)
 
     assert exc_info.match('Variable length tuples are not supported')
+
+
+def test_describe__homogeneous_tuple__array():
+    assert describe_type(tuple[int, ...]) == ArrayType(
+        item_type=IntegerType(custom_encoder=None),
+        ref_name='tuple[int, ...]',
+        dump_any_sequence=True,
+        load_as_tuple=True,
+        custom_encoder=None,
+    )
 
 
 def test_describe__dataclass_field_format__parsed():

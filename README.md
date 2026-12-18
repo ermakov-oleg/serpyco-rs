@@ -124,7 +124,7 @@ There is support for generic types from the standard typing module:
 * TypedDict
 * Mapping (dump accepts any mapping, e.g. `MappingProxyType`; load returns `dict`)
 * Sequence (dump accepts any sequence except `str`/`bytes`, e.g. `tuple`; load returns `list`)
-* Tuple (fixed size)
+* Tuple (fixed size `tuple[int, str]` and homogeneous `tuple[int, ...]`)
 * Literal[str, int, Enum.variant, ...]
 * Unions / Tagged unions
 * typing.NewType
