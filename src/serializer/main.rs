@@ -400,19 +400,32 @@ pub fn get_encoder(
             let item_types = type_info.item_types.bind(py).cast::<PyList>()?;
 
             let mut encoders = vec![];
-            let mut non_scalar = 0;
+            // Outer shape of each non-scalar member: its class for an entity, `None` for others.
+            let mut shapes: Vec<Option<Bound<'_, PyType>>> = vec![];
 
             for value in item_types.iter() {
                 let item_type = get_object_type(&value)?;
-                non_scalar += usize::from(!is_scalar_type(&item_type));
+                if !is_scalar_type(&item_type) {
+                    shapes.push(match &item_type {
+                        Type::Entity(info, ..) => Some(info.cls.bind(py).clone()),
+                        _ => None,
+                    });
+                }
                 let encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
                 encoders.push(encoder);
+            }
+
+            let mut may_overlap = false;
+            for (i, a) in shapes.iter().enumerate() {
+                for b in &shapes[i + 1..] {
+                    may_overlap |= shapes_may_overlap(a.as_ref(), b.as_ref())?;
+                }
             }
 
             let encoder = UnionEncoder {
                 encoders,
                 repr: type_info.repr.as_str().into(),
-                may_overlap: non_scalar > 1,
+                may_overlap,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -635,8 +648,8 @@ fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
     })
 }
 
-/// A leaf whose dump guard is its whole check, so a strict union dump cannot tell such
-/// members apart any better than the guard does (#332).
+/// A leaf whose dump guard is its whole check, so a deep match cannot tell such members
+/// apart any better than the guard does (#332).
 fn is_scalar_type(t: &Type) -> bool {
     matches!(
         t,
@@ -655,6 +668,18 @@ fn is_scalar_type(t: &Type) -> bool {
             | Type::Enum(..)
             | Type::Literal(..)
     )
+}
+
+/// Two entity members of unrelated classes take no value in common, so a union of them needs
+/// no deep match. An instance of a class deriving from both still goes to the first (#332).
+fn shapes_may_overlap(
+    a: Option<&Bound<'_, PyType>>,
+    b: Option<&Bound<'_, PyType>>,
+) -> PyResult<bool> {
+    match (a, b) {
+        (Some(a), Some(b)) => Ok(a.is_subclass(b)? || b.is_subclass(a)?),
+        _ => Ok(true),
+    }
 }
 
 fn wrap_with_custom_encoder(

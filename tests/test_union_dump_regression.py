@@ -473,3 +473,42 @@ def test_dump_untagged_union_picks_member_by_a_leaf_behind_each_layer(codec, lay
 def test_dump_untagged_union_picks_typed_dict_by_entity_value(codec):
     s = Serializer(Union[XADict, XYDict], codec=codec)
     assert as_python(codec, s.dump({'v': XY(4, 5)})) == {'v': {'x': 4, 'y': 5}}
+
+
+def test_dump_untagged_union_ends_cyclic_value_in_recursion_error():
+    tree = GTree(None, [])
+    tree.kids.append(tree)
+    with pytest.raises(RecursionError):
+        Serializer(Union[GTree[Optional[int]], GTree[Optional[Label]]]).dump(tree)
+
+
+_shrinking: list[Any] = []
+
+
+class Shrinker:
+    @property
+    def x(self) -> int:
+        _shrinking.clear()
+        return 1
+
+    y = 2
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_match_of_a_list_a_property_shrinks_raises(codec):
+    # Duck-typed items are matched by reading their attributes, which may run user code (#345).
+    _shrinking[:] = [Shrinker(), Shrinker()]
+    with pytest.raises(RuntimeError, match='changed size'):
+        Serializer(Union[list[XA], list[XY]], codec=codec).dump(_shrinking)
+
+
+def test_dump_untagged_union_does_not_retry_a_member_whose_callback_failed():
+    calls = []
+
+    def upper(value):
+        calls.append(value)
+        return value.upper()
+
+    s = Serializer(Union[list[Annotated[str, serialize_with(upper)]], list[str], list[Label]])
+    assert s.dump([Label('x')]) == [{'name': 'x'}]
+    assert calls == [Label('x')]

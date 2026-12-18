@@ -128,6 +128,16 @@ impl Encoder for Child {
         with_child!(self, e => e.dump_accepts(value))
     }
 
+    #[inline]
+    fn dump_matches(
+        &self,
+        value: &Bound<'_, PyAny>,
+        ctx: &Context,
+        entity_class: bool,
+    ) -> SerdeResult<bool> {
+        with_child!(self, e => e.dump_matches(value, ctx, entity_class))
+    }
+
     fn as_container_encoder(&self) -> Option<&dyn ContainerEncoder> {
         with_child!(self, e => e.as_container_encoder())
     }

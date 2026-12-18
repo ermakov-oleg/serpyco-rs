@@ -273,3 +273,10 @@ def test_untagged_union_of_one_outer_type_picks_the_same_member_on_both_paths(
     by_dict = Serializer(annotation).dump(value)
     by_codec = Serializer(annotation, codec=codec).dump(value)
     assert_same(load_any(codec, by_codec), _as_wire(by_dict, codec))
+    # Both paths share the pick, so check it apart from it: a value the first member rejects
+    # on the codec path dumps as the second member alone dumps it.
+    try:
+        Serializer(list[first.annotation], codec=codec).dump(value)
+    except ValidationError:
+        alone = Serializer(list[second.annotation], codec=codec).dump(value)
+        assert_same(load_any(codec, by_codec), load_any(codec, alone))
