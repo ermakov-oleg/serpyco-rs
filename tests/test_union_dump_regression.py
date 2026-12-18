@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from serpyco_rs import SchemaValidationError, Serializer, ValidationError
+from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs.metadata import MinLength, serialize_with
 from serpyco_rs._impl import ErrorItem
 
@@ -222,6 +222,7 @@ UTC_NOON = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.timezone.utc)
         pytest.param(Union[Decimal, Label], 2, '2', id='decimal-first-takes-int'),
         pytest.param(Union[Decimal, list[int]], [1], [1], id='decimal-first-takes-list'),
         pytest.param(Union[UUID, Label], Label('x'), {'name': 'x'}, id='uuid-first-takes-entity'),
+        pytest.param(Union[list[Decimal], Label], Label('x'), {'name': 'x'}, id='decimal-list-first-takes-entity'),
         pytest.param(Union[UUID, Label], UUID(int=1), str(UUID(int=1)), id='uuid-first-takes-uuid'),
         pytest.param(Optional[Union[str, Label]], Label('x'), {'name': 'x'}, id='optional'),
         pytest.param(list[Union[str, Label]], ['a', Label('x')], ['a', {'name': 'x'}], id='in-list'),
@@ -259,3 +260,11 @@ def test_dump_untagged_union_custom_serializer_member_is_tried(codec):
     # A member with a user dump callback is not type-guarded: the callback decides.
     s = Serializer(Union[Annotated[Label, serialize_with(lambda v: v.upper())], int], codec=codec)
     assert as_python(codec, s.dump('x')) == 'X'
+
+
+@pytest.mark.parametrize('codec', [JSON, MSGPACK])
+@pytest.mark.parametrize('tp', [Decimal, UUID])
+def test_codec_dump_rejects_value_decimal_and_uuid_do_not_load(codec, tp):
+    # The codec dump checks scalar types; these used to write any value's `str()` (#333).
+    with pytest.raises(SchemaValidationError):
+        Serializer(list[tp], codec=codec).dump([Label('x')])

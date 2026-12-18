@@ -595,6 +595,9 @@ impl Encoder for DecimalEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("decimal", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }
@@ -2454,6 +2457,9 @@ impl Encoder for UUIDEncoder {
         writer: &mut Writer,
         _ctx: &Context,
     ) -> SerdeResult<()> {
+        if !self.dump_accepts(value) {
+            invalid_type_dump!("uuid", value)
+        }
         writer.write_str(value.str()?.to_str()?);
         Ok(())
     }
