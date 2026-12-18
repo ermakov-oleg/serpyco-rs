@@ -13,7 +13,13 @@ pub struct Context {
     /// counter crosses `max_depth`.
     depth: Cell<usize>,
     max_depth: usize,
+    /// Members a nested union may still try past one that reached the depth limit, within one
+    /// union's deep match (#332); bounds the walks a recursive union can fan out into.
+    match_retries: Cell<u32>,
 }
+
+/// See `Context::match_retries`.
+const MATCH_RETRIES: u32 = 16;
 
 impl Context {
     pub fn new(try_cast_from_string: bool, max_depth: usize) -> Self {
@@ -21,6 +27,7 @@ impl Context {
             try_cast_from_string,
             depth: Cell::new(0),
             max_depth,
+            match_retries: Cell::new(MATCH_RETRIES),
         }
     }
 
@@ -39,6 +46,17 @@ impl Context {
         }
         self.depth.set(next);
         Ok(DepthGuard { ctx: self })
+    }
+
+    pub fn reset_match_retries(&self) {
+        self.match_retries.set(MATCH_RETRIES);
+    }
+
+    /// Spend one retry past a member that reached the depth limit; `false` once none are left.
+    pub fn take_match_retry(&self) -> bool {
+        let left = self.match_retries.get();
+        self.match_retries.set(left.saturating_sub(1));
+        left > 0
     }
 }
 

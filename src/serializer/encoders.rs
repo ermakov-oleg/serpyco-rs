@@ -1622,7 +1622,7 @@ impl Encoder for AnySequenceEncoder {
         }
         if let Ok(tuple) = value.cast::<PyTuple>() {
             let Ok(_guard) = ctx.enter_depth() else {
-                return Ok(true);
+                return Err(MatchStop::DepthLimit);
             };
             for item in tuple.iter() {
                 if !self.inner.encoder.dump_matches(&item, ctx, entity_class)? {
@@ -3239,6 +3239,7 @@ impl UnionEncoder {
         tried: &Members,
     ) -> SerdeResult<Option<usize>> {
         let mut deep = Members::new();
+        ctx.reset_match_retries();
         for entity_class in [true, false] {
             for (i, encoder) in self.encoders.iter().enumerate() {
                 if tried.contains(&i) || deep.contains(&i) || !encoder.dump_accepts(value) {
@@ -3323,12 +3324,25 @@ impl Encoder for UnionEncoder {
         ctx: &Context,
         entity_class: bool,
     ) -> MatchResult {
+        // A member that reached the depth limit makes the union's answer unknown only if no
+        // other member matches; looking past it is bounded per deep match.
+        let mut unknown = false;
         for encoder in &self.encoders {
-            if encoder.dump_accepts(value) && encoder.dump_matches(value, ctx, entity_class)? {
-                return Ok(true);
+            if !encoder.dump_accepts(value) {
+                continue;
+            }
+            match encoder.dump_matches(value, ctx, entity_class) {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(MatchStop::DepthLimit) if ctx.take_match_retry() => unknown = true,
+                Err(stop) => return Err(stop),
             }
         }
-        Ok(false)
+        if unknown {
+            Err(MatchStop::DepthLimit)
+        } else {
+            Ok(false)
+        }
     }
 
     #[inline]

@@ -495,20 +495,38 @@ def test_dump_untagged_union_picks_typed_dict_by_entity_value(codec):
     assert as_python(codec, s.dump({'v': XY(4, 5)})) == {'v': {'x': 4, 'y': 5}}
 
 
+@dataclass
+class GTupleTree(Generic[T]):
+    v: T
+    kids: tuple['GTupleTree[T]', ...]
+
+
 class CountingTree(GTree):
     @property
-    def kids(self) -> list[Any]:
+    def kids(self) -> Any:
+        self.reads.append(1)
+        return self.items
+
+
+class CountingTupleTree(GTupleTree):
+    @property
+    def kids(self) -> Any:
         self.reads.append(1)
         return self.items
 
 
 @parametrize_codec_or_dict
-def test_dump_untagged_union_ends_cyclic_value_in_recursion_error_after_few_reads(codec):
+@pytest.mark.parametrize(
+    ('tree_type', 'counting', 'kids'),
+    [(GTree, CountingTree, list), (GTupleTree, CountingTupleTree, tuple)],
+    ids=['list', 'tuple'],
+)
+def test_dump_untagged_union_ends_cyclic_value_in_recursion_error_after_few_reads(codec, tree_type, counting, kids):
     # A match that reaches the depth limit unwinds at once instead of walking every sibling.
-    tree = CountingTree.__new__(CountingTree)
+    tree = counting.__new__(counting)
     tree.v, tree.reads = None, []
-    tree.items = [tree, tree]
-    s = Serializer(Union[GTree[Optional[int]], GTree[Optional[Label]]], codec=codec, max_recursion_depth=48)
+    tree.items = kids([tree, tree])
+    s = Serializer(Union[tree_type[Optional[int]], tree_type[Optional[Label]]], codec=codec, max_recursion_depth=48)
     with pytest.raises(RecursionError):
         s.dump(tree)
     assert len(tree.reads) < 8 * 48
@@ -626,3 +644,46 @@ class WithHookedMeta(metaclass=RaisingSubclassCheck):
 
 def test_union_of_entities_does_not_run_metaclass_subclass_hook():
     assert Serializer(Union[WithHookedMeta, XA]).dump(XA(1)) == {'x': 1}
+
+
+class KeepsXY(TypedDict):
+    payload: Union[SelfNested, LeafNested]
+    keep: XY
+
+
+class KeepsXA(TypedDict):
+    payload: LeafNested
+    keep: XA
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_nested_union_looks_past_a_member_at_the_depth_limit(codec):
+    # The nested union still matches LeafNested, so the outer union picks KeepsXY by class.
+    value = {'payload': {'kind': 'a', 'child': {'kind': 'b', 'child': None}}, 'keep': XY(4, 5)}
+    s = Serializer(Union[KeepsXY, KeepsXA], codec=codec, max_recursion_depth=3)
+    assert as_python(codec, s.dump(value)) == {**value, 'keep': {'x': 4, 'y': 5}}
+
+
+@dataclass
+class FanNode(Generic[T]):
+    kids: list[Union['FanNode[int]', 'FanNode[str]']]
+    v: T
+
+
+class CountingFanNode(FanNode):
+    @property
+    def kids(self) -> Any:
+        self.reads.append(1)
+        return self.items
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_recursive_union_bounds_matches_past_the_depth_limit(codec):
+    # Each nested union may look past a member at the depth limit; a budget per match keeps a
+    # recursive union from fanning out over every level.
+    node = CountingFanNode.__new__(CountingFanNode)
+    node.v, node.reads = 1.5, []
+    node.items = [node, node]
+    with pytest.raises(RecursionError):
+        Serializer(Union[FanNode[int], FanNode[str]], codec=codec, max_recursion_depth=48).dump(node)
+    assert len(node.reads) < 40 * 48
