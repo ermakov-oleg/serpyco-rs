@@ -22,8 +22,8 @@ use uuid::Uuid;
 use super::child::{with_child, Child};
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
-    invalid_number_err, parse_any, parse_map_key_any, write_any, write_map_key, write_py_float,
-    write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
+    invalid_number_err, parse_any, parse_map_key_any, write_any, write_non_str_map_key,
+    write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
     wrong_type_shared_err,
 };
 use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
@@ -1151,10 +1151,14 @@ fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
 /// would load as that string.
 #[inline(always)]
 fn write_typed_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
+    if let Ok(s) = key.cast::<PyString>() {
+        writer.map_key(s.to_str()?);
+        return Ok(());
+    }
     if key.is_none() && !writer.has_value_map_keys() {
         return Err(none_json_key_err());
     }
-    write_map_key(key, writer)
+    write_non_str_map_key(key, writer)
 }
 
 #[cold]

@@ -253,12 +253,22 @@ pub(crate) fn write_any(
 
 /// Write a dict key as a map key: an int, bool, float, None or bytes key as that value where the
 /// format allows it (MessagePack), otherwise as a string, as JSON requires (#350).
-#[inline]
+#[inline(always)]
 pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
     if let Ok(s) = key.cast::<PyString>() {
         writer.map_key(s.to_str()?);
         return Ok(());
     }
+    write_non_str_map_key(key, writer)
+}
+
+/// [`write_map_key`] past its `str` check. Out of line so the common `str` key stays a short
+/// inlined path in the dict encoders (inlined, this body cost `dict[str, _]` dumps ~2.5% Ir).
+#[inline(never)]
+pub(crate) fn write_non_str_map_key(
+    key: &Bound<'_, PyAny>,
+    writer: &mut Writer,
+) -> SerdeResult<()> {
     if writer.has_value_map_keys() {
         if let Ok(b) = key.cast::<PyBool>() {
             writer.write_bool(b.is_true());
