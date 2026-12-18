@@ -56,10 +56,6 @@ _text_lengths = {'min_size': 0, 'max_size': 150}
 _offsets = st.integers(-(24 * 3600 - 1), 24 * 3600 - 1).map(lambda s: datetime.timezone(datetime.timedelta(seconds=s)))
 
 
-# Signalling and payload NaNs dump but do not load (#351).
-_DECIMALS = st.decimals().filter(lambda d: not d.is_nan() or str(d).lstrip('-') == 'NaN')
-
-
 def _leaves(codec: Codec | None) -> list[Shape]:
     text = st.text(_CODEC_TEXT if codec is not None else st.characters(), **_text_lengths)
     leaves = [
@@ -67,7 +63,7 @@ def _leaves(codec: Codec | None) -> list[Shape]:
         Shape(float, st.floats(allow_nan=codec is not JSON, allow_infinity=codec is not JSON)),
         Shape(bool, st.booleans()),
         Shape(str, text),
-        Shape(Decimal, _DECIMALS),
+        Shape(Decimal, st.decimals()),
         Shape(uuid.UUID, st.uuids()),
         Shape(datetime.datetime, st.datetimes(timezones=st.none() | _offsets)),
         Shape(datetime.date, st.dates()),
@@ -248,12 +244,18 @@ def test_load_of_another_schema_dump_only_raises_validation_errors(codec: Codec,
         Serializer(target.annotation, codec=codec).load(raw)
 
 
-# Known asymmetries the properties found, kept out of the strategies above and pinned here instead.
+# Cases the properties found, pinned with exact inputs.
 
 
-@pytest.mark.xfail(strict=True, reason='#351: Decimal load validates strings with an f64 parse')
-@pytest.mark.parametrize('text', ['sNaN', 'NaN5'])
+@pytest.mark.parametrize('text', ['sNaN', 'NaN5', '-sNaN12', 'NaN'])
 @parametrize_codec_or_dict
 def test_decimal_nan_with_payload_round_trips(codec: Codec | None, text: str) -> None:
     serializer = Serializer(Decimal, codec=codec)
     assert str(serializer.load(serializer.dump(Decimal(text)))) == text
+
+
+@pytest.mark.parametrize('text', ['sNaNx', 'NaN-1', 'ssNaN', 'NaN 5', 's', 'sNa'])
+@parametrize_codec_or_dict
+def test_decimal_load_rejects_near_nan_strings(codec: Codec | None, text: str) -> None:
+    with pytest.raises(ValidationError):
+        Serializer(Decimal, codec=codec).load(text if codec is None else dump_any(codec, text))

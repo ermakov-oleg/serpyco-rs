@@ -546,6 +546,24 @@ impl FloatEncoder {
     }
 }
 
+/// A decimal string as the f64 its bounds are checked on. `Decimal` writes NaNs that `f64`
+/// does not parse, signalling (`sNaN`) or with a payload (`NaN5`): they check as NaN (#351).
+fn decimal_str_as_f64(s: &str) -> Option<f64> {
+    s.parse::<f64>()
+        .ok()
+        .or_else(|| is_decimal_nan(s).then_some(f64::NAN))
+}
+
+/// `[+-]?s?nan[0-9]*`, case-insensitive: the NaN forms `decimal.Decimal` reads.
+fn is_decimal_nan(s: &str) -> bool {
+    let s = s.strip_prefix(['+', '-']).unwrap_or(s).as_bytes();
+    let s = match s.first() {
+        Some(b's' | b'S') => &s[1..],
+        _ => s,
+    };
+    s.len() >= 3 && s[..3].eq_ignore_ascii_case(b"nan") && s[3..].iter().all(u8::is_ascii_digit)
+}
+
 #[derive(Debug, Clone)]
 pub struct DecimalEncoder {
     pub(crate) type_info: DecimalTypeInfo,
@@ -577,12 +595,12 @@ impl Encoder for DecimalEncoder {
             check_int_bounds(val, &self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyString>() {
-            match val.to_str()?.parse::<f64>() {
-                Ok(val_f64) => {
+            match decimal_str_as_f64(val.to_str()?) {
+                Some(val_f64) => {
                     check_bounds!(val_f64, self.type_info)?;
                     true
                 }
-                Err(_) => false,
+                None => false,
             }
         } else {
             false
@@ -631,12 +649,12 @@ impl Encoder for DecimalEncoder {
             }
             Kind::Str => {
                 let s = parser.take_str_known()?;
-                match s.parse::<f64>() {
-                    Ok(v) => {
+                match decimal_str_as_f64(s) {
+                    Some(v) => {
                         check_bounds!(v, self.type_info)?;
                         Ok(self.decimal_cls.bind(py).call1((PyString::new(py, s),))?)
                     }
-                    Err(_) => {
+                    None => {
                         // Not a decimal-shaped string -> same error as `load`.
                         let materialized = PyString::new(py, s).into_any();
                         self.load(&materialized, ctx)
