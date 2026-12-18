@@ -259,3 +259,43 @@ def test_msgpack_any_none_and_bytes_keys_round_trip() -> None:
 def test_msgpack_str_key_given_an_int_is_a_schema_error() -> None:
     with pytest.raises(SchemaValidationError):
         Serializer(dict[str, int], codec=MSGPACK).load(Serializer(dict[int, int], codec=MSGPACK).dump({1: 2}))
+
+
+def test_json_key_wrapper_runs_once_on_the_member_the_key_spells() -> None:
+    calls = []
+
+    def check(value: HalfOrPadded) -> HalfOrPadded:
+        calls.append(value)
+        if value is HalfOrPadded.TEXT:
+            raise ValueError('no text')
+        return value
+
+    serializer = Serializer(dict[Annotated[HalfOrPadded, post_load(check)], int], codec=JSON)
+    with pytest.raises(ValueError, match='no text'):
+        serializer.load(b'{"0.50":1}')
+    assert calls == [HalfOrPadded.TEXT]
+
+
+def test_json_custom_key_decoder_runs_once() -> None:
+    calls = []
+
+    def decode(value: str) -> str:
+        calls.append(value)
+        raise ValueError('bad key')
+
+    serializer = Serializer(dict[Annotated[str, CustomEncoder(serialize=str, deserialize=decode)], int], codec=JSON)
+    with pytest.raises(ValueError, match='bad key'):
+        serializer.load(b'{"k":1}')
+    assert calls == ['k']
+
+
+@pytest.mark.parametrize(
+    ('annotation', 'with_none', 'without_none'),
+    [(dict[Optional[int], int], {None: 1}, {1: 2}), (dict[Optional[str], int], {None: 1, 'None': 2}, {'a': 2})],
+    ids=['int', 'str'],
+)
+def test_json_refuses_none_keys(annotation: Any, with_none: Any, without_none: Any) -> None:
+    serializer = Serializer(annotation, codec=JSON)
+    with pytest.raises(SchemaValidationError, match='None dict key'):
+        serializer.dump(with_none)
+    assert serializer.load(serializer.dump(without_none)) == without_none

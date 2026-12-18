@@ -6,7 +6,8 @@ use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyMapping, PyMemoryView, PyString, PyType,
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyInt, PyList, PyMapping, PyMemoryView,
+    PyString, PyType,
 };
 use pyo3::{intern, PyAny, PyResult};
 
@@ -583,19 +584,12 @@ where
 
 /// How the JSON codec reads back a dict key of `key_type` from its string form. A custom
 /// encoder gets the string as is: it owns the conversion. `Optional`/`post_load` take their
-/// inner type's form (their own loader still runs once, on the parsed key).
+/// inner type's form (their own loader still runs once, on the raw key).
 fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
-    let scalar = |int, bool, float| MapKeyForm::Json {
-        strings: false,
-        int,
-        bool,
-        float,
-        exact: true,
-    };
     Ok(match key_type {
-        Type::Integer(_, b) if b.custom_encoder.is_none() => scalar(true, false, false),
-        Type::Float(_, b) if b.custom_encoder.is_none() => scalar(false, false, true),
-        Type::Boolean(b) if b.custom_encoder.is_none() => scalar(false, true, false),
+        Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
+        Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
+        Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
         Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
         Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
         Type::Optional(t, b, _) if b.custom_encoder.is_none() => {
@@ -604,43 +598,41 @@ fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
         Type::PostLoad(t, b) if b.custom_encoder.is_none() => {
             map_key_form(py, &get_object_type(t.inner.bind(py))?)?
         }
-        _ => MapKeyForm::STR,
+        _ => MapKeyForm::Str,
     })
 }
 
-/// Enum/Literal keys: the string itself first, then the forms of the value types present.
-/// Ambiguous when a string value is the JSON spelling of another value (`'1'` and `1`).
+/// Enum/Literal keys: a table from each member value's JSON spelling (`str(int)`, `str(float)`,
+/// `true`/`false`, the string itself) to that value. Two values with one spelling (`'1'` and
+/// `1`) make it ambiguous.
 fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
-    let [has_false, has_true] = load_map_bools(load_map);
-    let mut strings = Vec::new();
-    let mut spellings: Vec<String> = Vec::new();
-    let (mut int, mut float) = (false, false);
+    let py = load_map.py();
+    let mut spellings: rustc_hash::FxHashMap<Box<str>, Py<PyAny>> = Default::default();
+    let mut ambiguous = false;
+    let mut add = |spelling: &str, value: Bound<'_, PyAny>| {
+        ambiguous |= spellings.insert(spelling.into(), value.unbind()).is_some();
+    };
     for v in load_map.keys().iter() {
-        if let Ok(s) = v.cast::<PyString>() {
-            strings.push(s.to_str()?.to_owned());
-        } else if v.is_instance_of::<PyInt>() {
-            int = true;
-            spellings.push(v.str()?.to_str()?.to_owned());
-        } else if v.is_instance_of::<PyFloat>() {
-            float = true;
-            spellings.push(v.str()?.to_str()?.to_owned());
-        }
+        let spelling = if let Ok(s) = v.cast::<PyString>() {
+            s.to_str()?.to_owned()
+        } else if v.is_instance_of::<PyInt>() || v.is_instance_of::<PyFloat>() {
+            v.str()?.to_str()?.to_owned()
+        } else {
+            continue; // a bool sentinel, or a value JSON keys have no form for
+        };
+        add(&spelling, v);
     }
+    let [has_false, has_true] = load_map_bools(load_map);
     if has_false {
-        spellings.push("false".to_owned());
+        add("false", PyBool::new(py, false).to_owned().into_any());
     }
     if has_true {
-        spellings.push("true".to_owned());
+        add("true", PyBool::new(py, true).to_owned().into_any());
     }
-    if strings.iter().any(|s| spellings.contains(s)) {
-        return Ok(MapKeyForm::JsonAmbiguous);
-    }
-    Ok(MapKeyForm::Json {
-        strings: !strings.is_empty(),
-        int,
-        bool: has_false || has_true,
-        float,
-        exact: false,
+    Ok(if ambiguous {
+        MapKeyForm::JsonAmbiguous
+    } else {
+        MapKeyForm::Members(Arc::new(spellings))
     })
 }
 
