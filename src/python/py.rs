@@ -49,7 +49,13 @@ pub(crate) fn py_list_get_item<'a>(
     // `PyList_GetItemRef`: bounds-checked against the live size and safe against a
     // concurrent resize or item replacement.
     #[cfg(any(Py_LIMITED_API, PyPy, Py_GIL_DISABLED))]
-    return list.get_item(index).map_err(|_| err_list_changed_size());
+    return list.get_item(index).map_err(|err| {
+        if err.is_instance_of::<pyo3::exceptions::PyIndexError>(list.py()) {
+            err_list_changed_size()
+        } else {
+            err
+        }
+    });
     // With the GIL, the size can only change in code we called between items, so checking
     // it before each borrowed read is enough.
     #[cfg(not(any(Py_LIMITED_API, PyPy, Py_GIL_DISABLED)))]

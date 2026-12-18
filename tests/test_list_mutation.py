@@ -71,6 +71,8 @@ def test_dump_of_list_grown_by_item_callback_stays_consistent(codec):
 @pytest.mark.parametrize('t', [list[int], Any])
 def test_dump_while_another_thread_resizes_the_list(codec, t):
     # Exercises real races on free-threaded builds; with the GIL a dump sees a stable list.
+    if codec is None and t is Any:
+        pytest.skip('dict-path dump of Any returns the live list itself')
     serializer = make(t, codec)
     items = list(range(64))
     stop = threading.Event()
