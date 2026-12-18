@@ -495,11 +495,45 @@ def test_dump_untagged_union_picks_typed_dict_by_entity_value(codec):
     assert as_python(codec, s.dump({'v': XY(4, 5)})) == {'v': {'x': 4, 'y': 5}}
 
 
-def test_dump_untagged_union_ends_cyclic_value_in_recursion_error():
-    tree = GTree(None, [])
-    tree.kids.append(tree)
+class CountingTree(GTree):
+    @property
+    def kids(self) -> list[Any]:
+        self.reads.append(1)
+        return self.items
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_ends_cyclic_value_in_recursion_error_after_few_reads(codec):
+    # A match that reaches the depth limit unwinds at once instead of walking every sibling.
+    tree = CountingTree.__new__(CountingTree)
+    tree.v, tree.reads = None, []
+    tree.items = [tree, tree]
+    s = Serializer(Union[GTree[Optional[int]], GTree[Optional[Label]]], codec=codec, max_recursion_depth=48)
     with pytest.raises(RecursionError):
-        Serializer(Union[GTree[Optional[int]], GTree[Optional[Label]]]).dump(tree)
+        s.dump(tree)
+    assert len(tree.reads) < 8 * 48
+
+
+class SelfNested(TypedDict):
+    kind: Literal['a']
+    child: Optional['SelfNested']
+
+
+class LeafNode(TypedDict):
+    kind: Literal['b']
+    child: None
+
+
+class LeafNested(TypedDict):
+    kind: Literal['a']
+    child: LeafNode
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_tries_definite_match_before_a_member_at_the_depth_limit(codec):
+    value = {'kind': 'a', 'child': {'kind': 'b', 'child': None}}
+    s = Serializer(Union[SelfNested, LeafNested], codec=codec, max_recursion_depth=2)
+    assert as_python(codec, s.dump(value)) == value
 
 
 _shrinking: list[Any] = []
