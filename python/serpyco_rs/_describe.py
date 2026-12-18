@@ -283,6 +283,8 @@ class _TypeResolver:
                 )
 
             discriminator = annotations.get(Discriminator)
+            if discriminator:
+                args = _inline_union_aliases(args)
             if not discriminator:
                 return UnionType(
                     item_types=[self.resolve(arg) for arg in args],
@@ -721,6 +723,22 @@ def _get_globals(t: Any) -> dict[str, Any]:
 
 def _evaluate_forwardref(t: ForwardRef, meta: ResolverContext) -> Any:
     return evaluate_forward_ref(t, globals=meta.globals, locals={})
+
+
+def _inline_union_aliases(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Members of a union a `type` alias stands for, in place of the alias.
+
+    `typing` flattens an old-style alias (`A[T] | B` with a `TypeVar`) into the outer union itself,
+    but a generic PEP 695 alias stays one member, `AorB[int]` (#354).
+    """
+    members: dict[Any, None] = {}
+    for arg in args:
+        value, metadata = unwrap_special_forms(arg)
+        if value is not arg and metadata == Annotations() and is_union_type(get_origin(value)):
+            members.update(dict.fromkeys(_inline_union_aliases(get_args(value))))
+        else:
+            members[arg] = None
+    return tuple(members)
 
 
 def _get_discriminator_value(t: Any, name: str) -> str:

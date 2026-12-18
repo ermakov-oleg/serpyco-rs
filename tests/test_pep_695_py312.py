@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal, Optional
 
 import pytest
-from serpyco_rs import Serializer
+from serpyco_rs import JSON, Serializer
 from serpyco_rs.metadata import Discriminator
 
 from tests._codecs import parametrize_codec_or_dict
@@ -167,3 +167,40 @@ def test_recursive_type_with_param():
     data = {'value': 1, 'children': {'left': {'value': 2}, 'right': 3}}
     assert ser.load(data) == data
     assert ser.dump(data) == data
+
+
+@dataclass
+class Widget[T]:
+    value: T
+    type: Literal['widget'] = 'widget'
+
+
+@dataclass
+class Button:
+    type: Literal['button'] = 'button'
+
+
+@dataclass
+class Label:
+    type: Literal['label'] = 'label'
+
+
+type WidgetOrButton[T] = Widget[T] | Button
+type Controls = WidgetOrButton[int] | Button
+
+
+@dataclass
+class Screen:
+    item: Annotated[WidgetOrButton[int] | Label, Discriminator('type')]
+    plain: Annotated[Controls, Discriminator('type')]
+
+
+@pytest.mark.parametrize('codec', [None, 'json'])
+def test_discriminated_union_expands_generic_type_alias_members(codec):
+    # A generic `type` alias member stays `WidgetOrButton[int]` instead of flattening into the union (#354).
+    ser = Serializer(Screen) if codec is None else Serializer(Screen, codec=JSON)
+    value = Screen(item=Widget(value=1), plain=Button())
+    assert ser.load(ser.dump(value)) == value
+    assert ser.load(ser.dump(Screen(item=Label(), plain=Widget(value=2)))) == Screen(
+        item=Label(), plain=Widget(value=2)
+    )
