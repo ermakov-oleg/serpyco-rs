@@ -269,3 +269,9 @@ def test_codec_dump_rejects_value_decimal_and_uuid_do_not_load(codec, tp):
     # The codec dump checks scalar types; these used to write any value's `str()` (#333).
     with pytest.raises(SchemaValidationError):
         Serializer(list[tp], codec=codec).dump([Label('x')])
+
+
+@parametrize_codec_or_dict
+def test_decimal_or_bool_round_trips_bool(codec):
+    s = Serializer(Union[Decimal, bool], codec=codec)
+    assert s.load(s.dump(True)) is True

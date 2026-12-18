@@ -572,7 +572,8 @@ impl Encoder for DecimalEncoder {
         let valid = if let Ok(val) = value.cast::<PyFloat>() {
             check_bounds!(val.value(), self.type_info)?;
             true
-        } else if let Ok(val) = value.cast::<PyInt>() {
+        } else if let Some(val) = cast_int_subclass(value) {
+            // Not `bool`: `Decimal('True')` is no number (#333).
             check_int_bounds(val, &self.type_info)?;
             true
         } else if let Ok(val) = value.cast::<PyString>() {
