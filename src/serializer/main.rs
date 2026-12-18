@@ -400,20 +400,19 @@ pub fn get_encoder(
             let item_types = type_info.item_types.bind(py).cast::<PyList>()?;
 
             let mut encoders = vec![];
+            let mut non_scalar = 0;
 
             for value in item_types.iter() {
-                let encoder = get_encoder(
-                    py,
-                    get_object_type(&value)?,
-                    encoder_state,
-                    naive_datetime_to_utc,
-                )?;
+                let item_type = get_object_type(&value)?;
+                non_scalar += usize::from(!is_scalar_type(&item_type));
+                let encoder = get_encoder(py, item_type, encoder_state, naive_datetime_to_utc)?;
                 encoders.push(encoder);
             }
 
             let encoder = UnionEncoder {
                 encoders,
                 repr: type_info.repr.as_str().into(),
+                may_overlap: non_scalar > 1,
             };
 
             encoder_state.create_and_register(py, encoder, base_type, python_object_id)?
@@ -634,6 +633,28 @@ fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
     } else {
         MapKeyForm::Members(Arc::new(spellings))
     })
+}
+
+/// A leaf whose dump guard is its whole check, so a strict union dump cannot tell such
+/// members apart any better than the guard does (#332).
+fn is_scalar_type(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::None(..)
+            | Type::Never(..)
+            | Type::Integer(..)
+            | Type::Float(..)
+            | Type::Decimal(..)
+            | Type::String(..)
+            | Type::Boolean(..)
+            | Type::Uuid(..)
+            | Type::Bytes(..)
+            | Type::Time(..)
+            | Type::DateTime(..)
+            | Type::Date(..)
+            | Type::Enum(..)
+            | Type::Literal(..)
+    )
 }
 
 fn wrap_with_custom_encoder(

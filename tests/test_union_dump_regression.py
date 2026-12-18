@@ -2,7 +2,7 @@ import datetime
 import enum
 from decimal import Decimal
 from dataclasses import dataclass
-from typing import Annotated, Generic, Literal, Optional, TypedDict, TypeVar, Union
+from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
 from uuid import UUID
 
 import pytest
@@ -275,3 +275,107 @@ def test_codec_dump_rejects_value_decimal_and_uuid_do_not_load(codec, tp):
 def test_decimal_or_bool_round_trips_bool(codec):
     s = Serializer(Union[Decimal, bool], codec=codec)
     assert s.load(s.dump(True)) is True
+
+
+# Issue #332: members that take the same outer type are told apart by their inner types.
+
+
+class IntDict(TypedDict):
+    v: int
+
+
+class LabelValueDict(TypedDict):
+    v: Label
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('tp', 'value', 'expected'),
+    [
+        pytest.param(Union[list[str], list[Label]], [Label('x')], [{'name': 'x'}], id='list'),
+        pytest.param(Union[list[str], list[Label]], ['x'], ['x'], id='list-first'),
+        pytest.param(Union[dict[str, int], dict[str, Label]], {'a': Label('x')}, {'a': {'name': 'x'}}, id='dict'),
+        pytest.param(Union[Generic1[int], Generic1[Label]], Generic1(Label('x')), {'v': {'name': 'x'}}, id='generic'),
+        pytest.param(Union[IntDict, LabelValueDict], {'v': Label('x')}, {'v': {'name': 'x'}}, id='typed-dict'),
+        pytest.param(Union[list[Tag], list[Label]], [Label('x')], [{'name': 'x'}], id='look-alike-entities'),
+        pytest.param(Union[list[Union[int, str]], list[Label]], [Label('x')], [{'name': 'x'}], id='nested-union'),
+        pytest.param(Union[list[Decimal], list[Label]], [Label('x')], [{'name': 'x'}], id='decimal-items'),
+    ],
+)
+def test_dump_untagged_union_picks_member_by_inner_types(codec, tp, value, expected):
+    assert as_python(codec, Serializer(tp, codec=codec).dump(value)) == expected
+
+
+def test_dump_untagged_union_without_a_full_match_keeps_the_outer_type_pick():
+    # The dict path does not validate a plain field's scalars on dump; a union is no stricter.
+    assert Serializer(Union[list[str], list[Label]]).dump([1]) == [1]
+
+
+def test_dump_untagged_union_strict_pick_runs_custom_member_callbacks():
+    s = Serializer(Union[list[Annotated[str, serialize_with(str.upper)]], list[Label]])
+    assert s.dump(['x']) == ['X']
+    assert s.dump([Label('x')]) == [{'name': 'x'}]
+
+
+_rejected: list[Any] = []
+
+
+def _reject(value: Any) -> Any:
+    _rejected.append(value)
+    raise ValueError('no')
+
+
+@dataclass
+class Nested:
+    item: Union[list['Nested'], dict[str, Annotated[int, serialize_with(_reject)]]]
+
+
+def test_dump_untagged_union_strict_try_runs_a_rejecting_callback_once():
+    # Only refusals by the strict check are retried; nested unions add no tries of their own.
+    value = Nested({'k': 1})
+    for _ in range(7):
+        value = Nested([value])
+    _rejected.clear()
+    with pytest.raises(Exception, match='no'):
+        Serializer(Nested).dump(value)
+    assert _rejected == [1]
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_keeps_duck_typed_entities_without_a_full_match(codec):
+    # Nothing takes `[Tag]` all the way down; the members that took the outer type are retried
+    # without the inner checks, so this dumps as before #332.
+    s = Serializer(Union[list[Label], dict[str, int]], codec=codec)
+    assert as_python(codec, s.dump([Tag('x')])) == [{'name': 'x'}]
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_of_decimal_and_bool_lists(codec):
+    s = Serializer(Union[list[Decimal], list[bool]], codec=codec)
+    assert as_python(codec, s.dump([True])) == [True]
+
+
+@dataclass
+class XA:
+    x: int
+
+
+@dataclass
+class XB:
+    x: int
+
+
+def test_dump_untagged_union_does_not_retry_a_mismatch_a_nested_union_handled():
+    # The inner union refuses XA, then takes XB: the callback's error after it is no strict refusal.
+    calls = []
+
+    def flaky(value):
+        calls.append(value)
+        if len(calls) == 1:
+            raise ValueError('first call')
+        return value
+
+    tp = Union[tuple[Union[list[XA], list[XB]], Annotated[int, serialize_with(flaky)]], dict[str, int]]
+    with pytest.raises(SchemaValidationError):
+        Serializer(tp).dump(([XB(4)], 1))
+    assert calls == [1]

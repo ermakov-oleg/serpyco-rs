@@ -13,6 +13,12 @@ pub struct Context {
     /// counter crosses `max_depth`.
     depth: Cell<usize>,
     max_depth: usize,
+    /// Set while an untagged union dumps with members that all take the value's outer type: a
+    /// pass-through dump then refuses a value of another type, so the union can pick by inner
+    /// types (#332). See `enter_strict_dump`.
+    strict_dump: Cell<bool>,
+    /// Refusals by a strict dump check so far, to tell them from other schema errors.
+    strict_refusals: Cell<u32>,
 }
 
 impl Context {
@@ -21,6 +27,8 @@ impl Context {
             try_cast_from_string,
             depth: Cell::new(0),
             max_depth,
+            strict_dump: Cell::new(false),
+            strict_refusals: Cell::new(0),
         }
     }
 
@@ -39,6 +47,51 @@ impl Context {
         }
         self.depth.set(next);
         Ok(DepthGuard { ctx: self })
+    }
+}
+
+impl Context {
+    #[inline(always)]
+    pub fn strict_dump(&self) -> bool {
+        self.strict_dump.get()
+    }
+
+    #[inline(always)]
+    pub fn strict_refusals(&self) -> u32 {
+        self.strict_refusals.get()
+    }
+
+    #[inline(always)]
+    pub fn set_strict_refusals(&self, count: u32) {
+        self.strict_refusals.set(count);
+    }
+
+    #[inline]
+    pub fn count_strict_refusal(&self) {
+        self.strict_refusals
+            .set(self.strict_refusals.get().wrapping_add(1));
+    }
+
+    /// Turn strict dump on until the guard drops, which restores the previous state.
+    #[inline]
+    pub fn enter_strict_dump(&self) -> StrictDumpGuard<'_> {
+        let previous = self.strict_dump.replace(true);
+        StrictDumpGuard {
+            ctx: self,
+            previous,
+        }
+    }
+}
+
+pub struct StrictDumpGuard<'a> {
+    ctx: &'a Context,
+    previous: bool,
+}
+
+impl Drop for StrictDumpGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.ctx.strict_dump.set(self.previous);
     }
 }
 

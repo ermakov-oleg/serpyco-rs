@@ -207,7 +207,8 @@ pub struct NoneEncoder;
 
 impl Encoder for NoneEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
 
@@ -324,7 +325,8 @@ pub struct IntEncoder {
 
 impl Encoder for IntEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
 
@@ -438,7 +440,8 @@ pub struct FloatEncoder {
 
 impl Encoder for FloatEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
     #[inline]
@@ -572,7 +575,8 @@ pub struct DecimalEncoder {
 
 impl Encoder for DecimalEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.str()?.into_any())
     }
 
@@ -676,7 +680,8 @@ pub struct StringEncoder;
 
 impl Encoder for StringEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
 
@@ -732,7 +737,8 @@ pub struct BooleanEncoder {}
 
 impl Encoder for BooleanEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
 
@@ -796,7 +802,8 @@ pub struct BytesEncoder {}
 
 impl Encoder for BytesEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.clone())
     }
 
@@ -2090,6 +2097,7 @@ impl EntityEncoder {
 impl Encoder for EntityEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         let _guard = ctx.enter_depth()?;
         let dict = create_py_dict_known_size(value.py(), self.fields.len())?;
         for field in &self.fields {
@@ -2120,6 +2128,7 @@ impl Encoder for EntityEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
+        strict_dump_check(self, value, ctx)?;
         dump_object_streaming(self, value, writer, ctx)
     }
 
@@ -2450,7 +2459,8 @@ pub struct UUIDEncoder {
 
 impl Encoder for UUIDEncoder {
     #[inline]
-    fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+    fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        strict_dump_check(self, value, ctx)?;
         Ok(value.str()?.into_any())
     }
 
@@ -2930,10 +2940,130 @@ impl Encoder for VarTupleEncoder {
     }
 }
 
+/// Under a union's strict dump (#332), a dump that passes values through refuses one of another type.
+#[inline(always)]
+fn strict_dump_check<E: Encoder + ?Sized>(
+    encoder: &E,
+    value: &Bound<'_, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    if ctx.strict_dump() && !encoder.dump_accepts(value) {
+        return Err(strict_dump_mismatch(ctx));
+    }
+    Ok(())
+}
+
+/// Never rendered: the union that turned strict dump on catches it and reports its own error.
+#[cold]
+fn strict_dump_mismatch(ctx: &Context) -> SerdeError {
+    ctx.count_strict_refusal();
+    SchemaError::deferred(Message::Text(String::new())).into()
+}
+
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
+    /// Two or more members are containers, entities or other non-scalar types, so they may
+    /// take the same outer type and differ only inside (`list[str] | list[Label]`, #332).
+    pub(crate) may_overlap: bool,
+}
+
+/// Members a strict try refused for a strict check, to retry without it.
+type StrictRetries = SmallVec<[usize; 4]>;
+
+impl UnionEncoder {
+    /// A strict try is needed where two members take the value's outer type. Inside an outer
+    /// union's strict try this union is strict already and needs no try of its own.
+    #[inline(always)]
+    fn needs_strict_dump(&self, value: &Bound<'_, PyAny>, ctx: &Context) -> bool {
+        self.may_overlap
+            && !ctx.strict_dump()
+            && self
+                .encoders
+                .iter()
+                .filter(|e| e.dump_accepts(value))
+                .nth(1)
+                .is_some()
+    }
+
+    /// Try the members that take the outer type with inner values checked too; then retry,
+    /// unchecked, those refused only by such a check, so the union is no stricter than a plain
+    /// field (which the dict path does not check on dump).
+    #[inline(never)]
+    fn dump_strict<'a>(
+        &self,
+        value: &Bound<'a, PyAny>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'a, PyAny>> {
+        let mut retries = StrictRetries::new();
+        {
+            let _strict = ctx.enter_strict_dump();
+            for (i, encoder) in self.encoders.iter().enumerate() {
+                if !encoder.dump_accepts(value) {
+                    continue;
+                }
+                let refusals = ctx.strict_refusals();
+                match encoder.dump(value, ctx) {
+                    Ok(v) => return Ok(v),
+                    Err(SerdeError::Schema(_)) => {
+                        if ctx.strict_refusals() != refusals {
+                            retries.push(i);
+                        }
+                    }
+                    Err(e @ SerdeError::Py(_)) => return Err(e),
+                }
+            }
+        }
+        for &i in &retries {
+            match self.encoders[i].dump(value, ctx) {
+                Ok(v) => return Ok(v),
+                Err(SerdeError::Schema(_)) => continue,
+                Err(e @ SerdeError::Py(_)) => return Err(e),
+            }
+        }
+        Err(invalid_type_dump_err(Arc::clone(&self.repr), value))
+    }
+
+    /// [`Self::dump_strict`] for a writer.
+    #[inline(never)]
+    fn dump_format_strict(
+        &self,
+        value: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        let mut retries = StrictRetries::new();
+        {
+            let _strict = ctx.enter_strict_dump();
+            for (i, encoder) in self.encoders.iter().enumerate() {
+                if !encoder.dump_accepts(value) {
+                    continue;
+                }
+                let refusals = ctx.strict_refusals();
+                let cp = writer.checkpoint();
+                match encoder.dump_format(value, writer, ctx) {
+                    Ok(()) => return Ok(()),
+                    Err(SerdeError::Schema(_)) => {
+                        writer.rollback(cp);
+                        if ctx.strict_refusals() != refusals {
+                            retries.push(i);
+                        }
+                    }
+                    Err(e @ SerdeError::Py(_)) => return Err(e),
+                }
+            }
+        }
+        for &i in &retries {
+            let cp = writer.checkpoint();
+            match self.encoders[i].dump_format(value, writer, ctx) {
+                Ok(()) => return Ok(()),
+                Err(SerdeError::Schema(_)) => writer.rollback(cp),
+                Err(e @ SerdeError::Py(_)) => return Err(e),
+            }
+        }
+        Err(invalid_type_dump_err(Arc::clone(&self.repr), value))
+    }
 }
 
 impl Encoder for UnionEncoder {
@@ -2941,12 +3071,20 @@ impl Encoder for UnionEncoder {
     // without it `str | Entity` would return the entity unconverted (#321).
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        if self.needs_strict_dump(value, ctx) {
+            return self.dump_strict(value, ctx);
+        }
+        let refusals = ctx.strict_refusals();
         for encoder in &self.encoders {
             if !encoder.dump_accepts(value) {
                 continue;
             }
             match encoder.dump(value, ctx) {
-                Ok(v) => return Ok(v),
+                Ok(v) => {
+                    // Refusals of members tried before are handled here, not the caller's.
+                    ctx.set_strict_refusals(refusals);
+                    return Ok(v);
+                }
                 Err(SerdeError::Schema(_)) => continue,
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
@@ -2974,13 +3112,21 @@ impl Encoder for UnionEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
+        if self.needs_strict_dump(value, ctx) {
+            return self.dump_format_strict(value, writer, ctx);
+        }
+        let refusals = ctx.strict_refusals();
         for encoder in &self.encoders {
             if !encoder.dump_accepts(value) {
                 continue;
             }
             let cp = writer.checkpoint();
             match encoder.dump_format(value, writer, ctx) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    // Refusals of members tried before are handled here, not the caller's.
+                    ctx.set_strict_refusals(refusals);
+                    return Ok(());
+                }
                 Err(SerdeError::Schema(_)) => {
                     writer.rollback(cp);
                     continue;
