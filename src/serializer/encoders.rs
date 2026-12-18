@@ -2950,6 +2950,8 @@ fn dump_format_takes(
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
+    /// Whether two members may take one value; else a member's guard decides alone (#332).
+    pub(crate) may_overlap: bool,
 }
 
 impl Encoder for UnionEncoder {
@@ -2963,7 +2965,8 @@ impl Encoder for UnionEncoder {
             }
             // `dump` passes inner values through unchecked, so when a later member takes this
             // outer type too, only the validating `dump_format` tells them apart (#332).
-            if self.encoders[i + 1..].iter().any(|e| e.dump_accepts(value))
+            if self.may_overlap
+                && self.encoders[i + 1..].iter().any(|e| e.dump_accepts(value))
                 && !dump_format_takes(encoder, value, ctx)?
             {
                 continue;
