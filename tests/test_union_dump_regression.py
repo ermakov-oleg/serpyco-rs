@@ -2,13 +2,17 @@ import datetime
 import enum
 from decimal import Decimal
 from dataclasses import dataclass
-from typing import Annotated, Generic, Literal, Optional, TypedDict, TypeVar, Union
+from collections import deque
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
+
 from uuid import UUID
 
 import pytest
 
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
-from serpyco_rs.metadata import MinLength, serialize_with
+from serpyco_rs.metadata import Discriminator, MinLength, deserialize_with, post_load, serialize_with
 from serpyco_rs._impl import ErrorItem
 
 from tests._codecs import as_python, parametrize_codec_or_dict
@@ -275,3 +279,226 @@ def test_codec_dump_rejects_value_decimal_and_uuid_do_not_load(codec, tp):
 def test_decimal_or_bool_round_trips_bool(codec):
     s = Serializer(Union[Decimal, bool], codec=codec)
     assert s.load(s.dump(True)) is True
+
+
+# Issue #332: members that take the same outer type are told apart by their inner types.
+
+
+class IntDict(TypedDict):
+    v: int
+
+
+class LabelValueDict(TypedDict):
+    v: Label
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('tp', 'value', 'expected'),
+    [
+        pytest.param(Union[list[str], list[Label]], [Label('x')], [{'name': 'x'}], id='list'),
+        pytest.param(Union[list[str], list[Label]], ['x'], ['x'], id='list-first'),
+        pytest.param(Union[dict[str, int], dict[str, Label]], {'a': Label('x')}, {'a': {'name': 'x'}}, id='dict'),
+        pytest.param(Union[Generic1[int], Generic1[Label]], Generic1(Label('x')), {'v': {'name': 'x'}}, id='generic'),
+        pytest.param(Union[IntDict, LabelValueDict], {'v': Label('x')}, {'v': {'name': 'x'}}, id='typed-dict'),
+        pytest.param(Union[list[Tag], list[Label]], [Label('x')], [{'name': 'x'}], id='look-alike-entities'),
+        pytest.param(Union[list[Union[int, str]], list[Label]], [Label('x')], [{'name': 'x'}], id='nested-union'),
+        pytest.param(Union[list[Decimal], list[Label]], [Label('x')], [{'name': 'x'}], id='decimal-items'),
+    ],
+)
+def test_dump_untagged_union_picks_member_by_inner_types(codec, tp, value, expected):
+    assert as_python(codec, Serializer(tp, codec=codec).dump(value)) == expected
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_without_a_full_match_rejects_wrong_scalars(codec):
+    with pytest.raises(SchemaValidationError):
+        Serializer(Union[list[str], list[Label]], codec=codec).dump([1])
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('first', [list[str], list[Decimal]], ids=['str', 'decimal'])
+def test_dump_untagged_union_takes_duck_typed_entity_on_both_paths(codec, first):
+    s = Serializer(Union[first, list[Label]], codec=codec)
+    assert as_python(codec, s.dump([Tag('x')])) == [{'name': 'x'}]
+
+
+def test_dump_untagged_union_runs_member_callbacks():
+    s = Serializer(Union[list[Annotated[str, serialize_with(str.upper)]], list[Label]])
+    assert s.dump(['x']) == ['X']
+    assert s.dump([Label('x')]) == [{'name': 'x'}]
+
+
+_rejected: list[Any] = []
+
+
+def _reject(value: Any) -> Any:
+    _rejected.append(value)
+    raise ValueError('no')
+
+
+@dataclass
+class Nested:
+    item: Union[list['Nested'], dict[str, Annotated[int, serialize_with(_reject)]]]
+
+
+def test_dump_untagged_union_runs_a_rejecting_callback_once():
+    # The member is refused while it is validated; nested unions add no tries of their own.
+    value = Nested({'k': 1})
+    for _ in range(7):
+        value = Nested([value])
+    _rejected.clear()
+    with pytest.raises(Exception, match='no'):
+        Serializer(Nested).dump(value)
+    assert _rejected == [1]
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_keeps_duck_typed_entities_without_a_full_match(codec):
+    # Only one member takes a list, so it is not validated ahead and `[Tag]` dumps duck-typed.
+    s = Serializer(Union[list[Label], dict[str, int]], codec=codec)
+    assert as_python(codec, s.dump([Tag('x')])) == [{'name': 'x'}]
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_of_decimal_and_bool_lists(codec):
+    s = Serializer(Union[list[Decimal], list[bool]], codec=codec)
+    assert as_python(codec, s.dump([True])) == [True]
+
+
+@dataclass
+class XA:
+    x: int
+
+
+@dataclass
+class XB:
+    x: int
+
+
+def test_dump_untagged_union_does_not_rerun_a_callback_that_failed_validation():
+    # The callback fails while the tuple member is validated, so that member is not dumped.
+    calls = []
+
+    def flaky(value):
+        calls.append(value)
+        if len(calls) == 1:
+            raise ValueError('first call')
+        return value
+
+    tp = Union[tuple[Union[list[XA], list[XB]], Annotated[int, serialize_with(flaky)]], dict[str, int]]
+    with pytest.raises(SchemaValidationError):
+        Serializer(tp).dump(([XB(4)], 1))
+    assert calls == [1]
+
+
+class StrTree(TypedDict):
+    v: Optional[str]
+    kids: list['StrTree']
+
+
+class LabelTree(TypedDict):
+    v: Optional[Label]
+    kids: list['LabelTree']
+
+
+_TREES = {str: StrTree, Label: LabelTree}
+
+
+def _same(value: Any) -> Any:
+    return value
+
+
+@dataclass
+class Box(Generic[T]):
+    kind: Literal['box']
+    v: T
+
+
+@dataclass
+class Other:
+    kind: Literal['other']
+
+
+def _tagged(t: Any) -> Any:
+    return Annotated[Union[Box[t], Other], Discriminator('kind')]
+
+
+# A layer between the union and the leaf that tells its members apart, as (annotation, value, dumped).
+_LAYERS = {
+    'list': (lambda t: list[t], lambda v: [v], lambda e: [e]),
+    'optional': (lambda t: list[Optional[t]], lambda v: [v], lambda e: [e]),
+    'dict-value': (lambda t: dict[str, t], lambda v: {'a': v}, lambda e: {'a': e}),
+    'tuple': (lambda t: tuple[t, int], lambda v: (v, 1), lambda e: [e, 1]),
+    'var-tuple': (lambda t: tuple[t, ...], lambda v: (v,), lambda e: [e]),
+    'var-tuple-of-list': (lambda t: tuple[t, ...], lambda v: [v], lambda e: [e]),
+    'sequence-of-tuple': (lambda t: Sequence[t], lambda v: (v,), lambda e: [e]),
+    'sequence-of-list': (lambda t: Sequence[t], lambda v: [v], lambda e: [e]),
+    'sequence-of-deque': (lambda t: Sequence[t], lambda v: deque([v]), lambda e: [e]),
+    'mapping-of-dict': (lambda t: Mapping[str, t], lambda v: {'a': v}, lambda e: {'a': e}),
+    'mapping-of-proxy': (lambda t: Mapping[str, t], lambda v: MappingProxyType({'a': v}), lambda e: {'a': e}),
+    'constrained': (lambda t: Annotated[list[t], MinLength(1)], lambda v: [v], lambda e: [e]),
+    'post-load': (lambda t: list[Annotated[t, post_load(_same)]], lambda v: [v], lambda e: [e]),
+    'deserialize-only': (lambda t: list[Annotated[t, deserialize_with(_same)]], lambda v: [v], lambda e: [e]),
+    'generic': (lambda t: Generic1[t], lambda v: Generic1(v), lambda e: {'v': e}),
+    'discriminated': (
+        lambda t: list[_tagged(t)],
+        lambda v: [Box('box', v)],
+        lambda e: [{'kind': 'box', 'v': e}],
+    ),
+    'recursive': (
+        lambda t: _TREES[t],
+        lambda v: {'v': None, 'kids': [{'v': v, 'kids': []}]},
+        lambda e: {'v': None, 'kids': [{'v': e, 'kids': []}]},
+    ),
+}
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('layer', _LAYERS.values(), ids=_LAYERS.keys())
+def test_dump_untagged_union_picks_member_by_a_leaf_behind_each_layer(codec, layer):
+    wrap, make, dumped = layer
+    tp = Union[wrap(str), wrap(Label)]
+    assert as_python(codec, Serializer(tp, codec=codec).dump(make(Label('x')))) == dumped({'name': 'x'})
+
+
+def test_dump_untagged_union_does_not_retry_a_member_whose_callback_failed():
+    calls = []
+
+    def upper(value):
+        calls.append(value)
+        return value.upper()
+
+    s = Serializer(Union[list[Annotated[str, serialize_with(upper)]], list[str], list[Label]])
+    assert s.dump([Label('x')]) == [{'name': 'x'}]
+    assert calls == [Label('x')]
+
+
+@dataclass
+class BoxLike:
+    kind: str
+    v: int
+
+
+@parametrize_codec_or_dict
+def test_dump_untagged_union_takes_duck_typed_variant_of_a_discriminated_union(codec):
+    s = Serializer(Union[list[_tagged(int)], list[int]], codec=codec)
+    assert as_python(codec, s.dump([BoxLike('box', 4)])) == [{'kind': 'box', 'v': 4}]
+
+
+class SelfEnd(TypedDict):
+    x: int
+
+
+class SelfNode(TypedDict):
+    kids: list[Union['SelfNode', SelfEnd]]
+    x: int
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('root', [Union[SelfNode, SelfEnd], SelfNode], ids=['union', 'node'])
+def test_dump_untagged_union_of_a_value_that_contains_itself_raises(codec, root):
+    value: dict[str, Any] = {'x': 1}
+    value['kids'] = [value, value]
+    with pytest.raises(RecursionError):
+        Serializer(root, codec=codec, max_recursion_depth=24).dump(value)
