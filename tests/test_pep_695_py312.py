@@ -204,3 +204,19 @@ def test_discriminated_union_expands_generic_type_alias_members(codec):
     assert ser.load(ser.dump(Screen(item=Label(), plain=Widget(value=2)))) == Screen(
         item=Label(), plain=Widget(value=2)
     )
+
+
+type OnlyItself = OnlyItself | None
+
+
+@dataclass
+class HoldsOnlyItself:
+    x: OnlyItself
+
+
+def test_load_query_params_of_a_recursive_alias_without_a_value_type_ends():
+    # Forwarding the sequence shape through the alias must not loop on itself (#346).
+    from multidict import MultiDict
+
+    with pytest.raises(RecursionError):
+        Serializer(HoldsOnlyItself).load_query_params(MultiDict([('x', '1')]))

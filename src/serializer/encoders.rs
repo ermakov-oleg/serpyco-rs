@@ -1,5 +1,6 @@
 use rustc_hash::FxHashMap;
 use smallvec::{smallvec, SmallVec};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
@@ -3541,6 +3542,25 @@ impl Encoder for LazyEncoder {
     #[inline(always)]
     fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
         true
+    }
+
+    // Forwarded for `load_query_params`, which asks after build: a type alias reused on a second
+    // field reaches it through this reference (#346). A recursive alias of wrappers only
+    // (`type X = X | None`) would come back here forever, so the hops are bounded.
+    fn is_sequence(&self) -> bool {
+        thread_local!(static HOPS: Cell<u8> = const { Cell::new(0) });
+        let Some(encoder) = self.inner.get() else {
+            return false;
+        };
+        HOPS.with(|hops| {
+            if hops.get() >= 32 {
+                return false;
+            }
+            hops.set(hops.get() + 1);
+            let is_sequence = encoder.is_sequence();
+            hops.set(hops.get() - 1);
+            is_sequence
+        })
     }
 }
 
