@@ -382,6 +382,16 @@ ser.load("abc1")
 >> SchemaValidationError: [ErrorItem(message='"abc1" does not match "^[a-z]+$"', instance_path='')]
 ```
 
+Error messages show the offending value. When the input may carry secrets, pass `hide_input_in_errors=True`: messages
+then name it `value`, and keep the path, bounds and pattern. Messages raised by your own callbacks are passed through as
+they are, and a dict key stays in `instance_path`.
+
+```python
+ser = Serializer(Annotated[str, Pattern('^tok_[a-z0-9]+$')], hide_input_in_errors=True)
+ser.load("s3cr3t")
+>> SchemaValidationError: [ErrorItem(message='value does not match "^tok_[a-z0-9]+$"', instance_path='')]
+```
+
 ### NoneAsDefaultForOptional
 `ForceDefaultForOptional` / `KeepDefaultForOptional` can be used to set None as default value for optional (nullable) fields.
 
