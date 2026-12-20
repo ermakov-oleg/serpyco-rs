@@ -26,7 +26,7 @@ use crate::format::bridge::{
     write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
     wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer, FORMAT_JSON};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -2930,10 +2930,28 @@ impl Encoder for VarTupleEncoder {
     }
 }
 
+/// Whether `encoder.dump_format` takes `value`, as the codec path would pick it. The output is
+/// dropped: callbacks run again in the `dump` that follows.
+#[inline(never)]
+fn dump_format_takes(
+    encoder: &Child,
+    value: &Bound<'_, PyAny>,
+    ctx: &Context,
+) -> SerdeResult<bool> {
+    let mut scratch = Writer::with_capacity(FORMAT_JSON, 0)?;
+    match encoder.dump_format(value, &mut scratch, ctx) {
+        Ok(()) => Ok(true),
+        Err(SerdeError::Schema(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
     pub(crate) repr: Arc<str>,
+    /// Whether two members may take one value; else a member's guard decides alone (#332).
+    pub(crate) may_overlap: bool,
 }
 
 impl Encoder for UnionEncoder {
@@ -2941,8 +2959,16 @@ impl Encoder for UnionEncoder {
     // without it `str | Entity` would return the entity unconverted (#321).
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        for encoder in &self.encoders {
+        for (i, encoder) in self.encoders.iter().enumerate() {
             if !encoder.dump_accepts(value) {
+                continue;
+            }
+            // `dump` passes inner values through unchecked, so when a later member takes this
+            // outer type too, only the validating `dump_format` tells them apart (#332).
+            if self.may_overlap
+                && self.encoders[i + 1..].iter().any(|e| e.dump_accepts(value))
+                && !dump_format_takes(encoder, value, ctx)?
+            {
                 continue;
             }
             match encoder.dump(value, ctx) {

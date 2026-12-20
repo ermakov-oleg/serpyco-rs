@@ -15,7 +15,7 @@ import math
 import operator
 import uuid
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Union
 
 import pytest
 from hypothesis import given, note, strategies as st
@@ -259,3 +259,24 @@ def test_decimal_nan_with_payload_round_trips(codec: Codec | None, text: str) ->
 def test_decimal_load_rejects_near_nan_strings(codec: Codec | None, text: str) -> None:
     with pytest.raises(ValidationError):
         Serializer(Decimal, codec=codec).load(text if codec is None else dump_any(codec, text))
+
+
+@parametrize_codec
+@given(data=st.data())
+def test_untagged_union_of_one_outer_type_picks_the_same_member_on_both_paths(
+    codec: Codec, data: st.DataObject
+) -> None:
+    # Members told apart only by inner types: the dict path checks them only inside a union (#332).
+    first, second = data.draw(shapes(codec)), data.draw(shapes(codec))
+    annotation = Union[list[first.annotation], list[second.annotation]]
+    value = data.draw(st.lists(second.values, max_size=3))
+    by_dict = Serializer(annotation).dump(value)
+    by_codec = Serializer(annotation, codec=codec).dump(value)
+    assert_same(load_any(codec, by_codec), _as_wire(by_dict, codec))
+    # Both paths share the pick, so check it apart from it: a value the first member rejects
+    # on the codec path dumps as the second member alone dumps it.
+    try:
+        Serializer(list[first.annotation], codec=codec).dump(value)
+    except ValidationError:
+        alone = Serializer(list[second.annotation], codec=codec).dump(value)
+        assert_same(load_any(codec, by_codec), load_any(codec, alone))
