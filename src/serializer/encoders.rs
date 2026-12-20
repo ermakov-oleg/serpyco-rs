@@ -984,8 +984,14 @@ impl Encoder for DictionaryEncoder {
         if let Ok(dict) = value.cast::<PyDict>() {
             let result_dict = create_py_dict_known_size(dict.py(), dict.len())?;
             for (k, v) in dict.iter() {
-                let key = self.key_encoder.dump(&k, ctx)?;
-                let value = self.value_encoder.dump(&v, ctx)?;
+                let key = self.key_encoder.dump(&k, ctx).map_err(|mut e| {
+                    e.push_key(&k);
+                    e
+                })?;
+                let value = self.value_encoder.dump(&v, ctx).map_err(|mut e| {
+                    e.push_key(&k);
+                    e
+                })?;
                 if !self.omit_none || !value.is_none() {
                     py_dict_set_item(&result_dict, key.as_ptr(), value)?;
                 }
@@ -1047,20 +1053,36 @@ impl Encoder for DictionaryEncoder {
                 if self.omit_none {
                     // Key is always dumped (validated) even when the None value is
                     // omitted; write key+value, then roll back if it encoded null.
-                    let key = self.key_encoder.dump(&k, ctx)?;
+                    let key = self.key_encoder.dump(&k, ctx).map_err(|mut e| {
+                        e.push_key(&k);
+                        e
+                    })?;
                     let cp = writer.checkpoint();
                     write_typed_map_key(&key, writer)?;
                     let value_start = writer.position();
-                    self.value_encoder.dump_format(&v, writer, ctx)?;
+                    self.value_encoder
+                        .dump_format(&v, writer, ctx)
+                        .map_err(|mut e| {
+                            e.push_key(&k);
+                            e
+                        })?;
                     if writer.tail_is_null(value_start) {
                         writer.rollback(cp);
                     } else {
                         writer.item_end();
                     }
                 } else {
-                    let key = self.key_encoder.dump(&k, ctx)?;
+                    let key = self.key_encoder.dump(&k, ctx).map_err(|mut e| {
+                        e.push_key(&k);
+                        e
+                    })?;
                     write_typed_map_key(&key, writer)?;
-                    self.value_encoder.dump_format(&v, writer, ctx)?;
+                    self.value_encoder
+                        .dump_format(&v, writer, ctx)
+                        .map_err(|mut e| {
+                            e.push_key(&k);
+                            e
+                        })?;
                     writer.item_end();
                 }
             }
@@ -1271,7 +1293,10 @@ fn array_dump_items<'a, E: Encoder + ?Sized>(
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        let val = e.dump(&item, ctx)?;
+        let val = e.dump(&item, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?;
         py_list_set_item(result, index, val);
     }
     Ok(())
@@ -1306,7 +1331,10 @@ fn array_dump_format_items<E: Encoder + ?Sized>(
 ) -> SerdeResult<()> {
     for index in 0..size {
         let item = py_list_get_item(list, index)?;
-        e.dump_format(&item, writer, ctx)?;
+        e.dump_format(&item, writer, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?;
         writer.item_end();
     }
     Ok(())
@@ -1441,7 +1469,11 @@ fn tuple_dump_items<'a, E: Encoder + ?Sized>(
     ctx: &Context,
 ) -> SerdeResult<()> {
     for (index, item) in tuple.iter_borrowed().enumerate() {
-        py_list_set_item(result, index, e.dump(&item, ctx)?);
+        let val = e.dump(&item, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?;
+        py_list_set_item(result, index, val);
     }
     Ok(())
 }
@@ -1453,8 +1485,11 @@ fn tuple_dump_format_items<E: Encoder + ?Sized>(
     writer: &mut Writer,
     ctx: &Context,
 ) -> SerdeResult<()> {
-    for item in tuple.iter_borrowed() {
-        e.dump_format(&item, writer, ctx)?;
+    for (index, item) in tuple.iter_borrowed().enumerate() {
+        e.dump_format(&item, writer, ctx).map_err(|mut err| {
+            err.push_index(index);
+            err
+        })?;
         writer.item_end();
     }
     Ok(())
@@ -1861,11 +1896,19 @@ fn dump_object_streaming<S: StreamingObject>(
         };
         // Mirror the dict-path write condition: only optional fields under
         // omit_none need the dumped value first.
+        let at_field = |mut e: SerdeError| {
+            e.push_key(field.name.bind(value.py()).as_any());
+            e
+        };
         if !field.required && enc.omit_none() {
-            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)?;
+            dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)
+                .map_err(at_field)?;
         } else {
             writer.map_key_encoded(&field.dump_key);
-            field.encoder.dump_format(&field_val, writer, ctx)?;
+            field
+                .encoder
+                .dump_format(&field_val, writer, ctx)
+                .map_err(at_field)?;
             writer.item_end();
         }
     }
@@ -2094,7 +2137,10 @@ impl Encoder for EntityEncoder {
         let dict = create_py_dict_known_size(value.py(), self.fields.len())?;
         for field in &self.fields {
             let field_val = self.read_field(value, field)?;
-            let dump_result = field.encoder.dump(&field_val, ctx)?;
+            let dump_result = field.encoder.dump(&field_val, ctx).map_err(|mut e| {
+                e.push_key(field.name.bind(value.py()).as_any());
+                e
+            })?;
             if field.required || !self.omit_none || !dump_result.is_none() {
                 if field.is_flattened {
                     let mapping = dump_result
@@ -2303,7 +2349,10 @@ impl Encoder for TypedDictEncoder {
                     continue;
                 }
             };
-            let dump_result = field.encoder.dump(&field_val, ctx)?;
+            let dump_result = field.encoder.dump(&field_val, ctx).map_err(|mut e| {
+                e.push_key(field.name.bind(value.py()).as_any());
+                e
+            })?;
             if field.required || !self.omit_none || !dump_result.is_none() {
                 if field.is_flattened {
                     let mapping = dump_result
@@ -2727,7 +2776,10 @@ impl Encoder for TupleEncoder {
             let result = create_py_list(value.py(), seq_len)?;
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                let val = encoder.dump(&item, ctx)?;
+                let val = encoder.dump(&item, ctx).map_err(|mut e| {
+                    e.push_index(index);
+                    e
+                })?;
                 py_list_set_item(&result, index, val);
             }
 
@@ -2775,7 +2827,10 @@ impl Encoder for TupleEncoder {
             writer.begin_array(Len::Exact(seq_len));
             for (index, encoder) in self.encoders.iter().enumerate() {
                 let item = seq.get_item(index)?;
-                encoder.dump_format(&item, writer, ctx)?;
+                encoder.dump_format(&item, writer, ctx).map_err(|mut e| {
+                    e.push_index(index);
+                    e
+                })?;
                 writer.item_end();
             }
             writer.end_array();
