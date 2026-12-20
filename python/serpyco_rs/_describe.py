@@ -156,7 +156,7 @@ class _TypeResolver:
 
                 return (
                     RecursionHolder(
-                        name=_generate_name(t, ref),
+                        name=_generate_name(t, metadata.key),
                         state_key=ref,
                         meta=context,
                         custom_encoder=None,
@@ -190,7 +190,7 @@ class _TypeResolver:
         custom_encoder = annotations.get(CustomEncoder)
         json_ext = annotations.get(JsonSchemaExtension)
         json_schema_extensions = json_ext.schema if json_ext else None
-        name = _generate_name(t, ref)
+        name = _generate_name(t, annotations.key)
 
         if self.custom_type_resolver and (custom_type := self.custom_type_resolver(t)):
             if custom_encoder is None:
@@ -261,7 +261,7 @@ class _TypeResolver:
         if dataclasses.is_dataclass(origin) or _is_attrs(origin) or is_typeddict(origin):
             entity_type = self._describe_entity(
                 t=t,
-                name=_generate_name(t, ref),
+                name=name,
                 custom_encoder=custom_encoder,
             )
             return entity_type
@@ -668,15 +668,21 @@ def _apply_format(f: FieldFormat | None, value: str) -> str:
 _NAME_CACHE: dict[str, int] = {}
 
 
-@cache
-def _generate_name(cls: Any, ref: str) -> str:
+def _generate_name(cls: Any, metadata_key: str) -> str:
     """
     Generate unique name for entity type.
 
     We need unique name to avoid name conflicts in generated json schema,
     when we have one entity with different Annotated metadata (like FieldFormat).
     """
-    name = _type_repr(cls).removeprefix("<class '").removesuffix("'>")
+    # Keyed by the type itself, not its id: `A | B` or `list[A]` is a new, equal object each time
+    # it is written, and must keep its name across serializers. The repr keeps `B | A` apart.
+    return _generate_unique_name(cls, _type_repr(cls), metadata_key)
+
+
+@cache
+def _generate_unique_name(cls: Any, cls_repr: str, metadata_key: str) -> str:
+    name = cls_repr.removeprefix("<class '").removesuffix("'>")
     if name not in _NAME_CACHE:
         _NAME_CACHE[name] = 0
         return name

@@ -634,6 +634,34 @@ class TestJsonSchemaBuilder:
             }
         }
 
+    def test_build__keeps_classes_of_one_name_apart_across_serializers(self):
+        def item(field: type) -> type:
+            @dataclass
+            class Item:
+                v: field  # type: ignore[valid-type]
+
+            return Item
+
+        int_item, str_item = item(int), item(str)
+
+        @dataclass
+        class Orders:
+            items: list[int_item]  # type: ignore[valid-type]
+
+        @dataclass
+        class Users:
+            items: list[str_item]  # type: ignore[valid-type]
+
+        name = 'tests.json_schema.test_convert.TestJsonSchemaBuilder.test_build__keeps_classes_of_one_name_apart_across_serializers.<locals>.item.<locals>.Item'
+        builder = JsonSchemaBuilder()
+        for _ in range(3):
+            builder.build(Serializer(Orders))
+            builder.build(Serializer(Users))
+        definitions = builder.get_definitions()
+        assert definitions[name]['properties'] == {'v': {'type': 'integer', 'format': 'int64'}}
+        assert definitions[f'{name}1']['properties'] == {'v': {'type': 'string'}}
+        assert f'{name}2' not in definitions
+
     def test_build__add_dialect_uri(self):
         serializer = Serializer(int)
         schema_builder = JsonSchemaBuilder(add_dialect_uri=True)

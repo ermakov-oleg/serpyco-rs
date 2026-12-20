@@ -3,7 +3,7 @@ import sys
 
 import pytest
 from hypothesis import HealthCheck, settings
-from serpyco_rs._describe import _NAME_CACHE, _generate_name
+from serpyco_rs._describe import _NAME_CACHE, _generate_unique_name
 
 
 # Derandomized, so a failure (or a crash, which leaves no shrunk example) reproduces on rerun and
@@ -26,4 +26,4 @@ if sys.version_info[:2] < (3, 12):
 def _clear_name_cache():
     # Clear the name cache before each test to avoid side effects between tests
     _NAME_CACHE.clear()
-    _generate_name.cache_clear()
+    _generate_unique_name.cache_clear()
