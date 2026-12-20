@@ -277,6 +277,20 @@ pub(crate) struct SchemaError {
 }
 
 impl SchemaError {
+    /// How close a failed untagged-union member came to matching (#309): a deeper path is
+    /// closer, and at one depth a missing field or a tag mismatch only says "not this member".
+    pub(crate) fn closeness(&self) -> usize {
+        let weak = matches!(
+            self.message,
+            Message::MissingProperty { .. }
+                | Message::NotOneOf { .. }
+                | Message::WireNotOneOf { .. }
+                | Message::UnknownDiscriminator { .. }
+                | Message::UnknownDiscriminatorObj { .. }
+        );
+        2 * self.path.depth() + usize::from(!weak)
+    }
+
     /// Build from an unrendered [`Message`] — the constructor used on paths a
     /// union probes, where the error is usually thrown away.
     pub(crate) fn deferred(message: Message) -> Self {

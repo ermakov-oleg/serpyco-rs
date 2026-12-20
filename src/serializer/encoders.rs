@@ -2946,6 +2946,40 @@ fn dump_format_takes(
     }
 }
 
+/// The failed member errors of an untagged union, reduced to the one that came closest to
+/// matching (#309). It is reported only if it is a real fault inside the value and no other
+/// member came as close; otherwise the union's own "not of type" says more.
+#[derive(Default)]
+struct ClosestMember {
+    error: Option<SchemaError>,
+    tied: bool,
+}
+
+impl ClosestMember {
+    /// A wrong field type, or anything deeper than the member's own fields.
+    const REPORTED: usize = 3;
+
+    #[inline(always)]
+    fn offer(&mut self, e: SchemaError) {
+        let closeness = e.closeness();
+        if closeness < Self::REPORTED {
+            return;
+        }
+        match self.error.as_ref().map(SchemaError::closeness) {
+            Some(best) if best > closeness => {}
+            Some(best) if best == closeness => self.tied = true,
+            _ => {
+                self.error = Some(e);
+                self.tied = false;
+            }
+        }
+    }
+
+    fn into_error(self) -> Option<SerdeError> {
+        self.error.filter(|_| !self.tied).map(SerdeError::Schema)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnionEncoder {
     pub(crate) encoders: Vec<Child>,
@@ -2982,14 +3016,17 @@ impl Encoder for UnionEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let mut closest = ClosestMember::default();
         for encoder in &self.encoders {
             match encoder.load(value, ctx) {
                 Ok(v) => return Ok(v),
-                Err(SerdeError::Schema(_)) => continue,
+                Err(SerdeError::Schema(e)) => closest.offer(e),
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
         }
-        Err(invalid_type_err(Arc::clone(&self.repr), value))
+        Err(closest
+            .into_error()
+            .unwrap_or_else(|| invalid_type_err(Arc::clone(&self.repr), value)))
     }
 
     // Probe each member's *validating* dump_format; the first that succeeds is
@@ -3048,6 +3085,7 @@ impl Encoder for UnionEncoder {
         // `take_raw_value` already advanced the main cursor, so a member that
         // consumes its sub-parser only partially cannot corrupt it.
         let span = parser.take_raw_value()?;
+        let mut closest = ClosestMember::default();
         for encoder in &self.encoders {
             if !encoder.accepts_kind(kind) {
                 continue;
@@ -3055,9 +3093,12 @@ impl Encoder for UnionEncoder {
             let mut sub = parser.sub_parser(span);
             match encoder.load_format(py, &mut sub, ctx) {
                 Ok(v) => return Ok(v),
-                Err(SerdeError::Schema(_)) => continue,
+                Err(SerdeError::Schema(e)) => closest.offer(e),
                 Err(e @ SerdeError::Py(_)) => return Err(e),
             }
+        }
+        if let Some(e) = closest.into_error() {
+            return Err(e);
         }
         let raw = parser.value_repr(span)?;
         Err(wrong_type_shared_err(&self.repr, raw))

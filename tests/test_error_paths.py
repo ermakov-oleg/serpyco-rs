@@ -173,19 +173,70 @@ def test_post_load_value_error(codec):
     assert str(exc.__cause__) == 'boom'
 
 
-# The union's own message embeds the input rendered by the format (Python repr for dict/msgpack, compact JSON);
-# the union's repr differs across Python versions.
-UNION_MESSAGE = {
-    None: f'{{\'items\': [1]}} is not of type "{Union[A, B]!r}"',
-    'json': f'{{"items":[1]}} is not of type "{Union[A, B]!r}"',
-    'msgpack': f'{{\'items\': [1]}} is not of type "{Union[A, B]!r}"',
-}
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    'value',
+    [
+        pytest.param([1], id='not-an-object'),
+        # Both members fail at `items/0`: nothing tells which one was meant.
+        pytest.param({'items': [1]}, id='tie'),
+    ],
+)
+def test_untagged_union_reports_itself_when_no_member_is_closest(codec, value):
+    (message, path), *rest = load_errors(codec, Union[A, B], value)
+    assert (message.endswith(f'is not of type "{Union[A, B]!r}"'), path, rest) == (True, '', [])
+
+
+@dataclass
+class Lives:
+    kind: Literal['cat']
+    lives: int
+
+
+@dataclass
+class Good:
+    kind: Literal['dog']
+    good: bool
 
 
 @parametrize_codec_or_dict
-def test_untagged_union_deep_miss(codec):
-    name = None if codec is None else codec._name
-    assert load_errors(codec, Union[A, B], {'items': [1]}) == [(UNION_MESSAGE[name], '')]
+@pytest.mark.parametrize('tp', [Union[Lives, Good], Union[Good, Lives]], ids=['cat-first', 'dog-first'])
+def test_untagged_union_reports_a_real_error_over_a_literal_mismatch(codec, tp):
+    # A literal mismatch only says "another member" (#309).
+    assert load_errors(codec, tp, {'kind': 'cat', 'lives': 'nine'}) == [('"nine" is not of type "integer"', 'lives')]
+
+
+@dataclass
+class Point:
+    x: int
+    y: int
+
+
+@dataclass
+class Named:
+    id: int
+    name: str
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize('tp', [Union[Point, Named], Union[Named, Point]], ids=['point-first', 'named-first'])
+def test_untagged_union_reports_a_real_error_over_a_missing_field(codec, tp):
+    # Point misses `x`: not its shape, while Named got as far as a wrong type.
+    assert load_errors(codec, tp, {'id': 1, 'name': 5}) == [('5 is not of type "string"', 'name')]
+
+
+@parametrize_codec_or_dict
+def test_untagged_union_with_only_missing_fields_reports_itself(codec):
+    (message, path), *rest = load_errors(codec, Union[Point, Named], {'id': 1})
+    assert (message.endswith(f'is not of type "{Union[Point, Named]!r}"'), path, rest) == (True, '', [])
+
+
+@parametrize_codec_or_dict
+def test_untagged_union_reports_the_member_that_got_deepest(codec):
+    # B fails at `items/1`, deeper than the wrong type of Point's `x`.
+    assert load_errors(codec, Union[Point, B], {'x': 'a', 'items': ['x', 2]}) == [
+        ('2 is not of type "string"', 'items/1')
+    ]
 
 
 def test_load_query_params_bad_int():
