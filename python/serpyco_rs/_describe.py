@@ -688,6 +688,8 @@ def _class_ids(t: Any) -> tuple[int, ...]:
         current = pending.pop()
         if isinstance(current, type):
             ids.append(id(current))
+        elif isinstance(origin := get_origin(current), type):
+            ids.append(id(origin))
         pending.extend(reversed(get_args(current)))
     return tuple(ids)
 
