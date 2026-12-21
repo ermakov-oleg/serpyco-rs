@@ -686,10 +686,12 @@ def _class_ids(t: Any) -> tuple[int, ...]:
     pending = [t]
     while pending:
         current = pending.pop()
-        if isinstance(current, type):
-            ids.append(id(current))
-        elif isinstance(origin := get_origin(current), type):
+        # The origin first: on Python 3.10 an alias like `list[int]` also passes `isinstance(_, type)`.
+        origin = get_origin(current)
+        if isinstance(origin, type):
             ids.append(id(origin))
+        elif origin is None and isinstance(current, type):
+            ids.append(id(current))
         pending.extend(reversed(get_args(current)))
     return tuple(ids)
 
