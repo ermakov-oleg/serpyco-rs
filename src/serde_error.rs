@@ -191,22 +191,32 @@ pub(crate) enum Message {
 }
 
 impl Message {
-    fn render(self, py: Python<'_>) -> String {
+    /// With `hide_input`, "value" stands in for the input (#310); bounds, patterns and names stay.
+    fn render(self, py: Python<'_>, hide_input: bool) -> String {
+        let input = |show: &dyn Fn() -> String| {
+            if hide_input {
+                "value".to_owned()
+            } else {
+                show()
+            }
+        };
         match self {
             Message::Text(text) => text,
             Message::NotOfType { value, expected } => format!(
                 r#"{} is not of type "{}""#,
-                fmt_py(value.bind(py)),
+                input(&|| fmt_py(value.bind(py)).to_string()),
                 expected.render(py)
             ),
             Message::NotOfTypeDump { value, expected } => format!(
-                r#""{}" is not of type "{}""#,
-                value.bind(py),
+                r#"{} is not of type "{}""#,
+                input(&|| format!(r#""{}""#, value.bind(py))),
                 expected.render(py)
             ),
-            Message::NotOneOf { value, items } => {
-                format!("{} is not one of {}", fmt_py(value.bind(py)), items)
-            }
+            Message::NotOneOf { value, items } => format!(
+                "{} is not one of {}",
+                input(&|| fmt_py(value.bind(py)).to_string()),
+                items
+            ),
             Message::MissingProperty { name } => {
                 format!(r#""{}" is a required property"#, name.bind(py))
             }
@@ -216,55 +226,63 @@ impl Message {
             ),
             Message::BelowMin { value, min } => format!(
                 "{} is less than the minimum of {}",
-                value.render(py),
+                input(&|| value.render(py)),
                 min.render(py)
             ),
             Message::AboveMax { value, max } => format!(
                 "{} is greater than the maximum of {}",
-                value.render(py),
+                input(&|| value.render(py)),
                 max.render(py)
             ),
-            Message::StrTooShort { value, min } => {
-                format!(r#""{}" is shorter than {min} characters"#, value.bind(py))
-            }
-            Message::StrTooLong { value, max } => {
-                format!(r#""{}" is longer than {max} characters"#, value.bind(py))
-            }
-            Message::TooFewItems { value, min } => {
-                format!(r#"{} has less than {min} items"#, value.bind(py))
-            }
-            Message::TooManyItems { value, max } => {
-                format!(r#"{} has more than {max} items"#, value.bind(py))
-            }
-            Message::TooFewProperties { value, min } => {
-                format!(r#"{} has less than {min} properties"#, value.bind(py))
-            }
-            Message::TooManyProperties { value, max } => {
-                format!(r#"{} has more than {max} properties"#, value.bind(py))
-            }
+            Message::StrTooShort { value, min } => format!(
+                "{} is shorter than {min} characters",
+                input(&|| format!(r#""{}""#, value.bind(py)))
+            ),
+            Message::StrTooLong { value, max } => format!(
+                "{} is longer than {max} characters",
+                input(&|| format!(r#""{}""#, value.bind(py)))
+            ),
+            Message::TooFewItems { value, min } => format!(
+                "{} has less than {min} items",
+                input(&|| value.bind(py).to_string())
+            ),
+            Message::TooManyItems { value, max } => format!(
+                "{} has more than {max} items",
+                input(&|| value.bind(py).to_string())
+            ),
+            Message::TooFewProperties { value, min } => format!(
+                "{} has less than {min} properties",
+                input(&|| value.bind(py).to_string())
+            ),
+            Message::TooManyProperties { value, max } => format!(
+                "{} has more than {max} properties",
+                input(&|| value.bind(py).to_string())
+            ),
             Message::PatternMismatch { value, pattern } => format!(
-                r#""{}" does not match "{}""#,
-                value.bind(py),
+                r#"{} does not match "{}""#,
+                input(&|| format!(r#""{}""#, value.bind(py))),
                 pattern.source()
             ),
-            Message::UnknownDiscriminator { key, keys } => {
-                format!(r#""{key}" is not one of [{keys}] discriminator values"#)
-            }
+            Message::UnknownDiscriminator { key, keys } => format!(
+                "{} is not one of [{keys}] discriminator values",
+                input(&|| format!(r#""{key}""#))
+            ),
             Message::UnknownDiscriminatorObj { key, keys } => format!(
-                r#""{}" is not one of [{keys}] discriminator values"#,
-                key.bind(py)
+                "{} is not one of [{keys}] discriminator values",
+                input(&|| format!(r#""{}""#, key.bind(py)))
             ),
             Message::WireNotOfType { raw, expected } => format!(
                 r#"{} is not of type "{expected}""#,
-                String::from_utf8_lossy(&raw)
+                input(&|| String::from_utf8_lossy(&raw).into_owned())
             ),
             Message::WireNotOfTypeShared { raw, expected } => format!(
                 r#"{} is not of type "{expected}""#,
-                String::from_utf8_lossy(&raw)
+                input(&|| String::from_utf8_lossy(&raw).into_owned())
             ),
-            Message::WireNotOneOf { raw, items } => {
-                format!("{} is not one of {items}", String::from_utf8_lossy(&raw))
-            }
+            Message::WireNotOneOf { raw, items } => format!(
+                "{} is not one of {items}",
+                input(&|| String::from_utf8_lossy(&raw).into_owned())
+            ),
         }
     }
 }
@@ -360,7 +378,7 @@ impl SerdeError {
     }
 
     /// Single conversion point to a Python error — invoked at the FFI boundary.
-    pub(crate) fn into_py_err(self) -> PyErr {
+    pub(crate) fn into_py_err(self, hide_input: bool) -> PyErr {
         match self {
             SerdeError::Py(err) => err,
             SerdeError::Schema(s) => Python::attach(|py| {
@@ -369,8 +387,9 @@ impl SerdeError {
                     let nested = cause.value(py).cast::<SchemaValidationError>().ok()?;
                     nested.try_borrow().ok()?.rerooted_errors(py, &path)
                 });
-                let errors =
-                    nested.unwrap_or_else(|| vec![ErrorItem::new(s.message.render(py), path)]);
+                let errors = nested.unwrap_or_else(|| {
+                    vec![ErrorItem::new(s.message.render(py, hide_input), path)]
+                });
                 let py_err = PyErr::from_type(
                     PyType::new::<SchemaValidationError>(py),
                     ("Schema validation failed".to_string(), errors),

@@ -87,6 +87,7 @@ class Serializer(Generic[_T, _CodecT]):
         custom_type_resolver: Callable[[Any], CustomType[Any, Any] | None] | None = None,
         codec: _CodecT = None,  # type: ignore[assignment]
         max_recursion_depth: int = 1000,
+        hide_input_in_errors: bool = False,
     ) -> None:
         """
         Create a serializer for the given type.
@@ -109,6 +110,10 @@ class Serializer(Generic[_T, _CodecT]):
             `RecursionError`. Guards against stack overflow on cyclic graphs and pathologically deep input.
             Lower this on platforms with a small thread stack (e.g. Windows defaults to ~1 MiB); raise it
             for genuinely deeply-nested schemas on a fatter stack.
+        :param hide_input_in_errors: If True, validation error messages name the value as `value` instead of
+            showing it (`value does not match "^tok_"`), so secrets in the input stay out of logs. `instance_path`,
+            bounds and patterns are kept. Messages raised by your own callbacks are passed through as they are, and a
+            dict key stays in `instance_path`.
         """
         if camelcase_fields:
             t = cast(TypeForm[_T], Annotated[t, CamelCase])
@@ -119,7 +124,9 @@ class Serializer(Generic[_T, _CodecT]):
         self._type_info = describe_type(t, custom_type_resolver=custom_type_resolver)
         self._schema = get_json_schema(self._type_info)
         self._codec = codec
-        self._encoder: _Serializer[_T] = _Serializer(self._type_info, naive_datetime_to_utc, max_recursion_depth)
+        self._encoder: _Serializer[_T] = _Serializer(
+            self._type_info, naive_datetime_to_utc, max_recursion_depth, hide_input_in_errors
+        )
 
     @overload
     def dump(self: 'Serializer[_T, None]', value: _T, *, codec: None = None) -> Any: ...

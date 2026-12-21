@@ -43,10 +43,18 @@ type CustomEncoderFns = (Option<Py<PyAny>>, Option<Py<PyAny>>);
 pub struct Serializer {
     pub(crate) encoder: Box<TEncoder>,
     pub(crate) max_recursion_depth: usize,
+    hide_input_in_errors: bool,
     /// Byte length of the last `dump_bytes` output, used to pre-size the next
     /// one's buffer. Relaxed: a stale value only costs a re-grow.
     /// Measured: dropping this costs ~0.5% Ir dumping an 8.5KB github-issue payload (mean of 5 runs); see PR #272.
     last_dump_len: AtomicUsize,
+}
+
+impl Serializer {
+    #[cold]
+    fn py_err(&self, err: SerdeError) -> PyErr {
+        err.into_py_err(self.hide_input_in_errors)
+    }
 }
 
 /// Floor for the dump buffer, and the slack added on top of the size hint so a
@@ -60,6 +68,7 @@ impl Serializer {
         type_info: &Bound<'_, PyAny>,
         naive_datetime_to_utc: bool,
         max_recursion_depth: usize,
+        hide_input_in_errors: bool,
     ) -> PyResult<Self> {
         let obj_type = get_object_type(type_info)?;
         let mut encoder_state = EncoderState::new();
@@ -75,6 +84,7 @@ impl Serializer {
             // depend on the PGO training mix.
             .into_dyn(),
             max_recursion_depth,
+            hide_input_in_errors,
             last_dump_len: AtomicUsize::new(0),
         };
         Ok(serializer)
@@ -83,17 +93,13 @@ impl Serializer {
     #[inline]
     pub fn dump<'py>(&'py self, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let ctx = Context::new(false, self.max_recursion_depth);
-        self.encoder
-            .dump(value, &ctx)
-            .map_err(SerdeError::into_py_err)
+        self.encoder.dump(value, &ctx).map_err(|e| self.py_err(e))
     }
 
     #[inline]
     pub fn load<'py>(&'py self, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let ctx = Context::new(false, self.max_recursion_depth);
-        self.encoder
-            .load(value, &ctx)
-            .map_err(SerdeError::into_py_err)
+        self.encoder.load(value, &ctx).map_err(|e| self.py_err(e))
     }
 
     #[inline]
@@ -108,7 +114,7 @@ impl Serializer {
         let mut writer = Writer::with_capacity(format, hint.max(DUMP_BUF_MIN) + hint / 8)?;
         self.encoder
             .dump_format(value, &mut writer, &ctx)
-            .map_err(SerdeError::into_py_err)?;
+            .map_err(|e| self.py_err(e))?;
         let out = writer.as_bytes();
         self.last_dump_len.store(out.len(), Ordering::Relaxed);
         Ok(PyBytes::new(py, out))
@@ -126,12 +132,12 @@ impl Serializer {
         let ctx = Context::new(false, self.max_recursion_depth);
         match self.encoder.load_format(py, &mut parser, &ctx) {
             Ok(value) => {
-                parser.finish().map_err(SerdeError::into_py_err)?;
+                parser.finish().map_err(|e| self.py_err(e))?;
                 Ok(value)
             }
             // No finish() on error: a schema error leaves the cursor mid-document, so
             // finish() would mask it with a spurious trailing-garbage DecodeError.
-            Err(err) => Err(err.into_py_err()),
+            Err(err) => Err(self.py_err(err)),
         }
     }
 
@@ -190,7 +196,7 @@ impl Serializer {
         // its inner encoder, so loading via the view would skip the root's constraints.
         self.encoder
             .load(&new_data, &ctx)
-            .map_err(SerdeError::into_py_err)
+            .map_err(|e| self.py_err(e))
     }
 }
 
