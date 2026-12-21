@@ -36,8 +36,8 @@ def aggregate():
 
         for each in data['benchmarks']:
             res[each['group']][each['extra_info']['lib']] = {
-                'data': [val * 1000 for val in each['stats']['data']],
-                'median': each['stats']['median'] * 1000,
+                'data': [val * 1_000_000 for val in each['stats']['data']],
+                'median': each['stats']['median'] * 1_000_000,
                 'ops': each['stats']['ops'],
                 'correct': each['extra_info']['correct'],
             }
@@ -48,7 +48,7 @@ def tab(obj):
     buf = io.StringIO()
     headers = (
         'Library',
-        'Median latency (milliseconds)',
+        'Median latency (microseconds)',
         'Operations per second',
         'Relative (latency)',
     )
@@ -68,7 +68,7 @@ def tab(obj):
         baseline = table[0][1]
         for each in table:
             each[3] = '%.2f' % (each[1] / baseline) if isinstance(each[1], float) else None
-            each[1] = '%.2f' % each[1] if isinstance(each[1], float) else None
+            each[1] = '%.1f' % each[1] if isinstance(each[1], float) else None
         buf.write(tabulate(table, headers, tablefmt='github') + '\n')
 
     return buf.getvalue()
