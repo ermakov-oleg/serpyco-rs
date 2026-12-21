@@ -671,6 +671,35 @@ class TestJsonSchemaBuilder:
         assert definitions[f'{name}1']['properties'] == {'v': {'type': 'string'}}
         assert f'{name}2' not in definitions
 
+    def test_build__keeps_reused_aliases_of_equal_classes_apart(self):
+        def item(field: type) -> type:
+            @dataclass
+            class Item(metaclass=_EqualByName):
+                v: field  # type: ignore[valid-type]
+
+            return Item
+
+        # Equal and of one repr, as their items compare equal; each reused, so the fields share a definition.
+        ints, strs = list[item(int)], list[item(str)]  # type: ignore[misc]
+
+        @dataclass
+        class Both:
+            i1: ints  # type: ignore[valid-type]
+            i2: ints  # type: ignore[valid-type]
+            s1: strs  # type: ignore[valid-type]
+            s2: strs  # type: ignore[valid-type]
+
+        builder = JsonSchemaBuilder()
+        builder.build(Serializer(Both))
+        definitions = builder.get_definitions()
+
+        def item_type(field: str) -> str:
+            ref = definitions[f'{Both.__module__}.{Both.__qualname__}']['properties'][field]['$ref']
+            array = definitions[ref.rsplit('/', 1)[1]]
+            return definitions[array['items']['$ref'].rsplit('/', 1)[1]]['properties']['v']['type']
+
+        assert [item_type(f) for f in ('i1', 'i2', 's1', 's2')] == ['integer', 'integer', 'string', 'string']
+
     def test_build__add_dialect_uri(self):
         serializer = Serializer(int)
         schema_builder = JsonSchemaBuilder(add_dialect_uri=True)
