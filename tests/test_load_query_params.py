@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Literal, TypedDict, Union
+from typing import Annotated, Literal, Optional, TypedDict, Union
 
 import pytest
 import serpyco_rs
@@ -235,3 +235,27 @@ def test_load_query_params__dict_length_bound():
     assert e.value.errors == [
         serpyco_rs.ErrorItem(message="{'a': '1', 'b': '2'} has more than 1 properties", instance_path='')
     ]
+
+
+_IntList = list[int]
+_IntTuple = tuple[int, ...]
+_IntPair = tuple[int, int]
+
+
+@dataclass
+class _ReusedAliases:
+    a: _IntList
+    b: _IntList
+    c: _IntTuple
+    d: _IntTuple
+    e: _IntPair
+    f: _IntPair
+    g: Optional[_IntList]
+
+
+def test_load_query_params__second_field_of_a_reused_alias_is_a_sequence():
+    # The second field of each alias reaches its encoder through a lazy reference (#346).
+    params = MultiDict([(name, str(i)) for name in 'abcdefg' for i in (1, 2)])
+    assert serpyco_rs.Serializer(_ReusedAliases).load_query_params(params) == _ReusedAliases(
+        a=[1, 2], b=[1, 2], c=(1, 2), d=(1, 2), e=(1, 2), f=(1, 2), g=[1, 2]
+    )

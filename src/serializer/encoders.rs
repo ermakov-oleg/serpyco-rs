@@ -3514,18 +3514,26 @@ impl Encoder for DateEncoder {
 
 /// Placeholder for a recursive encoder: for a self-referential type we hand out
 /// a `LazyEncoder` and back-fill the inner `Arc` once the outer encoder is built.
+#[derive(Debug, Default)]
+pub(crate) struct LazySlot {
+    pub(crate) encoder: OnceLock<Arc<TEncoder>>,
+    /// Filled with `encoder`, for `load_query_params` (#346): a reference still being built answers
+    /// `false`, so a recursive alias of wrappers only (`type X = X | None`) does not loop.
+    pub(crate) is_sequence: OnceLock<bool>,
+}
+
 /// `OnceLock` makes the back-fill thread-safe under free-threaded Python (written
 /// once during `Serializer::new`, read concurrently after).
 #[derive(Debug, Clone)]
 pub struct LazyEncoder {
-    pub(crate) inner: Arc<OnceLock<Arc<TEncoder>>>,
+    pub(crate) inner: Arc<LazySlot>,
 }
 
 impl Encoder for LazyEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.dump(value, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3536,7 +3544,7 @@ impl Encoder for LazyEncoder {
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.load(value, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3552,7 +3560,7 @@ impl Encoder for LazyEncoder {
         ctx: &Context,
     ) -> SerdeResult<()> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.dump_format(value, writer, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3568,7 +3576,7 @@ impl Encoder for LazyEncoder {
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
         let _guard = ctx.enter_depth()?;
-        match self.inner.get() {
+        match self.inner.encoder.get() {
             Some(encoder) => encoder.load_format(py, parser, ctx),
             None => Err(SerdeError::Py(PyRuntimeError::new_err(
                 "[RUST] Invalid recursive encoder".to_string(),
@@ -3581,6 +3589,10 @@ impl Encoder for LazyEncoder {
     #[inline(always)]
     fn dump_accepts(&self, _value: &Bound<'_, PyAny>) -> bool {
         true
+    }
+
+    fn is_sequence(&self) -> bool {
+        self.inner.is_sequence.get().copied().unwrap_or(false)
     }
 }
 
