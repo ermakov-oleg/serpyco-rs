@@ -611,6 +611,14 @@ def test_one_dataclass_with_different_annotations__should_generate_different_sch
     }
 
 
+class _EqualByName(type):
+    def __eq__(cls, other: object) -> bool:
+        return isinstance(other, type) and cls.__name__ == other.__name__
+
+    def __hash__(cls) -> int:
+        return hash(cls.__name__)
+
+
 class TestJsonSchemaBuilder:
     def test_build__use_custom_ref_prefix(self):
         @dataclass
@@ -634,10 +642,11 @@ class TestJsonSchemaBuilder:
             }
         }
 
-    def test_build__keeps_classes_of_one_name_apart_across_serializers(self):
+    @pytest.mark.parametrize('metaclass', [type, _EqualByName], ids=['plain', 'equal-by-name'])
+    def test_build__keeps_classes_of_one_name_apart_across_serializers(self, metaclass):
         def item(field: type) -> type:
             @dataclass
-            class Item:
+            class Item(metaclass=metaclass):
                 v: field  # type: ignore[valid-type]
 
             return Item
