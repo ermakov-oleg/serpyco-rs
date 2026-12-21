@@ -3,12 +3,12 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Any, Literal, TypedDict, Union
+from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 
 import pytest
 from multidict import MultiDict
 
-from serpyco_rs import SchemaValidationError, Serializer
+from serpyco_rs import JSON, SchemaValidationError, Serializer
 from serpyco_rs.metadata import Alias, Discriminator, Flatten, deserialize_with, post_load
 
 from tests._codecs import dump_any, parametrize_codec_or_dict
@@ -352,7 +352,17 @@ def dump_errors(codec, t, value):
         pytest.param(Sequence[list[int]], ([1], (2,)), '1', id='sequence-item'),
         pytest.param(Mapping[str, list[int]], {'k': (1,)}, 'k', id='mapping-value'),
         pytest.param(dict[str, list[DumpInner]], {'k': [DumpInner(1), 'x']}, 'k/1', id='nested'),
+        pytest.param(list[dict[str, list[int]]], [{'k': (1,)}], '0/k', id='dict-value-under-list'),
+        pytest.param(list[DumpTyped], [{}], '0/t', id='typed-dict-missing-key'),
     ],
 )
 def test_dump_error_reports_path(codec, t, value, path):
     assert dump_errors(codec, t, value) == [path]
+
+
+@pytest.mark.parametrize('codec', [JSON], ids=['json'])
+def test_dump_error_of_an_unwritable_key_reports_the_key(codec):
+    # JSON has no None key; the error is raised writing the key, after the key encoder took it.
+    with pytest.raises(SchemaValidationError) as exc_info:
+        Serializer(list[dict[Optional[int], int]], codec=codec).dump([{None: 1}])
+    assert [e.instance_path for e in exc_info.value.errors] == ['0/None']

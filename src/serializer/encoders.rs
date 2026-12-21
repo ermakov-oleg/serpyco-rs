@@ -20,6 +20,7 @@ use pyo3::{prelude::*, IntoPyObjectExt};
 use uuid::Uuid;
 
 use super::child::{with_child, Child};
+use crate::error_path::ErrorPath;
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::bridge::{
     invalid_number_err, parse_any, parse_map_key_any, write_any, write_non_str_map_key,
@@ -977,6 +978,37 @@ fn ambiguous_json_key_err() -> SerdeError {
     .into()
 }
 
+impl DictionaryEncoder {
+    #[inline(always)]
+    fn dump_format_entry(
+        &self,
+        k: &Bound<'_, PyAny>,
+        v: &Bound<'_, PyAny>,
+        writer: &mut Writer,
+        ctx: &Context,
+    ) -> SerdeResult<()> {
+        let key = self.key_encoder.dump(k, ctx)?;
+        if self.omit_none {
+            // Key is always dumped (validated) even when the None value is
+            // omitted; write key+value, then roll back if it encoded null.
+            let cp = writer.checkpoint();
+            write_typed_map_key(&key, writer)?;
+            let value_start = writer.position();
+            self.value_encoder.dump_format(v, writer, ctx)?;
+            if writer.tail_is_null(value_start) {
+                writer.rollback(cp);
+            } else {
+                writer.item_end();
+            }
+        } else {
+            write_typed_map_key(&key, writer)?;
+            self.value_encoder.dump_format(v, writer, ctx)?;
+            writer.item_end();
+        }
+        Ok(())
+    }
+}
+
 impl Encoder for DictionaryEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -1050,41 +1082,11 @@ impl Encoder for DictionaryEncoder {
                 Len::Exact(entries.len())
             });
             for (k, v) in entries {
-                if self.omit_none {
-                    // Key is always dumped (validated) even when the None value is
-                    // omitted; write key+value, then roll back if it encoded null.
-                    let key = self.key_encoder.dump(&k, ctx).map_err(|mut e| {
+                self.dump_format_entry(&k, &v, writer, ctx)
+                    .map_err(|mut e| {
                         e.push_key(&k);
                         e
                     })?;
-                    let cp = writer.checkpoint();
-                    write_typed_map_key(&key, writer)?;
-                    let value_start = writer.position();
-                    self.value_encoder
-                        .dump_format(&v, writer, ctx)
-                        .map_err(|mut e| {
-                            e.push_key(&k);
-                            e
-                        })?;
-                    if writer.tail_is_null(value_start) {
-                        writer.rollback(cp);
-                    } else {
-                        writer.item_end();
-                    }
-                } else {
-                    let key = self.key_encoder.dump(&k, ctx).map_err(|mut e| {
-                        e.push_key(&k);
-                        e
-                    })?;
-                    write_typed_map_key(&key, writer)?;
-                    self.value_encoder
-                        .dump_format(&v, writer, ctx)
-                        .map_err(|mut e| {
-                            e.push_key(&k);
-                            e
-                        })?;
-                    writer.item_end();
-                }
             }
             writer.end_map();
             Ok(())
@@ -2324,9 +2326,14 @@ pub struct TypedDictEncoder {
 /// aborting the dump. Shared by the dict path (`dump`) and the streaming one (`fetch`).
 #[cold]
 fn missing_dict_key_err(py: Python<'_>, field: &Field) -> SerdeError {
-    SchemaError::deferred(Message::MissingDictKey {
-        name: field.name.clone_ref(py),
-    })
+    // At the key itself, as a missing property on load.
+    SchemaError {
+        message: Message::MissingDictKey {
+            name: field.name.clone_ref(py),
+        },
+        path: ErrorPath::Key(field.name.clone_ref(py).into_any()),
+        cause: None,
+    }
     .into()
 }
 

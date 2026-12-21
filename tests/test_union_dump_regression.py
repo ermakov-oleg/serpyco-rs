@@ -131,7 +131,7 @@ def test_dump_typed_dict_missing_required_key_outside_union_reports_schema_error
     with pytest.raises(SchemaValidationError) as exc:
         s.dump({})
     assert isinstance(exc.value, ValidationError)
-    assert exc.value.errors == [ErrorItem(message='data dictionary is missing required parameter a', instance_path='')]
+    assert exc.value.errors == [ErrorItem(message='data dictionary is missing required parameter a', instance_path='a')]
 
 
 # Issue #321: untagged unions pick a member by the value's type, the same way on the dict
