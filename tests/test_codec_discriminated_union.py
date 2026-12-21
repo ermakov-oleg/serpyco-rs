@@ -184,11 +184,11 @@ class NoTag:
 @pytest.mark.parametrize(
     ('value', 'message', 'path'),
     [
-        (NoTag(), '"type" is a required property', 'type'),
-        (None, '"type" is a required property', 'type'),
-        (Text('zzz', 'hi'), '"zzz" is not one of ["text", "image"] discriminator values', ''),  # type: ignore[arg-type]
-        (Text(5, 'hi'), '"5" is not one of ["text", "image"] discriminator values', ''),  # type: ignore[arg-type]
-        (Image('text', 'u'), '"Image(type=\'text\', url=\'u\', alt=None)" is not of type "Text"', ''),  # type: ignore[arg-type]
+        (NoTag(), '"type" is a required property', '1/type'),
+        (None, '"type" is a required property', '1/type'),
+        (Text('zzz', 'hi'), '"zzz" is not one of ["text", "image"] discriminator values', '1'),  # type: ignore[arg-type]
+        (Text(5, 'hi'), '"5" is not one of ["text", "image"] discriminator values', '1'),  # type: ignore[arg-type]
+        (Image('text', 'u'), '"Image(type=\'text\', url=\'u\', alt=None)" is not of type "Text"', '1'),  # type: ignore[arg-type]
     ],
 )
 def test_invalid_value_errors_match_dict_path(codec, value, message, path):

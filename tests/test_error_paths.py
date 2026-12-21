@@ -1,14 +1,15 @@
 """Pins the exact (message, instance_path) of schema errors on the dict path and every codec."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 
 import pytest
 from multidict import MultiDict
 
-from serpyco_rs import SchemaValidationError, Serializer
-from serpyco_rs.metadata import Discriminator, Flatten, deserialize_with, post_load
+from serpyco_rs import JSON, SchemaValidationError, Serializer
+from serpyco_rs.metadata import Alias, Discriminator, Flatten, deserialize_with, post_load
 
 from tests._codecs import dump_any, parametrize_codec_or_dict
 
@@ -308,3 +309,60 @@ def test_nested_non_dict_reports_field_path(codec):
 @parametrize_codec_or_dict
 def test_nested_non_dict_path_is_fully_attached(codec):
     assert load_errors(codec, HolderList, {'xs': [{'d': 1}]}) == [(dict_err(codec), 'xs/0/d')]
+
+
+# Dump errors carry the path into the dumped value, by attribute name, as load errors do (#335).
+
+
+@dataclass
+class DumpInner:
+    n: int
+
+
+@dataclass
+class DumpOuter:
+    items: list[str]
+    inner: DumpInner
+    aliased: Annotated[list[int], Alias('wire')]
+
+
+class DumpTyped(TypedDict):
+    t: list[int]
+
+
+def dump_errors(codec, t, value):
+    serializer = Serializer(t) if codec is None else Serializer(t, codec=codec)
+    with pytest.raises(SchemaValidationError) as exc_info:
+        serializer.dump(value)
+    return [e.instance_path for e in exc_info.value.errors]
+
+
+@parametrize_codec_or_dict
+@pytest.mark.parametrize(
+    ('t', 'value', 'path'),
+    [
+        pytest.param(DumpOuter, DumpOuter(('x',), DumpInner(1), [1]), 'items', id='entity-field'),  # type: ignore[arg-type]
+        pytest.param(DumpOuter, DumpOuter(['x'], {'n': 1}, [1]), 'inner', id='nested-entity'),  # type: ignore[arg-type]
+        pytest.param(DumpOuter, DumpOuter(['x'], DumpInner(1), (1,)), 'aliased', id='aliased-field'),  # type: ignore[arg-type]
+        pytest.param(DumpTyped, {'t': (1,)}, 't', id='typed-dict'),
+        pytest.param(list[list[int]], [[1], (2,)], '1', id='list-item'),
+        pytest.param(dict[str, list[int]], {'k': (1,)}, 'k', id='dict-value'),
+        pytest.param(tuple[int, list[int]], (1, (2,)), '1', id='tuple-item'),
+        pytest.param(tuple[list[int], ...], ([1], (2,)), '1', id='var-tuple-item'),
+        pytest.param(Sequence[list[int]], ([1], (2,)), '1', id='sequence-item'),
+        pytest.param(Mapping[str, list[int]], {'k': (1,)}, 'k', id='mapping-value'),
+        pytest.param(dict[str, list[DumpInner]], {'k': [DumpInner(1), 'x']}, 'k/1', id='nested'),
+        pytest.param(list[dict[str, list[int]]], [{'k': (1,)}], '0/k', id='dict-value-under-list'),
+        pytest.param(list[DumpTyped], [{}], '0/t', id='typed-dict-missing-key'),
+    ],
+)
+def test_dump_error_reports_path(codec, t, value, path):
+    assert dump_errors(codec, t, value) == [path]
+
+
+@pytest.mark.parametrize('codec', [JSON], ids=['json'])
+def test_dump_error_of_an_unwritable_key_reports_the_key(codec):
+    # JSON has no None key; the error is raised writing the key, after the key encoder took it.
+    with pytest.raises(SchemaValidationError) as exc_info:
+        Serializer(list[dict[Optional[int], int]], codec=codec).dump([{None: 1}])
+    assert [e.instance_path for e in exc_info.value.errors] == ['0/None']
