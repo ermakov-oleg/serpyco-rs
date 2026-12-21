@@ -676,28 +676,13 @@ def _generate_name(cls: Any, metadata_key: str) -> str:
     when we have one entity with different Annotated metadata (like FieldFormat).
     """
     # Keyed by the type itself, not its id: `A | B` or `list[A]` is a new, equal object each time
-    # it is written, and must keep its name across serializers. The repr keeps `B | A` apart, and the
-    # ids of the classes in it keep apart classes whose metaclass makes them compare equal.
-    return _generate_unique_name(cls, _class_ids(cls), _type_repr(cls), metadata_key)
-
-
-def _class_ids(t: Any) -> tuple[int, ...]:
-    ids = []
-    pending = [t]
-    while pending:
-        current = pending.pop()
-        # The origin first: on Python 3.10 an alias like `list[int]` also passes `isinstance(_, type)`.
-        origin = get_origin(current)
-        if isinstance(origin, type):
-            ids.append(id(origin))
-        elif origin is None and isinstance(current, type):
-            ids.append(id(current))
-        pending.extend(reversed(get_args(current)))
-    return tuple(ids)
+    # it is written, and must keep its name across serializers. The repr keeps `B | A` apart.
+    # Classes whose metaclass makes distinct classes compare equal are not told apart here.
+    return _generate_unique_name(cls, _type_repr(cls), metadata_key)
 
 
 @cache
-def _generate_unique_name(cls: Any, class_ids: tuple[int, ...], cls_repr: str, metadata_key: str) -> str:
+def _generate_unique_name(cls: Any, cls_repr: str, metadata_key: str) -> str:
     name = cls_repr.removeprefix("<class '").removesuffix("'>")
     if name not in _NAME_CACHE:
         _NAME_CACHE[name] = 0

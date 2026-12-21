@@ -2,8 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import Decimal
 from enum import Enum
-import types
-from typing import Annotated, Any, Generic, Literal, Optional, TypedDict, TypeVar, Union
+from typing import Annotated, Any, Literal, Optional, TypedDict, Union
 from uuid import UUID
 
 import pytest
@@ -612,17 +611,6 @@ def test_one_dataclass_with_different_annotations__should_generate_different_sch
     }
 
 
-T = TypeVar('T')
-
-
-class _EqualByName(type):
-    def __eq__(cls, other: object) -> bool:
-        return isinstance(other, type) and cls.__name__ == other.__name__
-
-    def __hash__(cls) -> int:
-        return hash(cls.__name__)
-
-
 class TestJsonSchemaBuilder:
     def test_build__use_custom_ref_prefix(self):
         @dataclass
@@ -646,11 +634,10 @@ class TestJsonSchemaBuilder:
             }
         }
 
-    @pytest.mark.parametrize('metaclass', [type, _EqualByName], ids=['plain', 'equal-by-name'])
-    def test_build__keeps_classes_of_one_name_apart_across_serializers(self, metaclass):
+    def test_build__keeps_classes_of_one_name_apart_across_serializers(self):
         def item(field: type) -> type:
             @dataclass
-            class Item(metaclass=metaclass):
+            class Item:
                 v: field  # type: ignore[valid-type]
 
             return Item
@@ -674,62 +661,6 @@ class TestJsonSchemaBuilder:
         assert definitions[name]['properties'] == {'v': {'type': 'integer', 'format': 'int64'}}
         assert definitions[f'{name}1']['properties'] == {'v': {'type': 'string'}}
         assert f'{name}2' not in definitions
-
-    def test_build__keeps_reused_aliases_of_equal_classes_apart(self):
-        def item(field: type) -> type:
-            @dataclass
-            class Item(metaclass=_EqualByName):
-                v: field  # type: ignore[valid-type]
-
-            return Item
-
-        # Equal and of one repr, as their items compare equal; each reused, so the fields share a definition.
-        ints, strs = list[item(int)], list[item(str)]  # type: ignore[misc]
-
-        @dataclass
-        class Both:
-            i1: ints  # type: ignore[valid-type]
-            i2: ints  # type: ignore[valid-type]
-            s1: strs  # type: ignore[valid-type]
-            s2: strs  # type: ignore[valid-type]
-
-        builder = JsonSchemaBuilder()
-        builder.build(Serializer(Both))
-        definitions = builder.get_definitions()
-
-        def item_type(field: str) -> str:
-            ref = definitions[f'{Both.__module__}.{Both.__qualname__}']['properties'][field]['$ref']
-            array = definitions[ref.rsplit('/', 1)[1]]
-            return definitions[array['items']['$ref'].rsplit('/', 1)[1]]['properties']['v']['type']
-
-        assert [item_type(f) for f in ('i1', 'i2', 's1', 's2')] == ['integer', 'integer', 'string', 'string']
-
-    def test_build__keeps_equal_aliases_of_distinct_generic_classes_apart(self):
-        def box(field: type) -> type:
-            @dataclass
-            class Box(Generic[T], metaclass=_EqualByName):
-                v: field  # type: ignore[valid-type]
-                x: T
-
-            return Box
-
-        # `types.GenericAlias`: `typing` would intern the alias of equal origins.
-        ints, strs = types.GenericAlias(box(int), int), types.GenericAlias(box(str), int)
-
-        @dataclass
-        class Both:
-            a: ints  # type: ignore[valid-type]
-            b: strs  # type: ignore[valid-type]
-
-        builder = JsonSchemaBuilder()
-        builder.build(Serializer(Both))
-        definitions = builder.get_definitions()
-
-        def v_type(field: str) -> str:
-            ref = definitions[f'{Both.__module__}.{Both.__qualname__}']['properties'][field]['$ref']
-            return definitions[ref.rsplit('/', 1)[1]]['properties']['v']['type']
-
-        assert [v_type('a'), v_type('b')] == ['integer', 'string']
 
     def test_build__add_dialect_uri(self):
         serializer = Serializer(int)
