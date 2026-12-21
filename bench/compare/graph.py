@@ -6,35 +6,25 @@ import os
 from tabulate import tabulate
 
 
-# Column order per benchmark family; the first entry is the baseline the
-# 'Relative (latency)' column is divided by.
-LIBRARIES = (
-    'serpyco_rs',
-    'serpyco',
-    'mashumaro',
-    'pydantic',
-    'marshmallow',
-)
-
-# The end-to-end bytes benchmarks compare a different set of contenders.
-BYTES_LIBRARIES = (
-    'serpyco_rs_codec',
-    'serpyco_rs+orjson',
-    'msgspec',
-    'mashumaro+orjson',
-)
+# The row the 'Relative (latency)' column is divided by: serpyco-rs on that path and format. Every
+# other library follows, fastest first.
+BASELINES = ('serpyco_rs', 'serpyco_rs_codec', 'serpyco_rs_codec_msgpack')
 
 
-def libs_for(group_results):
-    """Pick the column set a group's results belong to.
+def tables(res):
+    """Split each group by format, so JSON and MessagePack rows each get their own baseline."""
+    for group, val in sorted(res.items(), reverse=True):
+        msgpack = {lib: r for lib, r in val.items() if 'msgpack' in lib}
+        other = {lib: r for lib, r in val.items() if lib not in msgpack}
+        for title, rows in ((group, other), (f'{group} (MessagePack)', msgpack)):
+            if rows:
+                yield title, rows
 
-    Falls back to whatever the group actually contains — a partially-run bench
-    still gets a table instead of silently vanishing from the output.
-    """
-    for candidates in (LIBRARIES, BYTES_LIBRARIES):
-        if all(lib in group_results for lib in candidates):
-            return candidates
-    return tuple(sorted(group_results))
+
+def order(rows):
+    baseline = next((lib for lib in BASELINES if lib in rows), None)
+    rest = sorted((lib for lib in rows if lib != baseline), key=lambda lib: rows[lib]['median'])
+    return ([baseline] if baseline else []) + rest
 
 
 def aggregate():
@@ -62,11 +52,10 @@ def tab(obj):
         'Operations per second',
         'Relative (latency)',
     )
-    for group, val in sorted(obj.items(), reverse=True):
-        libraries = libs_for(val)
-        buf.write('\n' + '#### ' + group + '\n\n')
+    for title, val in tables(obj):
+        buf.write('\n' + '#### ' + title + '\n\n')
         table = []
-        for lib in libraries:
+        for lib in order(val):
             correct = val[lib]['correct']
             table.append(
                 [

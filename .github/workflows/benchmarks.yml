@@ -80,7 +80,7 @@ jobs:
           BASE: ${{ github.event.repository.default_branch }}
         run: |
           python3 bench/compare/readme.py update README.md sections
-          branch="bench-report/$GITHUB_RUN_ID"
+          branch="bench-report/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git switch -c "$branch"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -am "docs: refresh benchmark tables"
