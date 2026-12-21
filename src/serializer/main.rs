@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
@@ -32,7 +32,7 @@ use super::encoders::{
     UUIDEncoder, VarTupleEncoder,
 };
 use super::encoders::{
-    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder,
+    CustomEncoder, DateEncoder, DateTimeEncoder, DiscriminatedUnionEncoder, LazyEncoder, LazySlot,
     PostLoadEncoder, TEncoder, TimeEncoder,
 };
 
@@ -803,7 +803,7 @@ fn clone_str_load_map(py: Python<'_>, map: &StrLoadMap) -> StrLoadMap {
         .collect()
 }
 
-type EncoderStateValue = Arc<OnceLock<Arc<TEncoder>>>;
+type EncoderStateValue = Arc<LazySlot>;
 
 #[derive(Default)]
 pub struct EncoderState {
@@ -842,9 +842,13 @@ impl EncoderState {
         python_object_id: usize,
     ) -> PyResult<Child> {
         let shared: Arc<TEncoder> = Arc::from(encoder.clone());
+        let slot = self.state.entry(python_object_id).or_default();
+        // Before `encoder` is set, so its own references to this slot answer `false`.
+        let is_sequence = shared.is_sequence();
         // Encoder graph is built linearly during `Serializer::new`; this slot
-        // is filled exactly once. Ignore the duplicate-init error from `set`.
-        let _ = self.state.entry(python_object_id).or_default().set(shared);
+        // is filled exactly once. Ignore the duplicate-init errors from `set`.
+        let _ = slot.is_sequence.set(is_sequence);
+        let _ = slot.encoder.set(shared);
         wrap_with_custom_encoder(py, base_type, Child::Dyn(encoder))
     }
 }
