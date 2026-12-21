@@ -22,9 +22,10 @@ def tables(res):
 
 
 def order(rows):
+    """The serpyco-rs row, if the group has one, then the rest fastest first."""
     baseline = next((lib for lib in BASELINES if lib in rows), None)
     rest = sorted((lib for lib in rows if lib != baseline), key=lambda lib: rows[lib]['median'])
-    return ([baseline] if baseline else []) + rest
+    return baseline, ([baseline] if baseline else []) + rest
 
 
 def aggregate():
@@ -54,8 +55,11 @@ def tab(obj):
     )
     for title, val in tables(obj):
         buf.write('\n' + '#### ' + title + '\n\n')
+        baseline, libs = order(val)
+        # Relative cells stay blank without a correct, nonzero serpyco-rs row to divide by.
+        base = val[baseline]['median'] if baseline and val[baseline]['correct'] else None
         table = []
-        for lib in order(val):
+        for lib in libs:
             correct = val[lib]['correct']
             table.append(
                 [
@@ -65,9 +69,8 @@ def tab(obj):
                     0,
                 ]
             )
-        baseline = table[0][1]
         for each in table:
-            each[3] = '%.2f' % (each[1] / baseline) if isinstance(each[1], float) else None
+            each[3] = '%.2f' % (each[1] / base) if base and isinstance(each[1], float) else None
             each[1] = '%.1f' % each[1] if isinstance(each[1], float) else None
         buf.write(tabulate(table, headers, tablefmt='github') + '\n')
 
