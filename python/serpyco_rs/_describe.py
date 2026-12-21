@@ -118,6 +118,9 @@ class _TypeResolver:
         self.resolver_context = _Stack(ResolverContext(globals=globals))
         self.custom_type_resolver = custom_type_resolver
         self.annotations = _MergeStack(Annotations(NoFormat, KeepNone, KeepNone))
+        # Every type met stays alive until the description is done: the cache keys below hold
+        # its `id`, and a freed `list[str]` could hand its id to the next one written.
+        self._alive: list[Any] = []
 
     def resolve(self, t: Any) -> BaseType:
         type_info, _ = self._resolve_with_meta(t)
@@ -130,6 +133,7 @@ class _TypeResolver:
         return _with_post_load(type_info, post_load or metadata.get(_PostLoad)), metadata
 
     def _resolve_without_post_load(self, t: Any) -> tuple[BaseType, Annotations]:
+        self._alive.append(t)
         # Compute cache key BEFORE unwrapping to handle recursive type aliases.
         # For TypeAliasType[args], use id of the TypeAliasType itself (stable across calls).
         origin = get_origin(t)
