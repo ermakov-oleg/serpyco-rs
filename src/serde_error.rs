@@ -440,3 +440,28 @@ impl SerdeError {
 }
 
 pub(crate) type SerdeResult<T> = Result<T, SerdeError>;
+
+/// Attaches a path segment to the error of a container's child, while unwinding; the `Ok` path
+/// is untouched. `value.load(..).at_index(i)?`
+pub(crate) trait AtPath {
+    fn at_index(self, index: usize) -> Self;
+    fn at_key(self, key: &Bound<'_, PyAny>) -> Self;
+}
+
+impl<T> AtPath for SerdeResult<T> {
+    #[inline(always)]
+    fn at_index(self, index: usize) -> Self {
+        self.map_err(|mut e| {
+            e.push_index(index);
+            e
+        })
+    }
+
+    #[inline(always)]
+    fn at_key(self, key: &Bound<'_, PyAny>) -> Self {
+        self.map_err(|mut e| {
+            e.push_key(key);
+            e
+        })
+    }
+}
