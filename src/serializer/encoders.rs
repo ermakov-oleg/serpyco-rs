@@ -2956,13 +2956,12 @@ struct ClosestMember {
 }
 
 impl ClosestMember {
-    /// A wrong field type, or anything deeper than the member's own fields.
-    const REPORTED: usize = 3;
-
     #[inline(always)]
     fn offer(&mut self, e: SchemaError) {
-        let closeness = e.closeness();
-        if closeness < Self::REPORTED {
+        let closeness @ (real, depth) = e.closeness();
+        // Only a fault inside the value: a real one, or a "not this member" below the member's
+        // own fields.
+        if depth < if real { 1 } else { 2 } {
             return;
         }
         match self.error.as_ref().map(SchemaError::closeness) {

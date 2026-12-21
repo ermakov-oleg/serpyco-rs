@@ -231,6 +231,30 @@ def test_untagged_union_with_only_missing_fields_reports_itself(codec):
     assert (message.endswith(f'is not of type "{Union[Point, Named]!r}"'), path, rest) == (True, '', [])
 
 
+@dataclass
+class Tagged:
+    kind: Literal['d']
+
+
+@dataclass
+class HoldsTagged:
+    sub: Tagged
+
+
+@dataclass
+class TaggedValue:
+    kind: Literal['b']
+    value: int
+
+
+@parametrize_codec_or_dict
+def test_untagged_union_reports_a_real_error_over_a_deeper_tag_mismatch(codec):
+    # HoldsTagged gets to `sub/kind`, deeper, but only to find it is not this member.
+    tp = Union[HoldsTagged, TaggedValue]
+    data = {'kind': 'b', 'value': 'wrong', 'sub': {'kind': 'b'}}
+    assert load_errors(codec, tp, data) == [('"wrong" is not of type "integer"', 'value')]
+
+
 @parametrize_codec_or_dict
 def test_untagged_union_reports_the_member_that_got_deepest(codec):
     # B fails at `items/1`, deeper than the wrong type of Point's `x`.
