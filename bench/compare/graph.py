@@ -82,7 +82,8 @@ def tab(obj):
             each[1] = '%.2f' % each[1] if isinstance(each[1], float) else None
         buf.write(tabulate(table, headers, tablefmt='github') + '\n')
 
-    print(buf.getvalue())
+    return buf.getvalue()
 
 
-tab(aggregate())
+if __name__ == '__main__':
+    print(tab(aggregate()))

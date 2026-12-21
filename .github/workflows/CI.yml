@@ -433,3 +433,12 @@ jobs:
         with:
           command: upload
           args: --skip-existing dist/*
+
+  benchmark-report:
+    needs: [release]
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/benchmarks.yml
+    with:
+      version: ${{ github.ref_name }}
