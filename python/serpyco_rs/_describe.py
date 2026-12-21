@@ -147,7 +147,11 @@ class _TypeResolver:
             context = self.resolver_context.get()
             metadata = self.annotations.get()
 
-            ref = f'{cache_key_base}::{metadata.key}'
+            # A tag with a default is required in a discriminated union and optional elsewhere: such a
+            # member is a type of its own, apart from the same class used outside the union.
+            member_key = context.discriminator_field if context.discriminator_has_default else None
+            key = f'{metadata.key}::{member_key}'
+            ref = f'{cache_key_base}::{key}'
             if context.has_cached_type(ref):
                 type_info = context.get_cached_type(ref)
 
@@ -160,7 +164,7 @@ class _TypeResolver:
 
                 return (
                     RecursionHolder(
-                        name=_generate_name(t, metadata.key),
+                        name=_generate_name(t, key),
                         state_key=ref,
                         meta=context,
                         custom_encoder=None,
@@ -177,7 +181,7 @@ class _TypeResolver:
                 type_info, metadata = self._resolve_with_meta(t)
                 return _with_post_load(type_info, post_load), metadata
 
-            type_info = self._resolve_type(t, ref=ref)
+            type_info = self._resolve_type(t, key=key)
             if metadata.get(Pattern) and not isinstance(type_info, StringType):
                 raise RuntimeError(
                     f'Pattern applies only to `str`, got {t!r}. '
@@ -189,12 +193,12 @@ class _TypeResolver:
 
             return type_info, metadata
 
-    def _resolve_type(self, t: Any, ref: str) -> BaseType:
+    def _resolve_type(self, t: Any, key: str) -> BaseType:
         annotations = self.annotations.get()
         custom_encoder = annotations.get(CustomEncoder)
         json_ext = annotations.get(JsonSchemaExtension)
         json_schema_extensions = json_ext.schema if json_ext else None
-        name = _generate_name(t, annotations.key)
+        name = _generate_name(t, key)
 
         if self.custom_type_resolver and (custom_type := self.custom_type_resolver(t)):
             if custom_encoder is None:
@@ -309,7 +313,7 @@ class _TypeResolver:
                 item_types: dict[str, BaseType] = {}
                 members: dict[str, Any] = {}
                 for arg in args:
-                    value = _get_discriminator_value(get_origin(arg) or arg, discriminator.name)
+                    value, has_default = _get_discriminator_value(get_origin(arg) or arg, discriminator.name)
                     # A repeated value would silently shadow the earlier member on load.
                     if value in members:
                         raise RuntimeError(
@@ -317,7 +321,10 @@ class _TypeResolver:
                             f'"{value}" for field "{discriminator.name}"'
                         )
                     members[value] = arg
-                    item_types[value] = self.resolve(arg)
+                    with self.resolver_context.push(
+                        dataclasses.replace(self.resolver_context.get(), discriminator_has_default=has_default)
+                    ):
+                        item_types[value] = self.resolve(arg)
 
                 return DiscriminatedUnionType(
                     item_types=item_types,
@@ -487,7 +494,12 @@ class _TypeResolver:
         cls_annotations = self.annotations.get()
 
         with self.resolver_context.push(
-            dataclasses.replace(self.resolver_context.get(), globals=_get_globals(t), discriminator_field=None)
+            dataclasses.replace(
+                self.resolver_context.get(),
+                globals=_get_globals(t),
+                discriminator_field=None,
+                discriminator_has_default=False,
+            )
         ):
             fields = []
             for field in _get_entity_fields(origin):
@@ -672,7 +684,7 @@ def _apply_format(f: FieldFormat | None, value: str) -> str:
 _NAME_CACHE: dict[str, int] = {}
 
 
-def _generate_name(cls: Any, metadata_key: str) -> str:
+def _generate_name(cls: Any, key: str) -> str:
     """
     Generate unique name for entity type.
 
@@ -682,11 +694,11 @@ def _generate_name(cls: Any, metadata_key: str) -> str:
     # Keyed by the type itself, not its id: `A | B` or `list[A]` is a new, equal object each time
     # it is written, and must keep its name across serializers. The repr keeps `B | A` apart.
     # Classes whose metaclass makes distinct classes compare equal are not told apart here.
-    return _generate_unique_name(cls, _type_repr(cls), metadata_key)
+    return _generate_unique_name(cls, _type_repr(cls), key)
 
 
 @cache
-def _generate_unique_name(cls: Any, cls_repr: str, metadata_key: str) -> str:
+def _generate_unique_name(cls: Any, cls_repr: str, key: str) -> str:
     name = cls_repr.removeprefix("<class '").removesuffix("'>")
     if name not in _NAME_CACHE:
         _NAME_CACHE[name] = 0
@@ -752,7 +764,8 @@ def _inline_union_aliases(args: tuple[Any, ...]) -> tuple[Any, ...]:
     return tuple(members)
 
 
-def _get_discriminator_value(t: Any, name: str) -> str:
+def _get_discriminator_value(t: Any, name: str) -> tuple[str, bool]:
+    """The member's tag value, and whether its field has a default."""
     fields = attr.fields(t) if attr and _is_attrs(t) else dataclasses.fields(t)
     for field in fields:
         if field.name == name:
@@ -769,13 +782,19 @@ def _get_discriminator_value(t: Any, name: str) -> str:
                     arg = arg.value
 
                 if isinstance(arg, str):
-                    return arg
+                    return arg, _field_has_default(field)
 
             raise RuntimeError(
                 f'Type {t} has invalid discriminator field "{name}" with type "{field.type!r}". '
                 f'Discriminator supports Literal[<str>], Literal[Enum] with str values.'
             )
     raise RuntimeError(f'Type {t} does not have discriminator field "{name}"')
+
+
+def _field_has_default(field: Any) -> bool:
+    if attr and isinstance(field, attr.Attribute):
+        return field.default is not attr.NOTHING
+    return field.default is not dataclasses.MISSING or field.default_factory is not dataclasses.MISSING
 
 
 def _is_str_literal(t: Any) -> bool:

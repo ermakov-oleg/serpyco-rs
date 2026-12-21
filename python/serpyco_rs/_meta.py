@@ -17,6 +17,7 @@ class ResolverContext:
     type_cache: dict[str, BaseType | None] = field(default_factory=dict)
     usage_count: defaultdict[str, int] = field(default_factory=lambda: defaultdict[str, int](int))
     discriminator_field: str | None = None
+    discriminator_has_default: bool = False
 
     def cache_type(self, key: str, value: BaseType | None) -> None:
         """Cache a resolved type"""
