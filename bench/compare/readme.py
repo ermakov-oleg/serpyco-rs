@@ -53,6 +53,8 @@ if __name__ == '__main__':
     text = README.read_text()
     head, rest = text.split(START, 1)
     _, tail = rest.split(END, 1)
-    for old in CHARTS.glob('*.svg'):
-        old.unlink()
-    README.write_text(f'{head}{START}\n{render(aggregate(sys.argv[1]))}\n{END}{tail}')
+    block = render(aggregate(sys.argv[1]))
+    README.write_text(f'{head}{START}\n{block}\n{END}{tail}')
+    for chart in CHARTS.glob('*.svg'):
+        if chart.name not in block:
+            chart.unlink()
