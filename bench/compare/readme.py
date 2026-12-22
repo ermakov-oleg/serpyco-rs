@@ -12,6 +12,7 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
+
 START = '<!-- benchmarks:start -->'
 END = '<!-- benchmarks:end -->'
 
@@ -34,11 +35,12 @@ def charts(title: str, directory: Path) -> str:
     from charts import draw  # needs the bench deps, as `section`
     from graph import aggregate
 
-    overview, *cases = (
-        f'<img src="{directory.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
-        for file, alt, width in draw(aggregate(), directory)
-    )
-    return f'{title}: {machine()}\n\n{overview}\n\n' + '\n'.join(cases) + '\n'
+    # A paragraph per model: 'overview.svg', then 'pulls-dict.svg', 'pulls-json.svg', ...
+    paragraphs: dict[str, list[str]] = {}
+    for file, alt, width in draw(aggregate(), directory):
+        image = f'<img src="{directory.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
+        paragraphs.setdefault(file.split('-')[0], []).append(image)
+    return '\n\n'.join([f'{title}: {machine()}', *map('\n'.join, paragraphs.values())]) + '\n'
 
 
 def section(title: str) -> str:

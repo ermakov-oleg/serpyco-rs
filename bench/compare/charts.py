@@ -8,24 +8,21 @@ from statistics import median
 from graph import order, tables
 
 
-# File name, chart title, load group, dump group (as `graph.tables` titles them); shown two in a row.
-CASES = (
-    ('objects-dict', '1,000 small objects, dict', 'load with validate', 'dump'),
-    ('issue-dict', 'GitHub issue, dict', 'load github issue', 'dump github issue'),
-    ('objects-json', '1,000 small objects, JSON bytes', 'load from bytes', 'dump to bytes'),
-    (
-        'objects-msgpack',
-        '1,000 small objects, MessagePack bytes',
-        'load from bytes (MessagePack)',
-        'dump to bytes (MessagePack)',
-    ),
-    ('issue-json', 'GitHub issue, JSON bytes', 'load github issue from bytes', 'dump github issue to bytes'),
-    (
-        'issue-msgpack',
-        'GitHub issue, MessagePack bytes',
-        'load github issue from bytes (MessagePack)',
-        'dump github issue to bytes (MessagePack)',
-    ),
+# File name prefix, chart title, name in the benchmark groups
+MODELS = (
+    ('pull', 'GitHub pull request', 'github pull'),
+    ('works', 'OpenAlex works', 'openalex works'),
+    ('issue', 'GitHub issue', 'github issue'),
+)
+# File name, chart title, load group, dump group (as `graph.tables` titles them)
+CASES = tuple(
+    (f'{file}-{kind.split()[0].lower()}', f'{title}, {kind}', f'load {model}{load}', f'dump {model}{dump}')
+    for file, title, model in MODELS
+    for kind, load, dump in (
+        ('dict', '', ''),
+        ('JSON bytes', ' from bytes', ' to bytes'),
+        ('MessagePack bytes', ' from bytes (MessagePack)', ' to bytes (MessagePack)'),
+    )
 )
 NAMES = {
     'serpyco_rs': 'serpyco-rs',
@@ -79,9 +76,9 @@ def case_chart(title, panels):
         body.append(_text(16, y, name, 'own'))
         y += 8
         values = sorted(r['median'] for r in rows.values() if r['correct'])
-        # One library far behind the rest would flatten every other bar: cut its bar, visibly.
-        cut = len(values) > 2 and values[-1] > 3 * values[-2]
-        full = values[-2] * 1.25 if cut else max(values, default=1)
+        # Libraries far behind the rest would flatten every other bar: cut their bars, visibly.
+        gap = next((i for i in range(2, len(values)) if values[i] > 3 * values[i - 1]), None)
+        full = values[gap - 1] * 1.25 if gap else max(values, default=1)
         for lib in sorted(rows, key=lambda lib: (not rows[lib]['correct'], rows[lib]['median'])):
             us, own = rows[lib]['median'], 'own' if NAMES.get(lib) == 'serpyco-rs' else ''
             body.append(_text(left - 8, y + 14, NAMES.get(lib, lib), own, 'end'))
