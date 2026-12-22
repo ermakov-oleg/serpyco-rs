@@ -634,6 +634,72 @@ class TestJsonSchemaBuilder:
             }
         }
 
+    def test_build__keeps_classes_of_one_name_apart_across_serializers(self):
+        def item(field: type) -> type:
+            @dataclass
+            class Item:
+                v: field  # type: ignore[valid-type]
+
+            return Item
+
+        int_item, str_item = item(int), item(str)
+
+        @dataclass
+        class Orders:
+            items: list[int_item]  # type: ignore[valid-type]
+
+        @dataclass
+        class Users:
+            items: list[str_item]  # type: ignore[valid-type]
+
+        name = 'tests.json_schema.test_convert.TestJsonSchemaBuilder.test_build__keeps_classes_of_one_name_apart_across_serializers.<locals>.item.<locals>.Item'
+        builder = JsonSchemaBuilder()
+        for _ in range(3):
+            builder.build(Serializer(Orders))
+            builder.build(Serializer(Users))
+        definitions = builder.get_definitions()
+        assert definitions[name]['properties'] == {'v': {'type': 'integer', 'format': 'int64'}}
+        assert definitions[f'{name}1']['properties'] == {'v': {'type': 'string'}}
+        assert f'{name}2' not in definitions
+
+    @pytest.mark.parametrize('pet_first', [True, False])
+    def test_build__keeps_a_discriminated_member_apart_from_the_class_used_plainly(self, pet_first):
+        @dataclass
+        class Cat:
+            kind: Literal['cat'] = 'cat'
+
+        @dataclass
+        class Dog:
+            kind: Literal['dog'] = 'dog'
+
+        pet = Annotated[Union[Cat, Dog], Discriminator('kind')]
+        fields = {'pet': pet, 'plain': Cat} if pet_first else {'plain': Cat, 'pet': pet}
+        Pair = dataclass(type('Pair', (), {'__annotations__': fields}))
+
+        schema = Serializer(Pair).get_json_schema()['components']['schemas']
+        refs = schema[next(k for k in schema if k.endswith('.Pair'))]['properties']
+        plain = schema[refs['plain']['$ref'].removeprefix('#/components/schemas/')]
+        member = schema[refs['pet']['oneOf'][0]['$ref'].removeprefix('#/components/schemas/')]
+        assert 'required' not in plain
+        assert member['required'] == ['kind']
+
+    def test_build__shares_a_discriminated_member_whose_tag_has_no_default(self):
+        @dataclass
+        class Cat:
+            kind: Literal['cat']
+
+        @dataclass
+        class Dog:
+            kind: Literal['dog']
+
+        @dataclass
+        class Pair:
+            pet: Annotated[Union[Cat, Dog], Discriminator('kind')]
+            plain: Cat
+
+        schema = Serializer(Pair).get_json_schema()['components']['schemas']
+        assert sorted(k.rsplit('.', 1)[1] for k in schema) == ['Cat', 'Dog', 'Pair']
+
     def test_build__add_dialect_uri(self):
         serializer = Serializer(int)
         schema_builder = JsonSchemaBuilder(add_dialect_uri=True)

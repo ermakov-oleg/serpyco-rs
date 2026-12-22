@@ -842,3 +842,28 @@ def test_describe__dataclass__multiple_generic_inheritance():
         ],
         custom_encoder=None,
     )
+
+
+@pytest.mark.parametrize(
+    'make',
+    [lambda: Union[int, str], lambda: int | str, lambda: list[int], lambda: tuple[int, str]],
+    ids=['union', 'pipe-union', 'list', 'tuple'],
+)
+def test_describe_type_names_a_type_written_again_the_same(make):
+    # Such a type may be a new, equal object each time it is written.
+    first = describe_type(make()).ref_name
+    assert [describe_type(make()).ref_name for _ in range(3)] == [first] * 3
+
+
+def test_describe_type_names_classes_of_one_name_apart():
+    def item() -> type:
+        @dataclass
+        class Item:
+            v: int
+
+        return Item
+
+    first, second = item(), item()
+    first_name = describe_type(first).name
+    assert [describe_type(second).name for _ in range(3)] == [f'{first_name}1'] * 3
+    assert describe_type(first).name == first_name
