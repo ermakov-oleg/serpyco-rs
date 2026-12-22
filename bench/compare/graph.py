@@ -28,8 +28,8 @@ def order(rows):
     return baseline, ([baseline] if baseline else []) + rest
 
 
-def aggregate():
-    benchmarks_dir = os.path.join('.benchmarks', os.listdir('.benchmarks')[0])
+def aggregate(storage='.benchmarks'):
+    benchmarks_dir = os.path.join(storage, os.listdir(storage)[0])
     res = collections.defaultdict(dict)
     for filename in os.listdir(benchmarks_dir):
         with open(os.path.join(benchmarks_dir, filename)) as fileh:

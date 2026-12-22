@@ -82,6 +82,22 @@ type-check: (_sync "type_check") _run-type-check
 # Run benchmarks (with competitors)
 bench target="bench": build (_sync "bench-compare") (_run-bench target)
 
+# Refresh this platform in the README benchmarks: a PyPI version (default: latest) against other libraries, ~10 min
+bench-report version="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    # An environment of its own: the wheel must not replace the local build in .venv.
+    export UV_PROJECT_ENVIRONMENT="$tmp/venv"
+    # One Python for every platform. uv does not auto-download for a "+gil" request, so install first.
+    {{uv}} python install --no-bin 3.15
+    export UV_PYTHON=3.15+gil
+    {{uv}} sync --locked --group bench-compare --no-install-project
+    {{uv}} pip install --python "$tmp/venv" --no-deps --only-binary serpyco-rs "serpyco-rs{{ if version == "" { "" } else { "==" + version } }}"
+    PYTEST_ADDOPTS="--benchmark-storage=file://$tmp/results" "{{just_executable()}}" _run-bench bench/compare
+    {{uv}} run --no-sync python bench/compare/readme.py "$tmp/results"
+
 # cargo fmt + clippy
 rust-lint: (_rust-fmt "fix") _rust-clippy
 
@@ -118,8 +134,6 @@ ci-test-versions +versions:
 ci-lint: (_sync-ci "lint") (_run-lint "check")
 
 ci-type-check: (_sync-ci "type_check") _run-type-check
-
-ci-bench target="bench": (_sync-ci "bench-compare") (_install-wheel "wheels") (_run-bench target)
 
 ci-rust-fmt: (_rust-fmt "check")
 ci-rust-clippy: _rust-clippy

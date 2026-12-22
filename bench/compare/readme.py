@@ -1,9 +1,6 @@
-"""Builds the README benchmark charts and tables from `bench/compare` results (#273).
+"""Replaces this platform's README block with charts and tables of the pytest-benchmark results in the given directory.
 
-`charts TITLE DIR` draws the charts from the pytest-benchmark results in `.benchmarks` into DIR and
-prints the markdown that shows them; `section TITLE` prints one platform's tables as a `<details>`
-block; `update README DIR` replaces the README block between the markers with the markdown files in
-DIR, in file name order.
+Run by `just bench-report`, from the repository root. Blocks of other platforms stay as they are.
 """
 
 import platform
@@ -12,9 +9,15 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
+from charts import draw
+from graph import aggregate, tab
 
-START = '<!-- benchmarks:start -->'
-END = '<!-- benchmarks:end -->'
+
+KEY = f'{platform.system()}-{platform.machine()}'.lower()
+START = f'<!-- benchmarks:{KEY}:start -->'
+END = f'<!-- benchmarks:{KEY}:end -->'
+README = Path('README.md')
+CHARTS = Path('bench/compare/charts') / KEY
 
 
 def machine() -> str:
@@ -31,41 +34,25 @@ def machine() -> str:
     return f'serpyco-rs {version("serpyco-rs")} / {platform.system()} {platform.machine()} / {cpu} / Python {platform.python_version()}'
 
 
-def charts(title: str, directory: Path) -> str:
-    from charts import draw  # needs the bench deps, as `section`
-    from graph import aggregate
+def details(summary: str, body: str) -> str:
+    return f'<details>\n  <summary>{summary}</summary>\n\n{body}\n</details>'
 
-    # A paragraph per model: 'overview.svg', then 'pulls-dict.svg', 'pulls-json.svg', ...
+
+def render(res) -> str:
+    # A paragraph per document: 'overview.svg', then 'pull-dict.svg', 'pull-json.svg', ...
     paragraphs: dict[str, list[str]] = {}
-    for file, alt, width in draw(aggregate(), directory):
-        image = f'<img src="{directory.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
+    for file, alt, width in draw(res, CHARTS):
+        image = f'<img src="{CHARTS.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
         paragraphs.setdefault(file.split('-')[0], []).append(image)
-    return '\n\n'.join([f'{title}: {machine()}', *map('\n'.join, paragraphs.values())]) + '\n'
-
-
-def section(title: str) -> str:
-    from graph import aggregate, tab  # needs tabulate; `update` runs without the bench deps
-
-    tables = tab(aggregate()).strip('\n')
-    body = '\n'.join(f'  {line}' if line else '' for line in tables.splitlines())
-    return f'<details>\n  <summary>{title}</summary>\n  {machine()}\n\n{body}\n</details>\n'
-
-
-def update(readme: Path, sections: Path) -> None:
-    text = readme.read_text()
-    head, rest = text.split(START, 1)
-    _, tail = rest.split(END, 1)
-    blocks = '\n'.join(path.read_text() for path in sorted(sections.glob('*.md')))
-    readme.write_text(f'{head}{START}\n{blocks}\n{END}{tail}')
+    overview, *cases = map('\n'.join, paragraphs.values())
+    tables = '\n'.join(f'  {line}' if line else '' for line in tab(res).strip('\n').splitlines())
+    return '\n\n'.join([machine(), overview, details('Charts by case', '\n\n'.join(cases)), details('Tables', tables)])
 
 
 if __name__ == '__main__':
-    match sys.argv[1:]:
-        case ['charts', title, directory]:
-            print(charts(title, Path(directory)), end='')
-        case ['section', title]:
-            print(section(title), end='')
-        case ['update', readme, sections]:
-            update(Path(readme), Path(sections))
-        case _:
-            sys.exit(__doc__)
+    text = README.read_text()
+    head, rest = text.split(START, 1)
+    _, tail = rest.split(END, 1)
+    for old in CHARTS.glob('*.svg'):
+        old.unlink()
+    README.write_text(f'{head}{START}\n{render(aggregate(sys.argv[1]))}\n{END}{tail}')
