@@ -1,8 +1,9 @@
-"""Builds the README benchmark tables from `bench/compare` results (#273).
+"""Builds the README benchmark charts and tables from `bench/compare` results (#273).
 
-`section TITLE` prints one platform's `<details>` block from the pytest-benchmark results in
-`.benchmarks`; `update README DIR` replaces the README block between the markers with the
-sections in DIR, in file name order.
+`charts TITLE DIR` draws the charts from the pytest-benchmark results in `.benchmarks` into DIR and
+prints the markdown that shows them; `section TITLE` prints one platform's tables as a `<details>`
+block; `update README DIR` replaces the README block between the markers with the markdown files in
+DIR, in file name order.
 """
 
 import platform
@@ -29,6 +30,17 @@ def machine() -> str:
     return f'serpyco-rs {version("serpyco-rs")} / {platform.system()} {platform.machine()} / {cpu} / Python {platform.python_version()}'
 
 
+def charts(title: str, directory: Path) -> str:
+    from charts import draw  # needs the bench deps, as `section`
+    from graph import aggregate
+
+    overview, *cases = (
+        f'<img src="{directory.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
+        for file, alt, width in draw(aggregate(), directory)
+    )
+    return f'{title}: {machine()}\n\n{overview}\n\n' + '\n'.join(cases) + '\n'
+
+
 def section(title: str) -> str:
     from graph import aggregate, tab  # needs tabulate; `update` runs without the bench deps
 
@@ -42,11 +54,13 @@ def update(readme: Path, sections: Path) -> None:
     head, rest = text.split(START, 1)
     _, tail = rest.split(END, 1)
     blocks = '\n'.join(path.read_text() for path in sorted(sections.glob('*.md')))
-    readme.write_text(f'{head}{START}\n{blocks}{END}{tail}')
+    readme.write_text(f'{head}{START}\n{blocks}\n{END}{tail}')
 
 
 if __name__ == '__main__':
     match sys.argv[1:]:
+        case ['charts', title, directory]:
+            print(charts(title, Path(directory)), end='')
         case ['section', title]:
             print(section(title), end='')
         case ['update', readme, sections]:
