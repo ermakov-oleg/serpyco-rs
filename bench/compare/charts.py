@@ -76,9 +76,10 @@ def case_chart(title, panels):
         body.append(_text(16, y, name, 'own'))
         y += 8
         values = sorted(r['median'] for r in rows.values() if r['correct'])
-        # Libraries far behind the rest would flatten every other bar: cut their bars, visibly.
-        gap = next((i for i in range(2, len(values)) if values[i] > 3 * values[i - 1]), None)
-        full = values[gap - 1] * 1.25 if gap else max(values, default=1)
+        # Libraries far behind the rest would flatten every other bar: cut their bars at the widest gap, visibly.
+        gap = max(range(2, len(values)), key=lambda i: values[i] / values[i - 1], default=0)
+        cut = gap > 0 and values[gap] > 3 * values[gap - 1]
+        full = values[gap - 1] * 1.25 if cut else max(values, default=1)
         for lib in sorted(rows, key=lambda lib: (not rows[lib]['correct'], rows[lib]['median'])):
             us, own = rows[lib]['median'], 'own' if NAMES.get(lib) == 'serpyco-rs' else ''
             body.append(_text(left - 8, y + 14, NAMES.get(lib, lib), own, 'end'))

@@ -147,22 +147,30 @@ writes MessagePack timestamps where the others write ISO strings.
 <!-- benchmarks:linux-x86_64:start -->
 serpyco-rs 1.26.0 / Linux x86_64 / AMD EPYC-Genoa Processor / Python 3.15.2
 
+<p>
 <img src="bench/compare/charts/linux-x86_64/overview.svg" alt="Latency of other libraries relative to serpyco-rs" width="480" align="top">
+</p>
 
 <details>
   <summary>Charts by case</summary>
 
+<p>
 <img src="bench/compare/charts/linux-x86_64/pull-dict.svg" alt="Median latency: GitHub pull request, dict" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/pull-json.svg" alt="Median latency: GitHub pull request, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/pull-messagepack.svg" alt="Median latency: GitHub pull request, MessagePack bytes" width="400" align="top">
+</p>
 
+<p>
 <img src="bench/compare/charts/linux-x86_64/works-dict.svg" alt="Median latency: OpenAlex works, dict" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/works-json.svg" alt="Median latency: OpenAlex works, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/works-messagepack.svg" alt="Median latency: OpenAlex works, MessagePack bytes" width="400" align="top">
+</p>
 
+<p>
 <img src="bench/compare/charts/linux-x86_64/issue-dict.svg" alt="Median latency: GitHub issue, dict" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/issue-json.svg" alt="Median latency: GitHub issue, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/linux-x86_64/issue-messagepack.svg" alt="Median latency: GitHub issue, MessagePack bytes" width="400" align="top">
+</p>
 </details>
 
 <details>
@@ -357,22 +365,30 @@ serpyco-rs 1.26.0 / Linux x86_64 / AMD EPYC-Genoa Processor / Python 3.15.2
 <!-- benchmarks:darwin-arm64:start -->
 serpyco-rs 1.26.0 / Darwin arm64 / Apple M4 Max / Python 3.15.2
 
+<p>
 <img src="bench/compare/charts/darwin-arm64/overview.svg" alt="Latency of other libraries relative to serpyco-rs" width="480" align="top">
+</p>
 
 <details>
   <summary>Charts by case</summary>
 
+<p>
 <img src="bench/compare/charts/darwin-arm64/pull-dict.svg" alt="Median latency: GitHub pull request, dict" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/pull-json.svg" alt="Median latency: GitHub pull request, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/pull-messagepack.svg" alt="Median latency: GitHub pull request, MessagePack bytes" width="400" align="top">
+</p>
 
+<p>
 <img src="bench/compare/charts/darwin-arm64/works-dict.svg" alt="Median latency: OpenAlex works, dict" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/works-json.svg" alt="Median latency: OpenAlex works, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/works-messagepack.svg" alt="Median latency: OpenAlex works, MessagePack bytes" width="400" align="top">
+</p>
 
+<p>
 <img src="bench/compare/charts/darwin-arm64/issue-dict.svg" alt="Median latency: GitHub issue, dict" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/issue-json.svg" alt="Median latency: GitHub issue, JSON bytes" width="400" align="top">
 <img src="bench/compare/charts/darwin-arm64/issue-messagepack.svg" alt="Median latency: GitHub issue, MessagePack bytes" width="400" align="top">
+</p>
 </details>
 
 <details>

@@ -44,7 +44,8 @@ def render(res) -> str:
     for file, alt, width in draw(res, CHARTS):
         image = f'<img src="{CHARTS.as_posix()}/{file}" alt="{alt}" width="{width}" align="top">'
         paragraphs.setdefault(file.split('-')[0], []).append(image)
-    overview, *cases = map('\n'.join, paragraphs.values())
+    # GitHub does not wrap a line of images in a paragraph by itself, and all of them would share rows.
+    overview, *cases = ('<p>\n' + '\n'.join(images) + '\n</p>' for images in paragraphs.values())
     tables = '\n'.join(f'  {line}' if line else '' for line in tab(res).strip('\n').splitlines())
     return '\n\n'.join([machine(), overview, details('Charts by case', '\n\n'.join(cases)), details('Tables', tables)])
 
