@@ -2719,6 +2719,7 @@ pub struct TupleEncoder {
 impl Encoder for TupleEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let _guard = ctx.enter_depth()?;
         if let Ok(seq) = value.cast::<PySequence>() {
             let seq_len = seq.len()?;
             check_sequence_size(seq, seq_len, self.encoders.len())?;
@@ -2737,6 +2738,7 @@ impl Encoder for TupleEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
+        let _guard = ctx.enter_depth()?;
         // Check sequence is not str
         if let Ok(seq) = value.cast::<PySequence>() {
             if value.is_instance_of::<PyString>() {
