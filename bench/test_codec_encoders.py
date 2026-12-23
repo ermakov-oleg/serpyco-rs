@@ -50,10 +50,10 @@ def test_dump_optional(bench_or_check_refcount, codec):
     bench_or_check_refcount.group = 'optional (codec)'
 
     def inner():
-        repeat(lambda: serializer.dump(1))
-        repeat(lambda: serializer.dump(None))
+        serializer.dump(1)
+        serializer.dump(None)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec
@@ -66,10 +66,10 @@ def test_load_optional(bench_or_check_refcount, codec):
     raw_none = serializer.dump(None)
 
     def inner():
-        repeat(lambda: serializer.load(raw1))
-        repeat(lambda: serializer.load(raw_none))
+        serializer.load(raw1)
+        serializer.load(raw_none)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 @parametrize_codec
