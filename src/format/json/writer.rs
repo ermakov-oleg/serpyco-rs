@@ -115,6 +115,15 @@ impl JsonWriter {
         self.buf.push(b'"');
     }
 
+    /// `v` must hold nothing JSON escapes: it is copied as is.
+    #[inline]
+    pub(crate) fn write_plain_str(&mut self, v: &str) {
+        self.buf.reserve(v.len() + 2);
+        self.buf.push(b'"');
+        self.buf.extend_from_slice(v.as_bytes());
+        self.buf.push(b'"');
+    }
+
     #[inline]
     pub(crate) fn begin_map(&mut self) {
         self.buf.push(b'{');

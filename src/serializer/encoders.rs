@@ -3389,7 +3389,7 @@ impl Encoder for TimeEncoder {
             .cast::<PyTime>()
             .map_err(|_| invalid_type_dump_err("time", value))?;
         let result = dump_time(py_time)?;
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
@@ -3451,7 +3451,7 @@ impl Encoder for DateTimeEncoder {
             .cast::<PyDateTime>()
             .map_err(|_| invalid_type_dump_err("datetime", value))?;
         let result = dump_datetime(py_datetime, self.naive_datetime_to_utc)?;
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
@@ -3511,7 +3511,7 @@ impl Encoder for DateEncoder {
             .cast::<PyDate>()
             .map_err(|_| invalid_type_dump_err("date", value))?;
         let result = dump_date(py_date);
-        writer.write_str(&result);
+        writer.write_plain_str(&result);
         Ok(())
     }
 
