@@ -484,10 +484,7 @@ class _TypeResolver:
 
         origin = get_origin(t) or t
         docs = get_attributes_doc(t)
-        try:
-            types = get_type_hints(t, include_extras=True)
-        except Exception:  # pylint: disable=broad-except
-            types = {}
+        types = _get_field_hints(t)
 
         discriminator_field = self.resolver_context.get().discriminator_field
 
@@ -744,6 +741,14 @@ def _get_globals(t: Any) -> dict[str, Any]:
     return {}
 
 
+def _get_field_hints(t: Any) -> dict[str, Any]:
+    try:
+        hints: dict[str, Any] = get_type_hints(t, include_extras=True)
+    except Exception:  # pylint: disable=broad-except
+        return {}
+    return hints
+
+
 def _evaluate_forwardref(t: ForwardRef, meta: ResolverContext) -> Any:
     return evaluate_forward_ref(t, globals=meta.globals, locals={})
 
@@ -771,7 +776,10 @@ def _get_discriminator_value(t: Any, name: str) -> tuple[str, bool]:
         if field.name == name:
             type_ = field.type
             if isinstance(type_, str):
-                type_ = get_type_hints(t, include_extras=True)[name]
+                type_ = _get_field_hints(t).get(name, type_)
+            if isinstance(type_, str):
+                forward_ref = ForwardRef(type_, module=t.__module__, is_class=True)
+                type_ = evaluate_forward_ref(forward_ref, globals=_get_globals(t), locals={})
             if _is_literal_type(type_):
                 args = get_args(type_)
                 if len(args) != 1:

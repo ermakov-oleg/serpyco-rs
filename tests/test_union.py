@@ -1,7 +1,7 @@
 import sys
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
+from typing import Annotated, ClassVar, Generic, Literal, Optional, TypeVar, Union
 
 import attr
 import pytest
@@ -99,6 +99,7 @@ class Kind(Enum):
 @dataclass
 class StrAnnotatedFoo:
     val: 'int'
+    cache: 'ClassVar[OnlyForTypeCheckers]'  # noqa: F821
     type: "Literal['a']" = 'a'
 
 
@@ -108,13 +109,26 @@ class StrAnnotatedBar:
     child: 'StrAnnotatedUnion'
 
 
-StrAnnotatedUnion = Annotated[Union[StrAnnotatedFoo, StrAnnotatedBar], Discriminator('type')]
+@attr.s
+class StrAnnotatedBuz:
+    type = attr.ib(type="Literal['c']")
 
 
-def test_tagged_union__string_annotations():
+StrAnnotatedUnion = Annotated[Union[StrAnnotatedFoo, StrAnnotatedBar, StrAnnotatedBuz], Discriminator('type')]
+
+
+@pytest.mark.parametrize(
+    ['value', 'raw'],
+    [
+        (
+            StrAnnotatedBar(type=Kind.B, child=StrAnnotatedFoo(val=1)),
+            {'type': 'b', 'child': {'type': 'a', 'val': 1}},
+        ),
+        (StrAnnotatedBuz(type='c'), {'type': 'c'}),
+    ],
+)
+def test_tagged_union__string_annotations(value, raw):
     serializer = Serializer(StrAnnotatedUnion)
-    value = StrAnnotatedBar(type=Kind.B, child=StrAnnotatedFoo(val=1))
-    raw = {'type': 'b', 'child': {'type': 'a', 'val': 1}}
 
     assert serializer.dump(value) == raw
     assert serializer.load(raw) == value
