@@ -128,6 +128,12 @@ impl<'j> JsonParser<'j> {
         self.jiter.next_skip().map_err(err)
     }
 
+    /// Unread input; after a `peek()` it starts at the value.
+    #[inline]
+    pub(crate) fn rest(&self) -> &'j [u8] {
+        &self.data[self.jiter.current_index()..]
+    }
+
     /// Skip the whole value and return its raw slice (union re-parse).
     #[inline]
     pub(crate) fn take_raw_value(&mut self) -> Result<&'j [u8], SerdeError> {

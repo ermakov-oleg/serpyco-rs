@@ -539,6 +539,29 @@ def test_dump_discriminated_union(bench_or_check_refcount, codec):
     bench_or_check_refcount(repeat(inner))
 
 
+@dataclass
+class TreeLeaf:
+    type: Literal['leaf']
+    text: str
+
+
+@dataclass
+class TreeNode:
+    type: Literal['node']
+    children: list[Annotated[Union['TreeNode', TreeLeaf], Discriminator('type')]]
+
+
+@parametrize_codec
+def test_load_discriminated_union_nested(bench_or_check_refcount, codec):
+    serializer = Serializer(TreeNode, codec=codec)
+    data = TreeNode(type='node', children=[])
+    for _ in range(20):
+        data = TreeNode(type='node', children=[TreeLeaf(type='leaf', text='hello'), data])
+    bench_or_check_refcount.group = 'union (codec)'
+    raw = serializer.dump(data)
+    bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
 @parametrize_codec
 def test_load_union(bench_or_check_refcount, codec):
     @dataclass

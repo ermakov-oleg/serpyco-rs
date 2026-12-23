@@ -944,7 +944,7 @@ def test_discriminated_union_codec(codec):
 
     Pet = Annotated[Union[Cat, Dog], Discriminator('kind')]
     s = Serializer(Pet, codec=codec)
-    # discriminator NOT first key -> requires scan-ahead over the captured span
+    # discriminator NOT first key -> requires scan-ahead
     assert s.load(dump_any(codec, {'meow': 'm', 'kind': 'cat'})) == Cat(kind='cat', meow='m')
     assert s.load(s.dump(Dog(kind='dog', bark='woof'))) == Dog(kind='dog', bark='woof')
 
@@ -1613,6 +1613,50 @@ def test_recursion_depth_codec():
     deep = b'[' * 2000 + b'1' + b']' * 2000
     with pytest.raises(RecursionError):
         s.load(deep)
+
+
+@dataclass
+class TreeLeaf:
+    kind: Literal['leaf'] = 'leaf'
+
+
+@dataclass
+class TreeNode:
+    kind: Literal['node']
+    child: Annotated[Union['TreeNode', TreeLeaf], Discriminator('kind')]
+
+
+@parametrize_codec
+def test_nested_discriminated_union_depth(codec):
+    # The variant is loaded in place: cutting each object out first hit the JSON parser's own limit near 100 levels.
+    s = Serializer(TreeNode, codec=codec)
+    tree = TreeLeaf()
+    for _ in range(300):
+        tree = TreeNode(kind='node', child=tree)
+
+    data = s.dump(tree)
+    assert s.dump(s.load(data)) == data
+
+    raw = {'kind': 'leaf'}
+    for _ in range(900):
+        raw = {'kind': 'node', 'child': raw}
+    with pytest.raises(RecursionError):
+        Serializer(TreeNode, codec=codec, max_recursion_depth=500).load(dump_any(codec, raw))
+
+
+@pytest.mark.parametrize(
+    'raw',
+    [
+        b'{"kind": "node", "child": {"kind": "leaf" !}}',  # inside a selected variant
+        b'{"kind": "node", "child": {"kind": "oak", "x": !}}',  # after an unknown tag
+        b'{"kind": "node", "child": {"kind": 1, "x": !}}',  # after a tag of a wrong type
+        b'{"kind": "node", "child": {"x": 1 !}}',  # before any tag
+    ],
+)
+def test_nested_discriminated_union_syntax_error_position(raw):
+    with pytest.raises(serpyco_rs.DecodeError) as e:
+        Serializer(TreeNode, codec=JSON).load(raw)
+    assert e.value.position == raw.index(b'!')
 
 
 def test_load_json_accepts_str():

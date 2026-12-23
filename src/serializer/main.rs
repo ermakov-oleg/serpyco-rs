@@ -457,7 +457,7 @@ pub fn get_encoder(
                     naive_datetime_to_utc,
                 )?;
                 keys.push(key.clone());
-                encoders.insert(key, encoder);
+                encoders.insert(key, encoder.into_dyn());
             }
 
             let load_discriminator_rs: String = load_discriminator.to_string_lossy().into();

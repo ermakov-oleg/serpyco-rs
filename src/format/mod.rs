@@ -511,6 +511,15 @@ impl<'j> Parser<'j> {
         }
     }
 
+    /// Unread input from the value just `peek`ed, for a look-ahead with [`sub_parser`](Self::sub_parser).
+    #[inline]
+    pub(crate) fn rest(&self) -> &'j [u8] {
+        match self {
+            Parser::Json(p) => p.rest(),
+            Parser::Msgpack(p) => p.rest(),
+        }
+    }
+
     /// Skip the whole value and return its raw slice (union re-parse).
     #[inline]
     pub(crate) fn take_raw_value(&mut self) -> Result<&'j [u8], SerdeError> {
