@@ -395,7 +395,7 @@ def test_load_list_literal(bench_or_check_refcount, codec):
     serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
     bench_or_check_refcount.group = 'literal (codec)'
     data = ['foo', 'bar', 1, 2, True] * 200
-    raw = serializer.dump(data)
+    raw = Serializer(Any, codec=codec).dump(data)  # dump of the Literal itself writes 1 as true
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
 
@@ -577,12 +577,8 @@ def test_load_union(bench_or_check_refcount, codec):
 
 @parametrize_codec
 def test_load_union_miss_first(bench_or_check_refcount, codec):
-    @dataclass
-    class Foo:
-        foo: int
-
-    # First variant (Foo) always misses for an int — this measures the miss cost.
-    serializer = Serializer(Union[Foo, int], codec=codec)
+    # Both members accept a number, so the first one is tried and misses: this measures the miss cost.
+    serializer = Serializer(Union[Literal[0], int], codec=codec)
     data = 42
     bench_or_check_refcount.group = 'union (codec)'
     raw = serializer.dump(data)
