@@ -200,7 +200,7 @@ def test_load_list_bool(bench_or_check_refcount, codec):
 def test_dump_bytes(bench_or_check_refcount, codec):
     serializer = Serializer(bytes, codec=codec)
     bench_or_check_refcount.group = 'bytes (codec)'
-    data = bytes(range(256)) * 16
+    data = bytes(range(256)) * 3  # small enough for the malloc thread cache: larger blocks cost by heap layout
     bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
 
 
@@ -208,7 +208,7 @@ def test_dump_bytes(bench_or_check_refcount, codec):
 def test_load_bytes(bench_or_check_refcount, codec):
     serializer = Serializer(bytes, codec=codec)
     bench_or_check_refcount.group = 'bytes (codec)'
-    data = bytes(range(256)) * 16
+    data = bytes(range(256)) * 3  # small enough for the malloc thread cache: larger blocks cost by heap layout
     raw = serializer.dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
 
