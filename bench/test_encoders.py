@@ -29,10 +29,10 @@ def test_dump_optional(bench_or_check_refcount):
     bench_or_check_refcount.group = 'optional'
 
     def inner():
-        repeat(lambda: serializer.dump(1))
-        repeat(lambda: serializer.dump(None))
+        serializer.dump(1)
+        serializer.dump(None)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 def test_load_optional(bench_or_check_refcount):
@@ -41,10 +41,10 @@ def test_load_optional(bench_or_check_refcount):
     bench_or_check_refcount.group = 'optional'
 
     def inner():
-        repeat(lambda: serializer.load(1))
-        repeat(lambda: serializer.load(None))
+        serializer.load(1)
+        serializer.load(None)
 
-    bench_or_check_refcount(inner)
+    bench_or_check_refcount(repeat(inner))
 
 
 def test_dump_list_simple_types(bench_or_check_refcount):

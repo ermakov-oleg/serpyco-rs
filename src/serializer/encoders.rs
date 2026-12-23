@@ -36,7 +36,7 @@ use crate::python::{
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
     py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
 };
-use crate::python::{get_load_member, DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, StrLoadMap};
+use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, LoadMap, StrLoadMap};
 use crate::serde_error::{AtPath, Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
@@ -2511,7 +2511,7 @@ impl Encoder for UUIDEncoder {
 #[derive(Debug, Clone)]
 pub struct EnumEncoder {
     pub(crate) enum_items: Arc<str>,
-    pub(crate) load_map: Py<PyDict>,
+    pub(crate) load_map: LoadMap,
     pub(crate) dump_map: IntMap<usize, Py<PyAny>>,
     pub(crate) str_load_map: StrLoadMap,
 }
@@ -2528,10 +2528,15 @@ impl Encoder for EnumEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        match get_load_member(self.load_map.bind(value.py()), value) {
+        match self.load_map.get(value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
-                if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
+                if let Ok(Some(val)) = self
+                    .load_map
+                    .values
+                    .bind(value.py())
+                    .get_item((&value, false))
+                {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value)
@@ -2579,7 +2584,7 @@ impl Encoder for EnumEncoder {
 #[derive(Debug, Clone)]
 pub struct LiteralEncoder {
     pub(crate) enum_items: Arc<str>,
-    pub(crate) load_map: Py<PyDict>,
+    pub(crate) load_map: LoadMap,
     pub(crate) dump_map: Py<PyDict>,
     pub(crate) str_load_map: StrLoadMap,
 }
@@ -2595,10 +2600,15 @@ impl Encoder for LiteralEncoder {
 
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        match get_load_member(self.load_map.bind(value.py()), value) {
+        match self.load_map.get(value) {
             Some(val) => Ok(val),
             None if ctx.try_cast_from_string => {
-                if let Ok(Some(val)) = self.load_map.bind(value.py()).get_item((&value, false)) {
+                if let Ok(Some(val)) = self
+                    .load_map
+                    .values
+                    .bind(value.py())
+                    .get_item((&value, false))
+                {
                     return Ok(val);
                 }
                 invalid_enum_item!(&self.enum_items, value)

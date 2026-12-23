@@ -7,6 +7,7 @@ import pytest
 
 from .pgo_workload import bound_call, prepare_input
 from .scenarios import ALL_OPS, SCENARIOS, Scenario, load_scenario
+from .utils import repeat
 
 
 MAX_DOC_BYTES = 20 * 1024
@@ -60,4 +61,5 @@ def _params():
 @pytest.mark.parametrize(('scenario', 'op'), list(_params()))
 def test_scenario(benchmark, scenario, op):
     benchmark.group = f'scenario {op}'
-    benchmark(_prepare(_load_scenario(scenario), op))
+    # One pass is too short: a single slow path in malloc, taken or not by heap layout, moves it by up to 13%.
+    benchmark(repeat(_prepare(_load_scenario(scenario), op), count=20))

@@ -13,8 +13,7 @@ use pyo3::{intern, PyAny, PyResult};
 
 use crate::format::{EncodedKey, Parser, Writer};
 use crate::python::{
-    get_object_type, load_map_bools, BaseTypeInfo, EntityFieldInfo, StrLoadMap, StringTypeInfo,
-    Type,
+    get_object_type, BaseTypeInfo, EntityFieldInfo, LoadMap, StrLoadMap, StringTypeInfo, Type,
 };
 use crate::serde_error::SerdeError;
 use crate::serializer::encoders::{
@@ -321,7 +320,7 @@ pub fn get_encoder(
             base_type,
             Child::boxed(LiteralEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
-                load_map: type_info.load_map.clone_ref(py),
+                load_map: type_info.load_map.clone(),
                 dump_map: type_info.dump_map.clone_ref(py),
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
@@ -545,7 +544,7 @@ pub fn get_encoder(
             base_type,
             Child::boxed(EnumEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
-                load_map: type_info.load_map.clone_ref(py),
+                load_map: type_info.load_map.clone(),
                 dump_map: type_info.dump_map.clone(),
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
@@ -608,8 +607,8 @@ fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
         Type::Integer(_, b) if b.custom_encoder.is_none() => MapKeyForm::Int,
         Type::Float(_, b) if b.custom_encoder.is_none() => MapKeyForm::Float,
         Type::Boolean(b) if b.custom_encoder.is_none() => MapKeyForm::Bool,
-        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
-        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(t.load_map.bind(py))?,
+        Type::Enum(t, b) if b.custom_encoder.is_none() => members_key_form(py, &t.load_map)?,
+        Type::Literal(t, b) if b.custom_encoder.is_none() => members_key_form(py, &t.load_map)?,
         Type::Optional(t, b, _) if b.custom_encoder.is_none() => {
             map_key_form(py, &get_object_type(t.inner.bind(py))?)?
         }
@@ -623,28 +622,27 @@ fn map_key_form(py: Python<'_>, key_type: &Type) -> PyResult<MapKeyForm> {
 /// Enum/Literal keys: a table from each member value's JSON spelling (`str(int)`, `str(float)`,
 /// `true`/`false`, the string itself) to that value. Two values with one spelling (`'1'` and
 /// `1`) make it ambiguous.
-fn members_key_form(load_map: &Bound<'_, PyDict>) -> PyResult<MapKeyForm> {
-    let py = load_map.py();
+fn members_key_form(py: Python<'_>, load_map: &LoadMap) -> PyResult<MapKeyForm> {
     let mut spellings: rustc_hash::FxHashMap<Box<str>, Py<PyAny>> = Default::default();
     let mut ambiguous = false;
     let mut add = |spelling: &str, value: Bound<'_, PyAny>| {
         ambiguous |= spellings.insert(spelling.into(), value.unbind()).is_some();
     };
-    for v in load_map.keys().iter() {
+    for v in load_map.values.bind(py).keys().iter() {
         let spelling = if let Ok(s) = v.cast::<PyString>() {
             s.to_str()?.to_owned()
         } else if v.is_instance_of::<PyInt>() || v.is_instance_of::<PyFloat>() {
             v.str()?.to_str()?.to_owned()
         } else {
-            continue; // a bool sentinel, or a value JSON keys have no form for
+            continue; // a value JSON keys have no form for
         };
         add(&spelling, v);
     }
-    let [has_false, has_true] = load_map_bools(load_map);
-    if has_false {
+    let [no, yes] = &load_map.bools;
+    if no.is_some() {
         add("false", PyBool::new(py, false).to_owned().into_any());
     }
-    if has_true {
+    if yes.is_some() {
         add("true", PyBool::new(py, true).to_owned().into_any());
     }
     Ok(if ambiguous {
