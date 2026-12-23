@@ -93,55 +93,118 @@ impl From<InnerParseError> for PyErr {
     }
 }
 
+/// ISO 8601 text on the stack: going through speedate's `Display` cost a heap `String` per value.
+pub(crate) struct IsoText {
+    buf: [u8; Self::MAX_LEN],
+    len: usize,
+}
+
+impl IsoText {
+    const MAX_LEN: usize = "2024-01-01T00:00:00.000000+00:00:00".len();
+
+    #[inline(always)]
+    fn new() -> Self {
+        Self {
+            buf: [0; Self::MAX_LEN],
+            len: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn byte(&mut self, b: u8) {
+        self.buf[self.len] = b;
+        self.len += 1;
+    }
+
+    /// `v` in exactly `N` decimal digits.
+    #[inline(always)]
+    fn digits<const N: usize>(&mut self, mut v: u32) {
+        let out = &mut self.buf[self.len..self.len + N];
+        for slot in out.iter_mut().rev() {
+            *slot = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+        self.len += N;
+    }
+
+    #[inline(always)]
+    fn date(&mut self, value: &impl PyDateAccess) {
+        self.digits::<4>(value.get_year() as u32);
+        self.byte(b'-');
+        self.digits::<2>(value.get_month().into());
+        self.byte(b'-');
+        self.digits::<2>(value.get_day().into());
+    }
+
+    #[inline(always)]
+    fn time(&mut self, value: &impl PyTimeAccess, tz_offset: Option<i32>) {
+        self.digits::<2>(value.get_hour().into());
+        self.byte(b':');
+        self.digits::<2>(value.get_minute().into());
+        self.byte(b':');
+        self.digits::<2>(value.get_second().into());
+        let microsecond = value.get_microsecond();
+        if microsecond != 0 {
+            self.byte(b'.');
+            self.digits::<6>(microsecond);
+        }
+        match tz_offset {
+            None => {}
+            Some(0) => self.byte(b'Z'),
+            Some(offset) => self.offset(offset),
+        }
+    }
+
+    fn offset(&mut self, offset: i32) {
+        self.byte(if offset < 0 { b'-' } else { b'+' });
+        let offset = offset.unsigned_abs();
+        self.digits::<2>(offset / 3600);
+        self.byte(b':');
+        self.digits::<2>(offset / 60 % 60);
+        let seconds = offset % 60;
+        if seconds != 0 {
+            self.byte(b':');
+            self.digits::<2>(seconds);
+        }
+    }
+}
+
+impl std::ops::Deref for IsoText {
+    type Target = str;
+
+    #[inline(always)]
+    fn deref(&self) -> &str {
+        // SAFETY: only ASCII is ever written.
+        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+}
+
+#[inline]
 pub(crate) fn dump_datetime(
     value: &Bound<PyDateTime>,
     naive_datetime_to_utc: bool,
-) -> PyResult<String> {
-    let date = to_date(value);
-    let mut time = to_time(value);
-    let tz_offset = to_tz_offset(value, Some(value))?;
-    match tz_offset {
-        Some(offset) => {
-            time.tz_offset = Some(offset);
-        }
-        None if naive_datetime_to_utc => {
-            time.tz_offset = Some(0);
-        }
-        None => {}
-    }
-    Ok(DateTime { date, time }.to_string())
+) -> PyResult<IsoText> {
+    let tz_offset = to_tz_offset(value, Some(value))?.or(naive_datetime_to_utc.then_some(0));
+    let mut text = IsoText::new();
+    text.date(value);
+    text.byte(b'T');
+    text.time(value, tz_offset);
+    Ok(text)
 }
 
-pub(crate) fn dump_time(value: &Bound<PyTime>) -> PyResult<String> {
-    let mut time = to_time(value);
+#[inline]
+pub(crate) fn dump_time(value: &Bound<PyTime>) -> PyResult<IsoText> {
     let tz_offset = to_tz_offset(value, None)?;
-    if let Some(offset) = tz_offset {
-        time.tz_offset = Some(offset);
-    }
-    Ok(time.to_string())
+    let mut text = IsoText::new();
+    text.time(value, tz_offset);
+    Ok(text)
 }
 
-pub(crate) fn dump_date(value: &Bound<PyDate>) -> String {
-    let date = to_date(value);
-    date.to_string()
-}
-
-fn to_date(value: &dyn PyDateAccess) -> Date {
-    Date {
-        year: value.get_year() as u16,
-        month: value.get_month(),
-        day: value.get_day(),
-    }
-}
-
-fn to_time(value: &dyn PyTimeAccess) -> Time {
-    Time {
-        hour: value.get_hour(),
-        minute: value.get_minute(),
-        second: value.get_second(),
-        microsecond: value.get_microsecond(),
-        tz_offset: None,
-    }
+#[inline]
+pub(crate) fn dump_date(value: &Bound<PyDate>) -> IsoText {
+    let mut text = IsoText::new();
+    text.date(value);
+    text
 }
 
 fn to_tz_offset(

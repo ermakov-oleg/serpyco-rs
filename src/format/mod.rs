@@ -221,6 +221,15 @@ impl Writer {
         }
     }
 
+    /// [`Self::write_str`] for text known to need no JSON escaping.
+    #[inline]
+    pub(crate) fn write_plain_str(&mut self, v: &str) {
+        match self {
+            Writer::Json(w) => w.write_plain_str(v),
+            Writer::Msgpack(w) => w.write_str(v),
+        }
+    }
+
     #[inline]
     pub(crate) fn write_bytes(&mut self, v: &[u8]) -> Result<(), &'static str> {
         match self {
