@@ -20,9 +20,8 @@ pub(crate) struct Checkpoint {
 /// a JSON key can come from an `Alias`, not just a Python identifier.
 pub(crate) fn encode_map_key(key: &str) -> Box<[u8]> {
     let mut buf = Vec::with_capacity(key.len() + 3);
-    buf.push(b'"');
-    escape::escape_into(&mut buf, key);
-    buf.extend_from_slice(b"\":");
+    escape::write_quoted(&mut buf, key);
+    buf.push(b':');
     buf.into_boxed_slice()
 }
 
@@ -108,11 +107,7 @@ impl JsonWriter {
 
     #[inline]
     pub(crate) fn write_str(&mut self, v: &str) {
-        // One growth check for the whole string instead of one per push/extend.
-        self.buf.reserve(v.len() + 2);
-        self.buf.push(b'"');
-        escape::escape_into(&mut self.buf, v);
-        self.buf.push(b'"');
+        escape::write_quoted(&mut self.buf, v);
     }
 
     /// `v` must hold nothing JSON escapes: it is copied as is.

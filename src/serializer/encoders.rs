@@ -34,7 +34,8 @@ use crate::python::slots::{
 use crate::python::{
     create_instance, create_py_dict_known_size, create_py_list, create_py_string, create_py_tuple,
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
-    py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
+    py_dict_set_item, py_list_get_item, py_list_set_item, py_str_as_str, py_tuple_set_item,
+    set_attr_unchecked,
 };
 use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, LoadMap, StrLoadMap};
 use crate::serde_error::{AtPath, Message, SchemaError, SerdeError, SerdeResult};
@@ -698,7 +699,7 @@ impl Encoder for StringEncoder {
         _ctx: &Context,
     ) -> SerdeResult<()> {
         if let Ok(v) = value.cast::<PyString>() {
-            writer.write_str(v.to_str()?);
+            writer.write_str(py_str_as_str(v)?);
             return Ok(());
         }
         invalid_type_dump!("string", value)
@@ -878,7 +879,7 @@ fn write_scalar_item(
     ctx: &Context,
 ) -> SerdeResult<()> {
     if let Ok(v) = item.cast::<PyString>() {
-        writer.write_str(v.to_str()?);
+        writer.write_str(py_str_as_str(v)?);
         return Ok(());
     }
     // bool is a subtype of int in Python, so it must be checked first.
@@ -1184,7 +1185,7 @@ fn dict_load_format_value_keys<'py, E: Encoder + ?Sized>(
 #[inline(always)]
 fn write_typed_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
     if let Ok(s) = key.cast::<PyString>() {
-        writer.map_key(s.to_str()?);
+        writer.map_key(py_str_as_str(s)?);
         return Ok(());
     }
     if key.is_none() && !writer.has_value_map_keys() {

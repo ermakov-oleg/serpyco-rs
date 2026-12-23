@@ -55,10 +55,9 @@ fn write_escaped_byte(buf: &mut Vec<u8>, b: u8) {
     }
 }
 
-/// Append `s` JSON-escaped (without the surrounding quotes), copying clean runs
+/// Append `bytes` JSON-escaped (without the surrounding quotes), copying clean runs
 /// in bulk and escaping byte by byte only where needed.
-pub(super) fn escape_into(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
+pub(super) fn escape_into(buf: &mut Vec<u8>, bytes: &[u8]) {
     let mut clean_from = 0;
     let mut i = 0;
 
@@ -86,4 +85,72 @@ pub(super) fn escape_into(buf: &mut Vec<u8>, s: &str) {
         i += 1;
     }
     buf.extend_from_slice(&bytes[clean_from..]);
+}
+
+/// Up to 7 bytes as a little-endian word, padded with spaces, which never match
+/// [`escape_lanes`].
+#[inline(always)]
+fn load_short(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    debug_assert!(len < 8);
+    let word = if len >= 4 {
+        let head = u32::from_le_bytes(bytes[..4].try_into().expect("4 bytes"));
+        let tail = u32::from_le_bytes(bytes[len - 4..].try_into().expect("4 bytes"));
+        u64::from(head) | u64::from(tail) << ((len - 4) * 8)
+    } else if len > 0 {
+        let mid = len / 2;
+        u64::from(bytes[0])
+            | u64::from(bytes[mid]) << (mid * 8)
+            | u64::from(bytes[len - 1]) << ((len - 1) * 8)
+    } else {
+        0
+    };
+    word | (0x20 * LANE) << (len * 8)
+}
+
+/// Append `s` as a JSON string, quotes included. Each word is stored while it is checked, so
+/// clean text is read once and needs no `memcpy` call.
+#[inline]
+pub(super) fn write_quoted(buf: &mut Vec<u8>, s: &str) {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    // The quotes, plus a whole word for a string shorter than one.
+    buf.reserve(len + 2 + 8);
+    let start = buf.len() + 1;
+    let mut clean = 0;
+    // Safety: every write ends within `start + max(len, 8)`, inside the reserved space;
+    // every read ends within `bytes`; `set_len` covers only bytes written before it.
+    unsafe {
+        let src = bytes.as_ptr();
+        let dst = buf.as_mut_ptr().add(start);
+        *dst.sub(1) = b'"';
+        let copy_word = |at: usize| {
+            let word = src.add(at).cast::<u64>().read_unaligned();
+            dst.add(at).cast::<u64>().write_unaligned(word);
+            escape_lanes(word)
+        };
+        let dirty = if len < 8 {
+            let word = load_short(bytes);
+            dst.cast::<u64>().write_unaligned(word.to_le());
+            escape_lanes(word)
+        } else {
+            // The last word overlaps the one before it, so there is no byte-wise tail.
+            let last = len - 8;
+            loop {
+                let dirty = copy_word(clean);
+                if dirty != 0 || clean == last {
+                    break dirty;
+                }
+                clean = last.min(clean + 8);
+            }
+        };
+        if dirty == 0 {
+            *dst.add(len) = b'"';
+            buf.set_len(start + len + 1);
+            return;
+        }
+        buf.set_len(start + clean);
+    }
+    escape_into(buf, &bytes[clean..]);
+    buf.push(b'"');
 }

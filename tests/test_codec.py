@@ -1279,6 +1279,21 @@ def test_parity_dump_json_oracle(typ, value):
     assert json.loads(sc.dump(value)) == s.dump(value)
 
 
+class _StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize('fill', ['a', 'é', 'ж', '漢', '😀'])
+@pytest.mark.parametrize('special', ['"', '\\', '\x00', '\n', '\x1f', '\x7f', ' '])
+def test_json_str_dump_escapes_at_every_position(fill, special):
+    texts = [fill * n + special + fill * m for n in range(18) for m in range(18)]
+    texts += [fill * n for n in range(34)]
+    data = {text: [text, _StrSubclass(text)] for text in texts}
+    expected = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+    for typ in (dict[str, list[str]], Any):
+        assert Serializer(typ, codec=JSON).dump(data) == expected
+
+
 @dataclass
 class _JsonSkipping:
     y: int = 0
