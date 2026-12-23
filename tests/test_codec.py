@@ -1659,6 +1659,22 @@ def test_nested_discriminated_union_syntax_error_position(raw):
     assert e.value.position == raw.index(b'!')
 
 
+@pytest.mark.parametrize(
+    ['codec', 'raw', 'position'],
+    [
+        (JSON, b'{"kind": "node", "child": {"kind": "\xff"}}', 36),
+        (JSON, b'{"kind": "node", "child": {"\xff": 1, "kind": "leaf"}}', 28),
+        (JSON, b'{"kind": "node", "child": {"x": "\xff"}}', 33),
+        (MSGPACK, b'\x82\xa4kind\xa4node\xa5child\x81\xa4kind\xd4\x01\x02', 23),
+    ],
+)
+def test_nested_discriminated_union_invalid_value_position(codec, raw, position):
+    # Skipping a value accepts these; only reading it fails.
+    with pytest.raises(serpyco_rs.DecodeError) as e:
+        Serializer(TreeNode, codec=codec).load(raw)
+    assert e.value.position == position
+
+
 @pytest.mark.parametrize('t', [TreeNode, Annotated[Union[TreeNode, TreeLeaf], Discriminator('kind')]])
 def test_first_error_wins(t):
     # A tagged variant reports a wrong field ahead of a syntax error behind it, as any entity does.

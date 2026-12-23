@@ -3187,9 +3187,10 @@ impl DiscriminatedUnionEncoder {
                 None => Err(no_encoder_for_discriminator(tag, &self.keys))
                     .at_key(self.load_discriminator_seg.bind(py).as_any()),
             },
-            Err(e) => Err(e),
+            // Fails again at the same place, now with its position in the whole input.
+            Err(_) => return self.scan_tag(parser).map(|_| None),
         };
-        // A syntax error further on in the object wins, with its position in the whole input.
+        // A syntax error further on in the object wins.
         parser.skip_value()?;
         variant
     }
@@ -3202,8 +3203,7 @@ impl DiscriminatedUnionEncoder {
         parser: &mut Parser<'_>,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        let span = parser.take_raw_value()?;
-        let value = parse_any(py, &mut parser.sub_parser(span), ctx)?;
+        let value = parse_any(py, parser, ctx)?;
         self.load(&value, ctx)
     }
 
