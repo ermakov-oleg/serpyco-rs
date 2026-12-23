@@ -484,10 +484,7 @@ class _TypeResolver:
 
         origin = get_origin(t) or t
         docs = get_attributes_doc(t)
-        try:
-            types = get_type_hints(t, include_extras=True)
-        except Exception:  # pylint: disable=broad-except
-            types = {}
+        types = _get_field_hints(t)
 
         discriminator_field = self.resolver_context.get().discriminator_field
 
@@ -744,6 +741,14 @@ def _get_globals(t: Any) -> dict[str, Any]:
     return {}
 
 
+def _get_field_hints(t: Any) -> dict[str, Any]:
+    try:
+        hints: dict[str, Any] = get_type_hints(t, include_extras=True)
+    except Exception:  # pylint: disable=broad-except
+        return {}
+    return hints
+
+
 def _evaluate_forwardref(t: ForwardRef, meta: ResolverContext) -> Any:
     return evaluate_forward_ref(t, globals=meta.globals, locals={})
 
@@ -769,8 +774,14 @@ def _get_discriminator_value(t: Any, name: str) -> tuple[str, bool]:
     fields = attr.fields(t) if attr and _is_attrs(t) else dataclasses.fields(t)
     for field in fields:
         if field.name == name:
-            if _is_literal_type(field.type):
-                args = get_args(field.type)
+            type_ = field.type
+            if isinstance(type_, str):
+                type_ = _get_field_hints(t).get(name, type_)
+            if isinstance(type_, str):
+                forward_ref = ForwardRef(type_, module=t.__module__, is_class=True)
+                type_ = evaluate_forward_ref(forward_ref, globals=_get_globals(t), locals={})
+            if _is_literal_type(type_):
+                args = get_args(type_)
                 if len(args) != 1:
                     raise RuntimeError(
                         f'Type {t} has invalid discriminator field "{name}". '
@@ -785,7 +796,7 @@ def _get_discriminator_value(t: Any, name: str) -> tuple[str, bool]:
                     return arg, _field_has_default(field)
 
             raise RuntimeError(
-                f'Type {t} has invalid discriminator field "{name}" with type "{field.type!r}". '
+                f'Type {t} has invalid discriminator field "{name}" with type "{type_!r}". '
                 f'Discriminator supports Literal[<str>], Literal[Enum] with str values.'
             )
     raise RuntimeError(f'Type {t} does not have discriminator field "{name}"')

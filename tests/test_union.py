@@ -1,8 +1,9 @@
 import sys
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
+from typing import Annotated, ClassVar, Generic, Literal, Optional, TypeVar, Union
 
+import attr
 import pytest
 from serpyco_rs import SchemaValidationError, Serializer
 from serpyco_rs.metadata import Discriminator
@@ -88,6 +89,49 @@ def test_tagged_union__unsupported_types():
 
     assert exc_info.type is RuntimeError
     assert 'Unions supported only for dataclasses or attrs.' in exc_info.value.args[0]
+
+
+class Kind(Enum):
+    B = 'b'
+
+
+# String annotations, as `from __future__ import annotations` leaves them.
+@dataclass
+class StrAnnotatedFoo:
+    val: 'int'
+    cache: 'ClassVar[OnlyForTypeCheckers]'  # noqa: F821
+    type: "Literal['a']" = 'a'
+
+
+@attr.define
+class StrAnnotatedBar:
+    type: 'Literal[Kind.B]'
+    child: 'StrAnnotatedUnion'
+
+
+@attr.s
+class StrAnnotatedBuz:
+    type = attr.ib(type="Literal['c']")
+
+
+StrAnnotatedUnion = Annotated[Union[StrAnnotatedFoo, StrAnnotatedBar, StrAnnotatedBuz], Discriminator('type')]
+
+
+@pytest.mark.parametrize(
+    ['value', 'raw'],
+    [
+        (
+            StrAnnotatedBar(type=Kind.B, child=StrAnnotatedFoo(val=1)),
+            {'type': 'b', 'child': {'type': 'a', 'val': 1}},
+        ),
+        (StrAnnotatedBuz(type='c'), {'type': 'c'}),
+    ],
+)
+def test_tagged_union__string_annotations(value, raw):
+    serializer = Serializer(StrAnnotatedUnion)
+
+    assert serializer.dump(value) == raw
+    assert serializer.load(raw) == value
 
 
 def test_tagged_union__duplicate_literal_value():
