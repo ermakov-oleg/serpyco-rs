@@ -108,8 +108,8 @@ class Serializer(Generic[_T, _CodecT]):
             this unset and pass `codec=` per call instead.
         :param max_recursion_depth: Maximum number of nested encoder calls before `dump`/`load` raise
             `RecursionError`. Guards against stack overflow on cyclic graphs and pathologically deep input.
-            Lower this on platforms with a small thread stack (e.g. Windows defaults to ~1 MiB); raise it
-            for genuinely deeply-nested schemas on a fatter stack.
+            Raise it for genuinely deeply-nested schemas. A thread stack too small for the limit raises
+            `RecursionError` too, where the platform reports the stack size (not on musl).
         :param hide_input_in_errors: If True, validation error messages name the value as `value` instead of
             showing it (`value does not match "^tok_"`), so secrets in the input stay out of logs. `instance_path`,
             bounds and patterns are kept. Messages raised by your own callbacks are passed through as they are, and a

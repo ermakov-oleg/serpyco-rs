@@ -287,6 +287,7 @@ dependencies = [
  "dyn-clone",
  "itoa",
  "jiter",
+ "libc",
  "nohash-hasher",
  "num-bigint",
  "pyo3",

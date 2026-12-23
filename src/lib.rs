@@ -4,6 +4,7 @@ mod format;
 mod python;
 mod serde_error;
 mod serializer;
+mod stack;
 mod validator;
 
 use pyo3::prelude::*;
