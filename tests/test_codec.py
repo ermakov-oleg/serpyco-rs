@@ -1659,6 +1659,14 @@ def test_nested_discriminated_union_syntax_error_position(raw):
     assert e.value.position == raw.index(b'!')
 
 
+@pytest.mark.parametrize('t', [TreeNode, Annotated[Union[TreeNode, TreeLeaf], Discriminator('kind')]])
+def test_first_error_wins(t):
+    # A tagged variant reports a wrong field ahead of a syntax error behind it, as any entity does.
+    with pytest.raises(serpyco_rs.SchemaValidationError) as e:
+        Serializer(t, codec=JSON).load(b'{"kind": "node", "child": 1, "x": !}')
+    assert [error.instance_path for error in e.value.errors] == ['child']
+
+
 def test_load_json_accepts_str():
     # `load` also accepts `str` (UTF-8 bytes reinterpreted as the wire buffer) — only
     # meaningful for a text format; a binary codec's bytes wouldn't decode as str at all.
