@@ -3143,7 +3143,7 @@ impl fmt::Display for DiscriminatorKey {
 
 #[derive(Debug, Clone)]
 pub struct DiscriminatedUnionEncoder {
-    pub(crate) encoders: FxHashMap<DiscriminatorKey, Child>,
+    pub(crate) encoders: FxHashMap<DiscriminatorKey, Box<TEncoder>>,
     pub(crate) dump_discriminator: Py<PyString>,
     pub(crate) load_discriminator: Py<PyString>,
     pub(crate) load_discriminator_rs: String,
@@ -3166,9 +3166,68 @@ fn str_is_own_text(value: &Bound<'_, PyString>) -> bool {
 }
 
 impl DiscriminatedUnionEncoder {
+    /// The variant named by the tag of the map at the cursor, wherever its key stands; `None` if
+    /// there is no string tag. The cursor stays put, so the variant loads in place: cutting the
+    /// whole object out first would rescan every nested union once per nesting level.
+    // Out of line: the look-ahead parser must not stay on the stack of a recursive load.
+    #[inline(never)]
+    fn variant_ahead(
+        &self,
+        py: Python<'_>,
+        parser: &mut Parser<'_>,
+    ) -> SerdeResult<Option<&TEncoder>> {
+        if parser.peek()? != Kind::Map {
+            return Err(wrong_type_at_cursor(parser, "dict"));
+        }
+        let mut scan = parser.sub_parser(parser.rest());
+        let variant = match self.scan_tag(&mut scan) {
+            Ok(None) => return Ok(None),
+            Ok(Some(tag)) => match self.encoders.get(tag) {
+                Some(encoder) => return Ok(Some(&**encoder)),
+                None => Err(no_encoder_for_discriminator(tag, &self.keys))
+                    .at_key(self.load_discriminator_seg.bind(py).as_any()),
+            },
+            // Fails again at the same place, now with its position in the whole input.
+            Err(_) => return self.scan_tag(parser).map(|_| None),
+        };
+        // A syntax error further on in the object wins.
+        parser.skip_value()?;
+        variant
+    }
+
+    /// Missing or non-string tag: the object path gives the exact error.
+    #[inline(never)]
+    fn load_without_tag<'py>(
+        &self,
+        py: Python<'py>,
+        parser: &mut Parser<'_>,
+        ctx: &Context,
+    ) -> SerdeResult<Bound<'py, PyAny>> {
+        let value = parse_any(py, parser, ctx)?;
+        self.load(&value, ctx)
+    }
+
+    /// The tag of the map at the cursor; `None` if absent or not a string.
+    #[inline]
+    fn scan_tag<'s>(&self, scan: &'s mut Parser<'_>) -> SerdeResult<Option<&'s str>> {
+        // Keys stay borrowed: the borrow ends at the comparison, before the next `&mut scan`.
+        let mut key = scan.enter_map()?;
+        while let Some(k) = key {
+            if k == self.load_discriminator_rs {
+                return Ok(match scan.peek()? {
+                    Kind::Str => Some(scan.take_str_known()?),
+                    _ => None,
+                });
+            }
+            scan.skip_value()?;
+            key = scan.next_key()?;
+        }
+        Ok(None)
+    }
+
     /// The variant named by `value`'s discriminator attribute; shared by both dump paths.
     #[inline(always)]
-    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn dump_variant(&self, value: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         let Ok(tag) = value.getattr(&self.dump_discriminator) else {
             return Err(missing_required_property(
                 self.dump_discriminator.bind(value.py()),
@@ -3178,7 +3237,7 @@ impl DiscriminatedUnionEncoder {
     }
 
     #[inline(always)]
-    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn variant_for_tag(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         match tag.cast::<PyString>() {
             Ok(text) if str_is_own_text(text) => self.variant_by_str(text),
             // `DiscriminatorKey` keys other str subclasses by `str()` (`SE.A` for a `(str, Enum)`).
@@ -3195,19 +3254,19 @@ impl DiscriminatedUnionEncoder {
     }
 
     #[inline(always)]
-    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&Child> {
+    fn variant_by_str(&self, tag: &Bound<'_, PyString>) -> SerdeResult<&TEncoder> {
         let tag = tag.to_string_lossy();
         match self.encoders.get(&*tag) {
-            Some(encoder) => Ok(encoder),
+            Some(encoder) => Ok(&**encoder),
             None => Err(no_encoder_for_discriminator(tag, &self.keys)),
         }
     }
 
-    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&Child> {
+    fn dump_variant_slow(&self, tag: &Bound<'_, PyAny>) -> SerdeResult<&TEncoder> {
         let key = DiscriminatorKey::try_from(tag)
             .map_err(|_| no_encoder_for_discriminator_obj(tag, &self.keys))?;
         match self.encoders.get(&key) {
-            Some(encoder) => Ok(encoder),
+            Some(encoder) => Ok(&**encoder),
             None => Err(no_encoder_for_discriminator(key.0, &self.keys)),
         }
     }
@@ -3260,43 +3319,9 @@ impl Encoder for DiscriminatedUnionEncoder {
         parser: &mut Parser<'_>,
         ctx: &Context,
     ) -> SerdeResult<Bound<'py, PyAny>> {
-        if parser.peek()? != Kind::Map {
-            return Err(wrong_type_at_cursor(parser, "dict"));
-        }
-        let span = parser.take_raw_value()?;
-        // Scan a throwaway sub-parser for the discriminator, regardless of key order.
-        let mut tag: Option<String> = None;
-        {
-            let mut scan = parser.sub_parser(span);
-            // Keys stay borrowed: the borrow ends at the comparison, before the
-            // next `&mut scan`.
-            let mut key = scan.enter_map()?;
-            while let Some(k) = key {
-                if k == self.load_discriminator_rs {
-                    if scan.peek()? == Kind::Str {
-                        // `to_owned`: the tag outlives this scan sub-parser.
-                        tag = Some(scan.take_str_known()?.to_owned());
-                    }
-                    break;
-                }
-                scan.skip_value()?;
-                key = scan.next_key()?;
-            }
-        }
-        let Some(tag) = tag else {
-            // Missing/non-string discriminator: re-run the object path for the exact error.
-            let mut sub = parser.sub_parser(span);
-            let value = parse_any(py, &mut sub, ctx)?;
-            return self.load(&value, ctx);
-        };
-        // Select by tag; unknown tag -> same Schema error as the object path.
-        match self.encoders.get(tag.as_str()) {
-            Some(encoder) => {
-                let mut sub = parser.sub_parser(span);
-                encoder.load_format(py, &mut sub, ctx)
-            }
-            None => Err(no_encoder_for_discriminator(tag, &self.keys))
-                .at_key(self.load_discriminator_seg.bind(py).as_any()),
+        match self.variant_ahead(py, parser)? {
+            Some(encoder) => encoder.load_format(py, parser, ctx),
+            None => self.load_without_tag(py, parser, ctx),
         }
     }
 

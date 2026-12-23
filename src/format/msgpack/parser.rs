@@ -407,6 +407,11 @@ impl<'a> MsgpackParser<'a> {
     }
 
     #[inline]
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        &self.data[self.index..]
+    }
+
+    #[inline]
     pub(crate) fn take_raw_value(&mut self) -> Result<&'a [u8], SerdeError> {
         let start = self.index;
         self.skip_value()?;
