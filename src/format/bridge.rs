@@ -4,7 +4,7 @@ use pyo3::IntoPyObjectExt;
 
 use crate::errors::{ToPyErr, ValidationError};
 use crate::format::{Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
-use crate::python::{create_py_dict_known_size, create_py_string, py_list_get_item, py_str_as_str};
+use crate::python::{create_py_dict_known_size, create_py_string, py_list_get_item};
 use std::sync::Arc;
 
 use crate::serde_error::{Message, SchemaError, SerdeError, SerdeResult};
@@ -203,7 +203,7 @@ pub(crate) fn write_any(
         return Ok(());
     }
     if let Ok(v) = value.cast::<PyString>() {
-        writer.write_str(py_str_as_str(v)?);
+        writer.write_str(v.to_str()?);
         return Ok(());
     }
     if let Ok(v) = value.cast::<PyBytes>() {
@@ -256,7 +256,7 @@ pub(crate) fn write_any(
 #[inline(always)]
 pub(crate) fn write_map_key(key: &Bound<'_, PyAny>, writer: &mut Writer) -> SerdeResult<()> {
     if let Ok(s) = key.cast::<PyString>() {
-        writer.map_key(py_str_as_str(s)?);
+        writer.map_key(s.to_str()?);
         return Ok(());
     }
     write_non_str_map_key(key, writer)
