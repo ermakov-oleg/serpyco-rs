@@ -19,7 +19,7 @@ pub(crate) struct Checkpoint {
 /// Render `"key":` once, at encoder-construction time. Escaping still runs:
 /// a JSON key can come from an `Alias`, not just a Python identifier.
 pub(crate) fn encode_map_key(key: &str) -> Box<[u8]> {
-    let mut buf = Vec::with_capacity(key.len() + 3);
+    let mut buf = Vec::new();
     escape::write_quoted(&mut buf, key);
     buf.push(b':');
     buf.into_boxed_slice()

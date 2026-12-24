@@ -57,7 +57,7 @@ fn write_escaped_byte(buf: &mut Vec<u8>, b: u8) {
 
 /// Append `bytes` JSON-escaped (without the surrounding quotes), copying clean runs
 /// in bulk and escaping byte by byte only where needed.
-pub(super) fn escape_into(buf: &mut Vec<u8>, bytes: &[u8]) {
+fn escape_into(buf: &mut Vec<u8>, bytes: &[u8]) {
     let mut clean_from = 0;
     let mut i = 0;
 
@@ -118,7 +118,7 @@ pub(super) fn write_quoted(buf: &mut Vec<u8>, s: &str) {
     buf.reserve(len + 2 + 8);
     let start = buf.len() + 1;
     let mut clean = 0;
-    // Safety: every write ends within `start + max(len, 8)`, inside the reserved space;
+    // Safety: every write ends within `start + max(len + 1, 8)`, inside the reserved space;
     // every read ends within `bytes`; `set_len` covers only bytes written before it.
     unsafe {
         let src = bytes.as_ptr();
@@ -131,7 +131,7 @@ pub(super) fn write_quoted(buf: &mut Vec<u8>, s: &str) {
         };
         let dirty = if len < 8 {
             let word = load_short(bytes);
-            dst.cast::<u64>().write_unaligned(word.to_le());
+            dst.cast::<[u8; 8]>().write(word.to_le_bytes());
             escape_lanes(word)
         } else {
             // The last word overlaps the one before it, so there is no byte-wise tail.

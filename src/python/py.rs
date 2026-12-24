@@ -346,10 +346,11 @@ pub(crate) fn create_py_string<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<
 }
 
 /// `PyString::to_str` that reads ASCII text in place, without the C call. PyO3 does not expose
-/// the string's state bits on 3.14+, so there every string takes the call.
+/// the string's state bits on 3.14+, and free-threaded 3.13 may change them concurrently, so
+/// there every string takes the call.
 #[inline(always)]
 pub(crate) fn py_str_as_str<'a>(s: &'a Bound<'_, PyString>) -> PyResult<&'a str> {
-    #[cfg(not(any(Py_3_14, Py_LIMITED_API, PyPy, GraalPy)))]
+    #[cfg(not(any(Py_3_14, Py_GIL_DISABLED, Py_LIMITED_API, PyPy, GraalPy)))]
     // Safety: a compact ASCII `str` keeps `length` immutable ASCII bytes inline.
     unsafe {
         let ptr = s.as_ptr();
