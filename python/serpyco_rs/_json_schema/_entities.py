@@ -110,6 +110,7 @@ class ObjectType(Schema):
     type: str = 'object'  # pyright: ignore[reportIncompatibleVariableOverride]
     properties: dict[str, Schema] | None = None
     additionalProperties: bool | Schema | None = None
+    propertyNames: Schema | None = None
     required: list[str] | None = None
     minProperties: int | None = None
     maxProperties: int | None = None
@@ -123,6 +124,7 @@ class ObjectType(Schema):
         data = {
             'properties': {k: v.dump(definitions) for k, v in self.properties.items()} if self.properties else None,
             'additionalProperties': self._resolve_additional_properties(definitions),
+            'propertyNames': self.propertyNames.dump(definitions) if self.propertyNames else None,
             'required': self.required,
             'minProperties': self.minProperties,
             'maxProperties': self.maxProperties,

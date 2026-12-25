@@ -108,10 +108,10 @@ ci-test args="tests/": (_sync-ci "dev") (_install-wheel "wheels") (_run-tests ar
 # A crash leaves no shrunk example, so the seed is printed first: rerun with HYPOTHESIS_SEED=<seed>.
 
 # Weekly CI: the property tests with a wide random search
-ci-property-thorough: (_sync-ci "dev")
+ci-property-thorough: (_sync-ci "property")
     {{uv}} run --no-sync maturin develop --release
     seed="${HYPOTHESIS_SEED:-$RANDOM}"; echo "hypothesis seed: $seed"; \
-    HYPOTHESIS_PROFILE=thorough {{uv}} run --no-sync python -X faulthandler -m pytest tests/test_property.py -q --hypothesis-seed="$seed"
+    HYPOTHESIS_PROFILE=thorough {{uv}} run --no-sync python -X faulthandler -m pytest tests/test_property.py tests/test_schemathesis.py -q --hypothesis-seed="$seed"
 
 ci-test-versions +versions:
     #!/usr/bin/env bash
@@ -149,7 +149,7 @@ coverage:
     set -euo pipefail
     command -v lcov >/dev/null || { echo "lcov required: brew/apt install lcov" >&2; exit 1; }
     command -v genhtml >/dev/null || { echo "lcov required: brew/apt install lcov" >&2; exit 1; }
-    {{uv}} sync --group dev --no-install-project --inexact
+    {{uv}} sync --group property --no-install-project --inexact
     mkdir -p coverage
     eval "$({{uv}} run --no-sync cargo llvm-cov show-env --release --sh)"
     {{uv}} run --no-sync cargo llvm-cov clean --workspace
