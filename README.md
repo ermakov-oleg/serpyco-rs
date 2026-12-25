@@ -145,7 +145,7 @@ writes MessagePack timestamps where the others write ISO strings.
 ### Linux x86_64
 
 <!-- benchmarks:linux-x86_64:start -->
-serpyco-rs 1.26.0 / Linux x86_64 / AMD EPYC-Genoa Processor / Python 3.15.2
+serpyco-rs 1.27.0 / Linux x86_64 / AMD EPYC-Genoa Processor / Python 3.15.2
 
 <p>
 <img src="bench/compare/charts/linux-x86_64/overview.svg" alt="Latency of other libraries relative to serpyco-rs" width="480" align="top">
@@ -180,190 +180,190 @@ serpyco-rs 1.26.0 / Linux x86_64 / AMD EPYC-Genoa Processor / Python 3.15.2
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            90.1 |                 11067.9 |                 1    |
-  | msgspec           |                            62.8 |                 15865.9 |                 0.7  |
-  | serpyco_rs+orjson |                           136.1 |                  7347   |                 1.51 |
-  | mashumaro+orjson  |                           226.8 |                  4411.7 |                 2.52 |
-  | pydantic          |                           227.8 |                  4388.5 |                 2.53 |
+  | serpyco_rs_codec  |                            89.7 |                 11150.7 |                 1    |
+  | msgspec           |                            64.3 |                 15550.4 |                 0.72 |
+  | serpyco_rs+orjson |                           134.8 |                  7418   |                 1.5  |
+  | mashumaro+orjson  |                           227.3 |                  4401.2 |                 2.53 |
+  | pydantic          |                           233.3 |                  4286   |                 2.6  |
 
   #### load openalex works from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            81   |                 12318.6 |                 1    |
-  | msgspec_msgpack          |                            56.6 |                 17644.1 |                 0.7  |
-  | serpyco_rs+ormsgpack     |                           146.1 |                  6849   |                 1.8  |
-  | mashumaro+ormsgpack      |                           238.2 |                  4197.7 |                 2.94 |
+  | serpyco_rs_codec_msgpack |                            78.7 |                 12707.7 |                 1    |
+  | msgspec_msgpack          |                            56.6 |                 17669.9 |                 0.72 |
+  | serpyco_rs+ormsgpack     |                           146.9 |                  6809.3 |                 1.87 |
+  | mashumaro+ormsgpack      |                           238.3 |                  4197.5 |                 3.03 |
 
   #### load openalex works
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            46.3 |                 21600.8 |                 1    |
-  | msgspec_struct    |                            38.4 |                 26042   |                 0.83 |
-  | msgspec_dataclass |                            67   |                 14892.3 |                 1.45 |
-  | mashumaro         |                           124.1 |                  8058.3 |                 2.68 |
-  | pydantic          |                           131.4 |                  7608.4 |                 2.84 |
-  | marshmallow       |                          2552.4 |                   391.5 |                55.13 |
+  | serpyco_rs        |                            46.4 |                 21543.2 |                 1    |
+  | msgspec_struct    |                            39.1 |                 25572.8 |                 0.84 |
+  | msgspec_dataclass |                            67.3 |                 14853   |                 1.45 |
+  | mashumaro         |                           126.4 |                  7911.3 |                 2.72 |
+  | pydantic          |                           131.9 |                  7580.5 |                 2.84 |
+  | marshmallow       |                          2575.9 |                   388.2 |                55.5  |
 
   #### load github pull from bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            25.6 |                 39011.1 |                 1    |
-  | msgspec           |                            20.6 |                 48431.8 |                 0.81 |
-  | serpyco_rs+orjson |                            46.4 |                 21526.9 |                 1.81 |
-  | pydantic          |                            59.5 |                 16741.2 |                 2.33 |
-  | mashumaro+orjson  |                            77.7 |                 12829.8 |                 3.04 |
+  | serpyco_rs_codec  |                            26   |                 38476.2 |                 1    |
+  | msgspec           |                            20.8 |                 48025.3 |                 0.8  |
+  | serpyco_rs+orjson |                            47.5 |                 21030.9 |                 1.83 |
+  | pydantic          |                            61   |                 16406.3 |                 2.35 |
+  | mashumaro+orjson  |                            78   |                 12814.7 |                 3    |
 
   #### load github pull from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            24   |                 41712.2 |                 1    |
-  | msgspec_msgpack          |                            18.7 |                 53458.3 |                 0.78 |
-  | serpyco_rs+ormsgpack     |                            46.3 |                 21514.1 |                 1.93 |
-  | mashumaro+ormsgpack      |                            79.6 |                 12514   |                 3.32 |
+  | serpyco_rs_codec_msgpack |                            24   |                 41657.5 |                 1    |
+  | msgspec_msgpack          |                            17.9 |                 55810.3 |                 0.75 |
+  | serpyco_rs+ormsgpack     |                            46.7 |                 21388.9 |                 1.95 |
+  | mashumaro+ormsgpack      |                            79.2 |                 12621.6 |                 3.3  |
 
   #### load github pull
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            14.8 |                 67324.7 |                 1    |
-  | msgspec_struct    |                            11.1 |                 89932.6 |                 0.75 |
-  | pydantic          |                            37.3 |                 26841.6 |                 2.51 |
-  | mashumaro         |                            42.1 |                 23761.9 |                 2.83 |
-  | msgspec_dataclass |                            44.2 |                 22601.3 |                 2.98 |
-  | serpyco           |                           791.8 |                  1263.7 |                53.32 |
-  | marshmallow       |                           801.2 |                  1247.4 |                53.96 |
+  | serpyco_rs        |                            15.5 |                 64528.3 |                 1    |
+  | msgspec_struct    |                            11   |                 91107.6 |                 0.71 |
+  | pydantic          |                            39.1 |                 25571.3 |                 2.52 |
+  | mashumaro         |                            42.9 |                 23319   |                 2.77 |
+  | msgspec_dataclass |                            42.9 |                 23318.7 |                 2.77 |
+  | serpyco           |                           797.9 |                  1253.9 |                51.48 |
+  | marshmallow       |                           817.7 |                  1223.1 |                52.76 |
 
   #### load github issue from bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                             7.9 |                126975   |                 1    |
-  | msgspec           |                             7.6 |                131693   |                 0.96 |
-  | serpyco_rs+orjson |                            12.9 |                 77622.1 |                 1.64 |
-  | mashumaro+orjson  |                            20.8 |                 48173.7 |                 2.64 |
-  | pydantic          |                            21.9 |                 45629.3 |                 2.78 |
+  | serpyco_rs_codec  |                             7.9 |                126964   |                 1    |
+  | msgspec           |                             7.5 |                133642   |                 0.95 |
+  | serpyco_rs+orjson |                            13.1 |                 76112   |                 1.67 |
+  | mashumaro+orjson  |                            21.2 |                 47141.6 |                 2.69 |
+  | pydantic          |                            21.7 |                 46034.2 |                 2.76 |
 
   #### load github issue from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                             6.2 |                161132   |                 1    |
-  | msgspec_msgpack          |                             5.5 |                181675   |                 0.89 |
-  | serpyco_rs+ormsgpack     |                            11.2 |                 89259.2 |                 1.81 |
-  | mashumaro+ormsgpack      |                            19.2 |                 52206   |                 3.09 |
+  | serpyco_rs_codec_msgpack |                             6.3 |                159226   |                 1    |
+  | msgspec_msgpack          |                             5.7 |                176828   |                 0.9  |
+  | serpyco_rs+ormsgpack     |                            11.3 |                 88560.9 |                 1.8  |
+  | mashumaro+ormsgpack      |                            19.2 |                 52026.9 |                 3.06 |
 
   #### load github issue
 
   | Library        |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |----------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs     |                             3.2 |                315968   |                 1    |
-  | msgspec_struct |                             3.3 |                305916   |                 1.03 |
-  | mashumaro      |                            10.9 |                 91595.1 |                 3.45 |
-  | pydantic       |                            11.8 |                 84708.8 |                 3.73 |
-  | serpyco        |                           178.2 |                  5615.6 |                56.32 |
-  | marshmallow    |                           266.2 |                  3755.5 |                84.17 |
+  | serpyco_rs     |                             3.3 |                305446   |                 1    |
+  | msgspec_struct |                             3.2 |                307722   |                 0.99 |
+  | mashumaro      |                            10.8 |                 92617.5 |                 3.3  |
+  | pydantic       |                            12.3 |                 81277.6 |                 3.76 |
+  | serpyco        |                           178.2 |                  5612.3 |                54.43 |
+  | marshmallow    |                           280.6 |                  3563.2 |                85.73 |
 
   #### dump openalex works to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            38   |                 26332.7 |                 1    |
-  | msgspec           |                            26.7 |                 37440.9 |                 0.7  |
-  | serpyco_rs+orjson |                            67.3 |                 14859.9 |                 1.77 |
-  | mashumaro+orjson  |                            80.3 |                 12454.1 |                 2.11 |
-  | pydantic          |                            98.1 |                 10193.2 |                 2.58 |
+  | serpyco_rs_codec  |                            34   |                 29444.1 |                 1    |
+  | msgspec           |                            27   |                 37068.8 |                 0.79 |
+  | serpyco_rs+orjson |                            63.3 |                 15804.4 |                 1.86 |
+  | mashumaro+orjson  |                            81.6 |                 12254.3 |                 2.4  |
+  | pydantic          |                            97.5 |                 10265.2 |                 2.87 |
 
   #### dump openalex works to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            31.5 |                 31779.5 |                 1    |
-  | msgspec_msgpack          |                            23   |                 43522.7 |                 0.73 |
-  | serpyco_rs+ormsgpack     |                            71.1 |                 14050.9 |                 2.26 |
-  | mashumaro+ormsgpack      |                            85.2 |                 11730.1 |                 2.71 |
+  | serpyco_rs_codec_msgpack |                            28.1 |                 35562.4 |                 1    |
+  | msgspec_msgpack          |                            20.5 |                 48734.5 |                 0.73 |
+  | serpyco_rs+ormsgpack     |                            70.6 |                 14156.5 |                 2.51 |
+  | mashumaro+ormsgpack      |                            87.8 |                 11392.8 |                 3.12 |
 
   #### dump openalex works
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            42.9 |                 23304.2 |                 1    |
-  | msgspec_struct    |                            38   |                 26253.6 |                 0.89 |
-  | mashumaro         |                            56.6 |                 17605.5 |                 1.32 |
-  | msgspec_dataclass |                            77.6 |                 12874.4 |                 1.81 |
-  | pydantic          |                           109.2 |                  9142.1 |                 2.55 |
-  | marshmallow       |                           875   |                  1141.1 |                20.41 |
+  | serpyco_rs        |                            42   |                 23836.2 |                 1    |
+  | msgspec_struct    |                            39.2 |                 25538   |                 0.93 |
+  | mashumaro         |                            58   |                 17254   |                 1.38 |
+  | msgspec_dataclass |                            79   |                 12656   |                 1.88 |
+  | pydantic          |                           112.3 |                  8905.2 |                 2.68 |
+  | marshmallow       |                           869.8 |                  1149.6 |                20.73 |
 
   #### dump github pull to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            14.3 |                 70085.6 |                 1    |
-  | msgspec           |                            12.4 |                 80836.7 |                 0.87 |
-  | serpyco_rs+orjson |                            20.9 |                 47775.3 |                 1.47 |
-  | mashumaro+orjson  |                            36.9 |                 27084.2 |                 2.59 |
-  | pydantic          |                            41.1 |                 24347.2 |                 2.88 |
+  | serpyco_rs_codec  |                            12.7 |                 78794.6 |                 1    |
+  | msgspec           |                            12.3 |                 81050.7 |                 0.97 |
+  | serpyco_rs+orjson |                            20.4 |                 49032.6 |                 1.61 |
+  | mashumaro+orjson  |                            37.2 |                 26882   |                 2.93 |
+  | pydantic          |                            41.3 |                 24209.4 |                 3.25 |
 
   #### dump github pull to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            11.4 |                 87328.9 |                 1    |
-  | msgspec_msgpack          |                             8.7 |                114822   |                 0.76 |
-  | serpyco_rs+ormsgpack     |                            24.3 |                 41171.4 |                 2.12 |
-  | mashumaro+ormsgpack      |                            39.9 |                 25075.2 |                 3.48 |
+  | serpyco_rs_codec_msgpack |                            10.1 |                 99014.6 |                 1    |
+  | msgspec_msgpack          |                             8.7 |                114483   |                 0.86 |
+  | serpyco_rs+ormsgpack     |                            23.9 |                 41902.4 |                 2.36 |
+  | mashumaro+ormsgpack      |                            40.3 |                 24802.2 |                 3.99 |
 
   #### dump github pull
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            13.4 |                 74765.9 |                 1    |
-  | msgspec_struct    |                            13.7 |                 73035.1 |                 1.02 |
-  | msgspec_dataclass |                            27.4 |                 36526.4 |                 2.04 |
-  | serpyco           |                            27.8 |                 35971.1 |                 2.08 |
-  | mashumaro         |                            28.2 |                 35372   |                 2.11 |
-  | pydantic          |                            34.4 |                 29100.1 |                 2.57 |
-  | marshmallow       |                           359.9 |                  2778.7 |                26.89 |
+  | serpyco_rs        |                            13.4 |                 74930   |                 1    |
+  | msgspec_struct    |                            14.2 |                 70220.7 |                 1.07 |
+  | serpyco           |                            28.3 |                 35305.1 |                 2.12 |
+  | msgspec_dataclass |                            28.4 |                 35272.7 |                 2.12 |
+  | mashumaro         |                            28.9 |                 34637.3 |                 2.16 |
+  | pydantic          |                            36.2 |                 27566.3 |                 2.71 |
+  | marshmallow       |                           361.2 |                  2768   |                27.06 |
 
   #### dump github issue to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                             4   |                249426   |                 1    |
-  | msgspec           |                             4.4 |                229110   |                 1.09 |
-  | serpyco_rs+orjson |                             5.7 |                174704   |                 1.43 |
-  | mashumaro+orjson  |                             9.2 |                109116   |                 2.29 |
-  | pydantic          |                            16.1 |                 62038.7 |                 4.02 |
+  | serpyco_rs_codec  |                             3.6 |                279284   |                 1    |
+  | msgspec           |                             4.1 |                241422   |                 1.16 |
+  | serpyco_rs+orjson |                             5.8 |                171588   |                 1.63 |
+  | mashumaro+orjson  |                             8.8 |                114039   |                 2.45 |
+  | pydantic          |                            16.1 |                 62173.4 |                 4.49 |
 
   #### dump github issue to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                             2.8 |                  358059 |                 1    |
-  | msgspec_msgpack          |                             2.8 |                  362924 |                 0.99 |
-  | serpyco_rs+ormsgpack     |                             6.4 |                  155181 |                 2.31 |
-  | mashumaro+ormsgpack      |                             9.6 |                  104653 |                 3.42 |
+  | serpyco_rs_codec_msgpack |                             2.4 |                  418288 |                 1    |
+  | msgspec_msgpack          |                             2.8 |                  358167 |                 1.17 |
+  | serpyco_rs+ormsgpack     |                             6.7 |                  149845 |                 2.79 |
+  | mashumaro+ormsgpack      |                             9.8 |                  101539 |                 4.12 |
 
   #### dump github issue
 
   | Library        |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |----------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs     |                             3   |                331799   |                 1    |
-  | msgspec_struct |                             3.7 |                269951   |                 1.23 |
-  | mashumaro      |                             6   |                167909   |                 1.98 |
-  | serpyco        |                             7.4 |                134974   |                 2.46 |
-  | pydantic       |                            10.6 |                 94725.4 |                 3.51 |
-  | marshmallow    |                           124.1 |                  8059.9 |                41.19 |
+  | serpyco_rs     |                             3.2 |                313726   |                 1    |
+  | msgspec_struct |                             3.9 |                257379   |                 1.22 |
+  | mashumaro      |                             6   |                166376   |                 1.89 |
+  | serpyco        |                             7.5 |                132706   |                 2.36 |
+  | pydantic       |                            10.8 |                 92331.3 |                 3.4  |
+  | marshmallow    |                           121.6 |                  8223.5 |                38.15 |
 </details>
 <!-- benchmarks:linux-x86_64:end -->
 
 ### macOS ARM64
 
 <!-- benchmarks:darwin-arm64:start -->
-serpyco-rs 1.26.0 / Darwin arm64 / Apple M4 Max / Python 3.15.2
+serpyco-rs 1.27.0 / Darwin arm64 / Apple M4 Max / Python 3.15.2
 
 <p>
 <img src="bench/compare/charts/darwin-arm64/overview.svg" alt="Latency of other libraries relative to serpyco-rs" width="480" align="top">
@@ -398,183 +398,183 @@ serpyco-rs 1.26.0 / Darwin arm64 / Apple M4 Max / Python 3.15.2
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            52   |                 19163.6 |                 1    |
-  | msgspec           |                            40.1 |                 24899.8 |                 0.77 |
-  | serpyco_rs+orjson |                            77.1 |                 12959.7 |                 1.48 |
-  | pydantic          |                           111.5 |                  8972.2 |                 2.14 |
-  | mashumaro+orjson  |                           124.5 |                  8025.6 |                 2.39 |
+  | serpyco_rs_codec  |                            54.4 |                 18326.1 |                 1    |
+  | msgspec           |                            40.7 |                 24483.8 |                 0.75 |
+  | serpyco_rs+orjson |                            79.6 |                 12565.8 |                 1.46 |
+  | pydantic          |                           110.1 |                  9077.7 |                 2.02 |
+  | mashumaro+orjson  |                           122.4 |                  8147.9 |                 2.25 |
 
   #### load openalex works from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            48.2 |                 20637.8 |                 1    |
-  | msgspec_msgpack          |                            34.4 |                 29024.3 |                 0.71 |
-  | serpyco_rs+ormsgpack     |                            79.6 |                 12596   |                 1.65 |
-  | mashumaro+ormsgpack      |                           125.9 |                  7949.5 |                 2.61 |
+  | serpyco_rs_codec_msgpack |                            48.6 |                 20565   |                 1    |
+  | msgspec_msgpack          |                            34.1 |                 29315.3 |                 0.7  |
+  | serpyco_rs+ormsgpack     |                            80.2 |                 12466.5 |                 1.65 |
+  | mashumaro+ormsgpack      |                           124.8 |                  8007.6 |                 2.57 |
 
   #### load openalex works
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            29.7 |                 33636.6 |                 1    |
-  | msgspec_struct    |                            25.4 |                 39280.8 |                 0.86 |
-  | msgspec_dataclass |                            46.9 |                 21340.5 |                 1.58 |
-  | mashumaro         |                            75.4 |                 13262.8 |                 2.54 |
-  | pydantic          |                            81   |                 12302.6 |                 2.73 |
-  | marshmallow       |                          1335.3 |                   748.2 |                44.96 |
+  | serpyco_rs        |                            31   |                 32136.3 |                 1    |
+  | msgspec_struct    |                            26.5 |                 37817.3 |                 0.86 |
+  | msgspec_dataclass |                            46.7 |                 21436.5 |                 1.51 |
+  | mashumaro         |                            74.7 |                 13257.1 |                 2.41 |
+  | pydantic          |                            79.6 |                 12570.2 |                 2.57 |
+  | marshmallow       |                          1364.6 |                   731.9 |                43.99 |
 
   #### load github pull from bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            16.6 |                 60392.4 |                 1    |
-  | msgspec           |                            13.3 |                 74785.9 |                 0.81 |
-  | serpyco_rs+orjson |                            29.4 |                 33970.4 |                 1.78 |
-  | pydantic          |                            35.5 |                 28136.8 |                 2.14 |
-  | mashumaro+orjson  |                            47.2 |                 21212.4 |                 2.85 |
+  | serpyco_rs_codec  |                            16.6 |                 59934.6 |                 1    |
+  | msgspec           |                            13.4 |                 74917.3 |                 0.8  |
+  | serpyco_rs+orjson |                            29.6 |                 33775.4 |                 1.78 |
+  | pydantic          |                            35.5 |                 28144.8 |                 2.14 |
+  | mashumaro+orjson  |                            47.7 |                 20939.2 |                 2.87 |
 
   #### load github pull from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            15.4 |                 65393.4 |                 1    |
-  | msgspec_msgpack          |                            10.9 |                 91558.7 |                 0.71 |
-  | serpyco_rs+ormsgpack     |                            30   |                 33327.7 |                 1.95 |
-  | mashumaro+ormsgpack      |                            48.4 |                 20648.7 |                 3.15 |
+  | serpyco_rs_codec_msgpack |                            15.2 |                 65938.9 |                 1    |
+  | msgspec_msgpack          |                            10.9 |                 92080   |                 0.72 |
+  | serpyco_rs+ormsgpack     |                            30.9 |                 32680.3 |                 2.04 |
+  | mashumaro+ormsgpack      |                            46.8 |                 21336.4 |                 3.09 |
 
   #### load github pull
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                             9.3 |                107746   |                 1    |
-  | msgspec_struct    |                             6.6 |                150400   |                 0.71 |
-  | pydantic          |                            24.9 |                 40105.4 |                 2.68 |
-  | mashumaro         |                            26.2 |                 38191.3 |                 2.81 |
-  | msgspec_dataclass |                            29.6 |                 33684   |                 3.19 |
-  | marshmallow       |                           422.5 |                  2361.4 |                45.48 |
-  | serpyco           |                           509.9 |                  1961.5 |                54.89 |
+  | serpyco_rs        |                             9.7 |                103515   |                 1    |
+  | msgspec_struct    |                             6.6 |                150960   |                 0.68 |
+  | pydantic          |                            25.2 |                 39389.5 |                 2.6  |
+  | mashumaro         |                            26   |                 38519.8 |                 2.68 |
+  | msgspec_dataclass |                            29   |                 34349   |                 3    |
+  | marshmallow       |                           428.9 |                  2331.6 |                44.36 |
+  | serpyco           |                           515.6 |                  1937.9 |                53.32 |
 
   #### load github issue from bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                             5.1 |                194139   |                 1    |
-  | msgspec           |                             5.3 |                189516   |                 1.02 |
-  | serpyco_rs+orjson |                             8   |                125529   |                 1.55 |
-  | mashumaro+orjson  |                            12.4 |                 80866.7 |                 2.4  |
-  | pydantic          |                            13.1 |                 76089.1 |                 2.55 |
+  | serpyco_rs_codec  |                             5.1 |                196432   |                 1    |
+  | msgspec           |                             5.2 |                192676   |                 1.01 |
+  | serpyco_rs+orjson |                             8.2 |                122655   |                 1.6  |
+  | mashumaro+orjson  |                            12.2 |                 81947.3 |                 2.39 |
+  | pydantic          |                            13.4 |                 74536.5 |                 2.62 |
 
   #### load github issue from bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                             3.7 |                273034   |                 1    |
-  | msgspec_msgpack          |                             3.5 |                286108   |                 0.95 |
-  | serpyco_rs+ormsgpack     |                             7.6 |                131901   |                 2.06 |
-  | mashumaro+ormsgpack      |                            11.7 |                 85099.2 |                 3.19 |
+  | serpyco_rs_codec_msgpack |                             3.7 |                270407   |                 1    |
+  | msgspec_msgpack          |                             3.5 |                286674   |                 0.95 |
+  | serpyco_rs+ormsgpack     |                             7.6 |                131604   |                 2.06 |
+  | mashumaro+ormsgpack      |                            11.7 |                 85481.3 |                 3.17 |
 
   #### load github issue
 
   | Library        |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |----------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs     |                             1.8 |                554157   |                 1    |
-  | msgspec_struct |                             2   |                511594   |                 1.09 |
-  | mashumaro      |                             5.9 |                170419   |                 3.25 |
-  | pydantic       |                             7   |                142721   |                 3.88 |
-  | serpyco        |                           135.8 |                  7364.9 |                75.36 |
-  | marshmallow    |                           147.9 |                  6755.8 |                82.08 |
+  | serpyco_rs     |                             1.9 |                531985   |                 1    |
+  | msgspec_struct |                             2   |                511416   |                 1.04 |
+  | mashumaro      |                             5.8 |                173040   |                 3.08 |
+  | pydantic       |                             7.5 |                134310   |                 3.97 |
+  | serpyco        |                           135.9 |                  7364.7 |                72.28 |
+  | marshmallow    |                           149.6 |                  6679.8 |                79.61 |
 
   #### dump openalex works to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            25.8 |                 38736   |                 1    |
-  | msgspec           |                            18.6 |                 53730.5 |                 0.72 |
-  | serpyco_rs+orjson |                            45.8 |                 21834.9 |                 1.77 |
-  | mashumaro+orjson  |                            52.7 |                 18878.1 |                 2.04 |
-  | pydantic          |                            53.6 |                 18626   |                 2.08 |
+  | serpyco_rs_codec  |                            22   |                 44863   |                 1    |
+  | msgspec           |                            18   |                 55456.6 |                 0.82 |
+  | serpyco_rs+orjson |                            45   |                 22055.6 |                 2.04 |
+  | mashumaro+orjson  |                            52.8 |                 18902   |                 2.39 |
+  | pydantic          |                            54.5 |                 18330.3 |                 2.47 |
 
   #### dump openalex works to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                            21.8 |                 45816.8 |                 1    |
-  | msgspec_msgpack          |                            15.9 |                 62867.8 |                 0.73 |
-  | serpyco_rs+ormsgpack     |                            46.3 |                 21559.9 |                 2.12 |
-  | mashumaro+ormsgpack      |                            53.8 |                 18512   |                 2.47 |
+  | serpyco_rs_codec_msgpack |                            19.2 |                 51899.3 |                 1    |
+  | msgspec_msgpack          |                            15.7 |                 63979.6 |                 0.82 |
+  | serpyco_rs+ormsgpack     |                            46.6 |                 21422.3 |                 2.43 |
+  | mashumaro+ormsgpack      |                            53.6 |                 18626.6 |                 2.79 |
 
   #### dump openalex works
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                            29   |                 34494.4 |                 1    |
-  | msgspec_struct    |                            24.7 |                 40423.5 |                 0.85 |
-  | mashumaro         |                            36.2 |                 27594.7 |                 1.25 |
-  | msgspec_dataclass |                            49.1 |                 20385.3 |                 1.69 |
-  | pydantic          |                            60   |                 16624.1 |                 2.07 |
-  | marshmallow       |                           503.3 |                  1985.3 |                17.38 |
+  | serpyco_rs        |                            29.8 |                 33570.2 |                 1    |
+  | msgspec_struct    |                            24.5 |                 40953.7 |                 0.82 |
+  | mashumaro         |                            35.7 |                 27998.1 |                 1.2  |
+  | msgspec_dataclass |                            49.3 |                 20267.6 |                 1.66 |
+  | pydantic          |                            59.7 |                 16745.6 |                 2    |
+  | marshmallow       |                           495.1 |                  2020.3 |                16.63 |
 
   #### dump github pull to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                            10.6 |                 94750   |                 1    |
-  | msgspec           |                             8.2 |                121743   |                 0.77 |
-  | serpyco_rs+orjson |                            15.8 |                 63403.9 |                 1.49 |
-  | pydantic          |                            23.9 |                 41742.8 |                 2.26 |
-  | mashumaro+orjson  |                            25.2 |                 39742   |                 2.38 |
+  | serpyco_rs_codec  |                             7.3 |                136591   |                 1    |
+  | msgspec           |                             7.9 |                128603   |                 1.08 |
+  | serpyco_rs+orjson |                            15.3 |                 65374.5 |                 2.1  |
+  | pydantic          |                            23.5 |                 42385.7 |                 3.23 |
+  | mashumaro+orjson  |                            25   |                 39880.6 |                 3.42 |
 
   #### dump github pull to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                             8.9 |                112892   |                 1    |
-  | msgspec_msgpack          |                             6.9 |                144323   |                 0.78 |
-  | serpyco_rs+ormsgpack     |                            17.7 |                 56523.7 |                 1.99 |
-  | mashumaro+ormsgpack      |                            26.2 |                 38178.2 |                 2.95 |
+  | serpyco_rs_codec_msgpack |                             7   |                141600   |                 1    |
+  | msgspec_msgpack          |                             7   |                143419   |                 1    |
+  | serpyco_rs+ormsgpack     |                            17   |                 58828.1 |                 2.42 |
+  | mashumaro+ormsgpack      |                            26.3 |                 38070.2 |                 3.75 |
 
   #### dump github pull
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs        |                             9.4 |                105788   |                 1    |
-  | msgspec_struct    |                             8   |                123956   |                 0.85 |
-  | msgspec_dataclass |                            16.7 |                 59641.5 |                 1.77 |
-  | mashumaro         |                            18   |                 55345.9 |                 1.91 |
-  | serpyco           |                            18.4 |                 54414.8 |                 1.95 |
-  | pydantic          |                            20.6 |                 48652.6 |                 2.18 |
-  | marshmallow       |                           216.4 |                  4618   |                22.93 |
+  | serpyco_rs        |                             8.7 |                114230   |                 1    |
+  | msgspec_struct    |                             8.1 |                124075   |                 0.93 |
+  | msgspec_dataclass |                            16.9 |                 59012.1 |                 1.94 |
+  | mashumaro         |                            17.8 |                 56213.1 |                 2.04 |
+  | serpyco           |                            18.1 |                 55109.5 |                 2.08 |
+  | pydantic          |                            20.2 |                 49041.1 |                 2.32 |
+  | marshmallow       |                           211.2 |                  4730.4 |                24.26 |
 
   #### dump github issue to bytes
 
   | Library           |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |-------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec  |                             2.9 |                  347452 |                 1    |
-  | msgspec           |                             2.7 |                  375628 |                 0.92 |
-  | serpyco_rs+orjson |                             4.2 |                  237440 |                 1.45 |
-  | mashumaro+orjson  |                             5.9 |                  168429 |                 2.04 |
-  | pydantic          |                             8.8 |                  113059 |                 3.05 |
+  | serpyco_rs_codec  |                             1.7 |                  593564 |                 1    |
+  | msgspec           |                             2.6 |                  381309 |                 1.56 |
+  | serpyco_rs+orjson |                             4.1 |                  242882 |                 2.44 |
+  | mashumaro+orjson  |                             6   |                  165945 |                 3.57 |
+  | pydantic          |                             8.8 |                  113625 |                 5.22 |
 
   #### dump github issue to bytes (MessagePack)
 
   | Library                  |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |--------------------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs_codec_msgpack |                             2.1 |                  484602 |                 1    |
-  | msgspec_msgpack          |                             2.2 |                  448893 |                 1.08 |
-  | serpyco_rs+ormsgpack     |                             4.5 |                  221211 |                 2.19 |
-  | mashumaro+ormsgpack      |                             6.1 |                  163602 |                 2.96 |
+  | serpyco_rs_codec_msgpack |                             1.6 |                  631621 |                 1    |
+  | msgspec_msgpack          |                             2.2 |                  452740 |                 1.4  |
+  | serpyco_rs+ormsgpack     |                             4.4 |                  227392 |                 2.79 |
+  | mashumaro+ormsgpack      |                             6.2 |                  161263 |                 3.93 |
 
   #### dump github issue
 
   | Library        |   Median latency (microseconds) |   Operations per second |   Relative (latency) |
   |----------------|---------------------------------|-------------------------|----------------------|
-  | serpyco_rs     |                             2.1 |                482903   |                 1    |
-  | msgspec_struct |                             2.2 |                450818   |                 1.07 |
-  | mashumaro      |                             3.7 |                268475   |                 1.79 |
-  | serpyco        |                             4.8 |                206863   |                 2.33 |
-  | pydantic       |                             5.7 |                175570   |                 2.74 |
-  | marshmallow    |                            72.5 |                 13786.2 |                34.89 |
+  | serpyco_rs     |                             2   |                501700   |                 1    |
+  | msgspec_struct |                             2.2 |                446781   |                 1.12 |
+  | mashumaro      |                             3.8 |                265503   |                 1.89 |
+  | serpyco        |                             4.7 |                215639   |                 2.33 |
+  | pydantic       |                             5.8 |                171517   |                 2.92 |
+  | marshmallow    |                            71.7 |                 13945.3 |                35.95 |
 </details>
 <!-- benchmarks:darwin-arm64:end -->
 

@@ -12,25 +12,25 @@ text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 <path class="bar " d="M180 88H210.7q4 0 4 4v8q0 4 -4 4H180z"/>
 <text x="220.7" y="100.0" class="">56.6 µs</text>
 <text x="172.0" y="122.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 110H225.7q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="235.7" y="122.0" class="own">81.0 µs</text>
+<path class="bar own" d="M180 110H224.2q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="234.2" y="122.0" class="own">78.7 µs</text>
 <text x="172.0" y="144.0" class="" text-anchor="end">serpyco-rs + ormsgpack</text>
-<path class="bar " d="M180 132H265.6q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="275.6" y="144.0" class="">146 µs</text>
+<path class="bar " d="M180 132H266.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="276.0" y="144.0" class="">147 µs</text>
 <text x="172.0" y="166.0" class="" text-anchor="end">mashumaro + ormsgpack</text>
 <path class="bar " d="M180 154H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
 <text x="332.0" y="166.0" class="">238 µs</text>
 <text x="16.0" y="200.0" class="own">Dump</text>
 <text x="172.0" y="222.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 210H215.4q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="225.4" y="222.0" class="">23.0 µs</text>
+<path class="bar " d="M180 210H210.1q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="220.1" y="222.0" class="">20.5 µs</text>
 <text x="172.0" y="244.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 232H229.9q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="239.9" y="244.0" class="own">31.5 µs</text>
+<path class="bar own" d="M180 232H222.8q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="232.8" y="244.0" class="own">28.1 µs</text>
 <text x="172.0" y="266.0" class="" text-anchor="end">serpyco-rs + ormsgpack</text>
-<path class="bar " d="M180 254H297.8q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="307.8" y="266.0" class="">71.1 µs</text>
+<path class="bar " d="M180 254H293.5q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="303.5" y="266.0" class="">70.6 µs</text>
 <text x="172.0" y="288.0" class="" text-anchor="end">mashumaro + ormsgpack</text>
 <path class="bar " d="M180 276H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="332.0" y="288.0" class="">85.2 µs</text>
+<text x="332.0" y="288.0" class="">87.8 µs</text>
 </svg>

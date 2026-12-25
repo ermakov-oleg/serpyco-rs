@@ -9,49 +9,49 @@ text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 <text x="16.0" y="46.0" class="note">Median latency, lower is better</text>
 <text x="16.0" y="78.0" class="own">Load</text>
 <text x="172.0" y="100.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 88H205.3q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="215.3" y="100.0" class="">11.1 µs</text>
+<path class="bar " d="M180 88H205.9q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="215.9" y="100.0" class="">11.0 µs</text>
 <text x="172.0" y="122.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 110H215.2q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="225.2" y="122.0" class="own">14.8 µs</text>
+<path class="bar own" d="M180 110H218.2q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="228.2" y="122.0" class="own">15.5 µs</text>
 <text x="172.0" y="144.0" class="" text-anchor="end">pydantic</text>
-<path class="bar " d="M180 132H274.4q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="284.4" y="144.0" class="">37.3 µs</text>
+<path class="bar " d="M180 132H282.5q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="292.5" y="144.0" class="">39.1 µs</text>
 <text x="172.0" y="166.0" class="" text-anchor="end">mashumaro</text>
-<path class="bar " d="M180 154H287.1q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="297.1" y="166.0" class="">42.1 µs</text>
+<path class="bar " d="M180 154H292.8q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="302.8" y="166.0" class="">42.9 µs</text>
 <text x="172.0" y="188.0" class="" text-anchor="end">msgspec (dataclass)</text>
 <path class="bar " d="M180 176H292.8q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="302.8" y="188.0" class="">44.2 µs</text>
+<text x="302.8" y="188.0" class="">42.9 µs</text>
 <text x="172.0" y="210.0" class="" text-anchor="end">serpyco</text>
 <path class="bar " d="M180 198H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
 <path class="bg" d="M300 216l6 -20h5l-6 20z"/>
-<text x="332.0" y="210.0" class="">792 µs</text>
+<text x="332.0" y="210.0" class="">798 µs</text>
 <text x="172.0" y="232.0" class="" text-anchor="end">marshmallow</text>
 <path class="bar " d="M180 220H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
 <path class="bg" d="M300 238l6 -20h5l-6 20z"/>
-<text x="332.0" y="232.0" class="">801 µs</text>
+<text x="332.0" y="232.0" class="">818 µs</text>
 <text x="16.0" y="266.0" class="own">Dump</text>
 <text x="172.0" y="288.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 276H221.5q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="231.5" y="288.0" class="own">13.4 µs</text>
+<path class="bar own" d="M180 276H219.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="229.0" y="288.0" class="own">13.4 µs</text>
 <text x="172.0" y="310.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 298H222.5q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="232.5" y="310.0" class="">13.7 µs</text>
-<text x="172.0" y="332.0" class="" text-anchor="end">msgspec (dataclass)</text>
-<path class="bar " d="M180 320H269.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="279.0" y="332.0" class="">27.4 µs</text>
-<text x="172.0" y="354.0" class="" text-anchor="end">serpyco</text>
-<path class="bar " d="M180 342H270.5q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="280.5" y="354.0" class="">27.8 µs</text>
+<path class="bar " d="M180 298H221.9q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="231.9" y="310.0" class="">14.2 µs</text>
+<text x="172.0" y="332.0" class="" text-anchor="end">serpyco</text>
+<path class="bar " d="M180 320H267.4q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="277.4" y="332.0" class="">28.3 µs</text>
+<text x="172.0" y="354.0" class="" text-anchor="end">msgspec (dataclass)</text>
+<path class="bar " d="M180 342H267.4q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="277.4" y="354.0" class="">28.4 µs</text>
 <text x="172.0" y="376.0" class="" text-anchor="end">mashumaro</text>
-<path class="bar " d="M180 364H272.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="282.0" y="376.0" class="">28.2 µs</text>
+<path class="bar " d="M180 364H269.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="279.0" y="376.0" class="">28.9 µs</text>
 <text x="172.0" y="398.0" class="" text-anchor="end">pydantic</text>
 <path class="bar " d="M180 386H292.8q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="302.8" y="398.0" class="">34.4 µs</text>
+<text x="302.8" y="398.0" class="">36.2 µs</text>
 <text x="172.0" y="420.0" class="" text-anchor="end">marshmallow</text>
 <path class="bar " d="M180 408H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
 <path class="bg" d="M300 426l6 -20h5l-6 20z"/>
-<text x="332.0" y="420.0" class="">360 µs</text>
+<text x="332.0" y="420.0" class="">361 µs</text>
 </svg>
