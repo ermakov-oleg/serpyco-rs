@@ -445,7 +445,7 @@ impl Encoder for FloatEncoder {
     }
     #[inline]
     fn load<'a>(&self, value: &Bound<'a, PyAny>, ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        if let Ok(val) = value.cast::<PyInt>() {
+        if let Some(val) = cast_int_subclass(value) {
             check_int_bounds(val, &self.type_info)?;
             return Ok(value.clone());
         }
