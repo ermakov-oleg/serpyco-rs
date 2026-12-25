@@ -15,7 +15,7 @@ import serpyco_rs
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
+from serpyco_rs.metadata import Alias, CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
 from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
@@ -1277,6 +1277,31 @@ def test_parity_dump_json_oracle(typ, value):
     s = Serializer(typ)
     sc = Serializer(typ, codec=JSON)
     assert json.loads(sc.dump(value)) == s.dump(value)
+
+
+class _StrSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize('fill', ['a', 'é', 'ж', '漢', '😀'])
+@pytest.mark.parametrize('special', ['"', '\\', '\x00', '\n', '\x1f', '\x7f', ' '])
+def test_json_str_dump_escapes_at_every_position(fill, special):
+    texts = [fill * n + special + fill * m for n in range(18) for m in range(18)]
+    texts += [fill * n for n in range(34)]
+    data = {text: [text, _StrSubclass(text)] for text in texts}
+    expected = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+    for typ in (dict[str, list[str]], Any):
+        assert Serializer(typ, codec=JSON).dump(data) == expected
+
+
+@pytest.mark.parametrize('name', ['', 'a"', 'abcdefgh', 'abcdefgh"\x00', 'abcdefghijk\\ж\n'])
+def test_json_field_name_is_escaped(name):
+    @dataclass
+    class Model:
+        x: Annotated[int, Alias(name)]
+
+    expected = json.dumps({name: 1}, ensure_ascii=False, separators=(',', ':')).encode()
+    assert Serializer(Model, codec=JSON).dump(Model(1)) == expected
 
 
 @dataclass
