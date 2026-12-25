@@ -1,0 +1,45 @@
+[package]
+name = "serpyco-rs-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# The extension's own sources, built again: adding "rlib" to its crate types would turn off LTO in the wheels.
+[lib]
+name = "serpyco_rs"
+path = "../src/lib.rs"
+
+[[bin]]
+name = "codec"
+path = "codec.rs"
+test = false
+doc = false
+bench = false
+
+# As in ../Cargo.toml, except for "extension-module": the target links libpython.
+[dependencies]
+pyo3 = { version = "0.30", features = ["py-clone", "num-bigint"] }
+pyo3-ffi = "0.30"
+speedate = "0.19.0"
+dyn-clone = "1.0.20"
+nohash-hasher = "0.2"
+rustc-hash = "2"
+smallvec = "1"
+uuid = "1"
+jiter = { version = "0.20", features = ["num-bigint"] }
+num-bigint = "0.4"
+itoa = "1"
+zmij = { version = "1", default-features = false }
+simdutf8 = "0.1"
+regress = { version = "0.12", default-features = false, features = ["std"] }
+thin-vec = "0.2.21"
+libc = "0.2"
+libfuzzer-sys = "0.4"
+
+[build-dependencies]
+pyo3-build-config = { version = "0.30", features = ["resolve-config"] }
+
+[workspace]

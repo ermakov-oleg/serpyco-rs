@@ -2968,6 +2968,22 @@ dev = [
     { name = "pytz" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
+fuzz = [
+    { name = "attrs" },
+    { name = "coverage", version = "7.16.2", source = { registry = "https://pypi.org/simple" }, extra = ["toml"], marker = "python_full_version < '3.11'" },
+    { name = "coverage", version = "7.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "hypothesis", version = "6.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "hypothesis", version = "6.177.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "maturin" },
+    { name = "msgspec" },
+    { name = "multidict", version = "7.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "multidict", version = "7.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pytest" },
+    { name = "python-dateutil", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "python-dateutil", version = "4.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pytz" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
 lint = [
     { name = "attrs" },
     { name = "coverage", version = "7.16.2", source = { registry = "https://pypi.org/simple" }, extra = ["toml"], marker = "python_full_version < '3.11'" },
@@ -3109,6 +3125,18 @@ dev = [
     { name = "coverage", extras = ["toml"] },
     { name = "hypothesis" },
     { name = "maturin", specifier = ">=1.15,<2" },
+    { name = "multidict" },
+    { name = "pytest" },
+    { name = "python-dateutil" },
+    { name = "pytz" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
+fuzz = [
+    { name = "attrs" },
+    { name = "coverage", extras = ["toml"] },
+    { name = "hypothesis" },
+    { name = "maturin", specifier = ">=1.15,<2" },
+    { name = "msgspec" },
     { name = "multidict" },
     { name = "pytest" },
     { name = "python-dateutil" },

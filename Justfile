@@ -47,8 +47,8 @@ _run-tests args="tests/":
     {{uv}} run --no-sync pytest -q tools
 
 _run-lint mode="fix":
-    cd python/serpyco_rs && {{uv}} run --no-sync ruff format {{ if mode == "check" { "--check --diff" } else { "" } }} . ../../tests ../../bench ../../tools
-    cd python/serpyco_rs && {{uv}} run --no-sync ruff check {{ if mode == "fix" { "--fix" } else { "" } }} . ../../tools
+    cd python/serpyco_rs && {{uv}} run --no-sync ruff format {{ if mode == "check" { "--check --diff" } else { "" } }} . ../../tests ../../bench ../../tools ../../fuzz
+    cd python/serpyco_rs && {{uv}} run --no-sync ruff check {{ if mode == "fix" { "--fix" } else { "" } }} . ../../tools ../../fuzz
 
 _run-type-check:
     PYTHONPATH=python {{uv}} run --no-sync pyright python/serpyco_rs tests/test_codec_typing.py
@@ -112,6 +112,22 @@ ci-property-thorough: (_sync-ci "property")
     {{uv}} run --no-sync maturin develop --release
     seed="${HYPOTHESIS_SEED:-$RANDOM}"; echo "hypothesis seed: $seed"; \
     HYPOTHESIS_PROFILE=thorough {{uv}} run --no-sync python -X faulthandler -m pytest tests/test_property.py tests/test_schemathesis.py -q --hypothesis-seed="$seed"
+
+# Fuzz the codecs under AddressSanitizer (needs nightly Rust and `cargo install cargo-fuzz`), e.g.
+#   just fuzz -- -max_total_time=60
+#   just fuzz fuzz/artifacts/codec/crash-<hash>
+fuzz *args: (_sync "fuzz")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python="$PWD/{{venv}}/bin/python"
+    # The target embeds Python; the lock keeps the dependency versions of the wheels.
+    cp Cargo.lock fuzz/Cargo.lock
+    export PYO3_PYTHON="$python"
+    export PYTHONHOME="$("$python" -c 'import sys; print(sys.base_prefix)')"
+    export PYTHONPATH="$PWD/fuzz:$PWD/python:$("$python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+    # pymalloc would hide overflows from the sanitizer; CPython never frees some of its memory.
+    export PYTHONMALLOC=malloc ASAN_OPTIONS=detect_leaks=0
+    cargo +nightly fuzz run codec {{args}}
 
 ci-test-versions +versions:
     #!/usr/bin/env bash
