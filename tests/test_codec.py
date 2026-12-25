@@ -1304,6 +1304,20 @@ def test_json_field_name_is_escaped(name):
     assert Serializer(Model, codec=JSON).dump(Model(1)) == expected
 
 
+@parametrize_codec
+def test_rendered_names_and_members_of_any_length(codec):
+    # They are copied in one 32-byte block plus the rest.
+    for n in range(70):
+        name = 'k' * n
+
+        @dataclass
+        class Model:
+            x: Annotated[Literal[name], Alias(name)]
+            y: int = 5
+
+        assert load_any(codec, Serializer(Model, codec=codec).dump(Model(name))) == {name: name, 'y': 5}
+
+
 @dataclass
 class _JsonSkipping:
     y: int = 0

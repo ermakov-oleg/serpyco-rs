@@ -183,9 +183,10 @@ impl MsgpackWriter {
         self.write_str(key);
     }
 
-    #[inline]
-    pub(crate) fn write_encoded(&mut self, encoded: &[u8]) {
-        self.buf.extend_from_slice(encoded);
+    /// For output already rendered as MessagePack, see [`crate::format::Encoded`].
+    #[inline(always)]
+    pub(crate) fn buf_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.buf
     }
 
     #[inline]
