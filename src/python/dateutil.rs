@@ -52,7 +52,8 @@ pub(crate) fn parse_time<'py>(py: Python<'py>, value: &str) -> PyResult<Bound<'p
 
 #[inline]
 pub(crate) fn parse_date<'py>(py: Python<'py>, value: &str) -> PyResult<Bound<'py, PyDate>> {
-    let date = Date::parse_str(value).map_err(InnerParseError::from)?;
+    // Not `parse_str`: it also reads whole-day unix timestamps like "86400".
+    let date = Date::parse_str_rfc3339(value).map_err(InnerParseError::from)?;
     PyDate::new(py, date.year.into(), date.month, date.day)
 }
 

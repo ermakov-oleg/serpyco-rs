@@ -6,9 +6,9 @@ from enum import Enum
 from typing import Annotated, Any, Literal, TypedDict, Union
 
 import pytest
-from serpyco_rs import SchemaValidationError, Serializer
+from serpyco_rs import JSON, SchemaValidationError, Serializer
 from serpyco_rs._impl import ErrorItem
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength, Pattern
+from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength, Pattern, post_load
 
 
 def _check_errors(s: Serializer, value: Any, expected_errors: list[ErrorItem]):
@@ -203,6 +203,20 @@ def test_float_validation__invalid_type():
     assert e.value.errors == [ErrorItem(message='"1.1" is not of type "number"', instance_path='')]
 
 
+def test_float_validation__bool_is_not_a_number():
+    serializer = Serializer(float)
+    with pytest.raises(SchemaValidationError) as e:
+        serializer.load(True)
+    assert e.value.errors == [ErrorItem(message='True is not of type "number"', instance_path='')]
+
+
+def test_float_validation__bool_skips_float_union_member():
+    negated = Annotated[bool, post_load(lambda b: not b)]
+    assert Serializer(Union[float, negated]).load(True) is False
+    with pytest.raises(SchemaValidationError):
+        Serializer(Union[float, str]).load(True)
+
+
 @pytest.mark.parametrize(
     ['value', 'err'],
     [
@@ -269,6 +283,16 @@ def test_date_validation__invalid_type():
         s.load('foo')
 
     assert e.value.errors == [ErrorItem(message='"foo" is not of type "date"', instance_path='')]
+
+
+@pytest.mark.parametrize('value', ['0', '86400', '-86400', '1700006400', '1700006400000'])
+def test_date_validation__unix_timestamp(value):
+    with pytest.raises(SchemaValidationError) as e:
+        Serializer(date).load(value)
+    assert e.value.errors == [ErrorItem(message=f'"{value}" is not of type "date"', instance_path='')]
+
+    with pytest.raises(SchemaValidationError):
+        Serializer(date, codec=JSON).load(f'"{value}"'.encode())
 
 
 def test_dataclass_validation__invalid_type():
