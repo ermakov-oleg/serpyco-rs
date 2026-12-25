@@ -130,10 +130,10 @@ impl JsonWriter {
         self.buf.push(b':');
     }
 
-    /// Append a key or value already rendered as JSON, see [`super::super::Encoded`].
-    #[inline]
-    pub(crate) fn write_encoded(&mut self, encoded: &[u8]) {
-        self.buf.extend_from_slice(encoded);
+    /// For output already rendered as JSON, see [`crate::format::Encoded`].
+    #[inline(always)]
+    pub(crate) fn buf_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.buf
     }
 
     #[inline]
