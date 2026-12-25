@@ -1802,7 +1802,9 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
             } else {
                 continue; // already set from the stream
             };
-            enc.set(&target, field, val)?;
+            if let Some(val) = val {
+                enc.set(&target, field, val)?;
+            }
         }
     } else {
         let mut expect = 0;
@@ -1831,8 +1833,9 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
         }
         for (idx, field) in fields.iter().enumerate() {
             if !seen.contains(idx) {
-                let val = field.get_default(py)?;
-                enc.set(&target, field, val)?;
+                if let Some(val) = field.get_default(py)? {
+                    enc.set(&target, field, val)?;
+                }
             }
         }
     }
@@ -1889,8 +1892,9 @@ fn load_dict_path<'a, S: StreamingObject + 'a>(
     };
     let target = enc.create(value.py())?;
     for field in enc.fields() {
-        let val = field.load_value(dict, ctx, enc.used_keys())?;
-        enc.set(&target, field, val)?;
+        if let Some(val) = field.load_value(dict, ctx, enc.used_keys())? {
+            enc.set(&target, field, val)?;
+        }
     }
     Ok(S::finish(target))
 }
@@ -1938,10 +1942,12 @@ pub struct Field {
 }
 
 impl Field {
-    pub(crate) fn get_default<'a>(&self, py: Python<'a>) -> SerdeResult<Bound<'a, PyAny>> {
+    /// `None`: an optional TypedDict key, left out of the result.
+    pub(crate) fn get_default<'a>(&self, py: Python<'a>) -> SerdeResult<Option<Bound<'a, PyAny>>> {
         match (&self.default, &self.default_factory) {
-            (Some(val), _) => Ok(val.bind(py).clone()),
-            (_, Some(factory)) => Ok(factory.bind(py).call0()?),
+            (Some(val), _) => Ok(Some(val.bind(py).clone())),
+            (_, Some(factory)) => Ok(Some(factory.bind(py).call0()?)),
+            (None, _) if !self.required => Ok(None),
             (None, _) => Err(missing_required_property(self.dict_key.bind(py))),
         }
     }
@@ -1953,20 +1959,21 @@ impl Field {
         val: &Bound<'a, PyDict>,
         ctx: &Context,
         used_keys: &Py<PySet>,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    ) -> SerdeResult<Option<Bound<'a, PyAny>>> {
         if self.is_flattened {
             if self.is_dict_flatten {
                 let remaining_dict = create_remaining_dict(val, used_keys)?;
-                self.encoder.load(&remaining_dict, ctx)
+                self.encoder.load(&remaining_dict, ctx).map(Some)
             } else {
-                self.encoder.load(val, ctx)
+                self.encoder.load(val, ctx).map(Some)
             }
         } else {
             match val.get_item(&self.dict_key)? {
                 Some(field_val) => self
                     .encoder
                     .load(&field_val, ctx)
-                    .at_key(self.dict_key.bind(val.py()).as_any()),
+                    .at_key(self.dict_key.bind(val.py()).as_any())
+                    .map(Some),
                 None => self.get_default(val.py()),
             }
         }

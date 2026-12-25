@@ -515,7 +515,9 @@ class _TypeResolver:
                     flatten = field_annotations.get(_Flatten)
 
                     is_discriminator_field = field.name == discriminator_field
-                    required = (field.default is NOT_SET and field.default_factory is NOT_SET) or is_discriminator_field
+                    required = is_discriminator_field or (
+                        field.required and field.default is NOT_SET and field.default_factory is NOT_SET
+                    )
 
                     default = field.default
                     if (
@@ -610,6 +612,8 @@ class _Field(Generic[_T]):
     type: type[_T] | str | Any
     default: _T | _NotSet | None = NOT_SET
     default_factory: Callable[[], _T] | _NotSet = NOT_SET
+    # A TypedDict key can be optional without a default: `load` leaves it out.
+    required: bool = True
 
 
 def _get_entity_fields(t: Any) -> Sequence[_Field[Any]]:
@@ -628,8 +632,7 @@ def _get_entity_fields(t: Any) -> Sequence[_Field[Any]]:
             _Field(
                 name=field_name,
                 type=field_type,
-                default=NOT_SET if _is_required_in_typeddict(t, field_name) else None,
-                default_factory=NOT_SET,
+                required=_is_required_in_typeddict(t, field_name),
             )
             for field_name, field_type in t.__annotations__.items()
         ]

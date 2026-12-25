@@ -17,7 +17,7 @@ from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
 from serpyco_rs.metadata import Alias, CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
-from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
+from tests._codecs import as_python, dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
 
 class Color(Enum):
@@ -870,8 +870,31 @@ def test_typeddict_flatten_struct_and_dict_parity_codec(codec):
     assert sc.load(dump_any(codec, s.dump(person))) == s.load(s.dump(person))
 
 
+@parametrize_codec_or_dict
+def test_typeddict_missing_optional_key(codec):
+    class Movie(TypedDict):
+        title: str
+        year: NotRequired[int]
+
+    serializer = Serializer(Movie, codec=codec)
+    raw = {'title': 'x'}
+    loaded = serializer.load(raw if codec is None else dump_any(codec, raw))
+    assert loaded == {'title': 'x'}
+    assert as_python(codec, serializer.dump(loaded)) == raw
+
+
+@parametrize_codec_or_dict
+def test_typeddict_missing_key_with_forced_default(codec):
+    class Movie(TypedDict):
+        year: int | None
+        month: NotRequired[int | None]
+
+    serializer = Serializer(Movie, codec=codec, force_default_for_optional=True)
+    assert serializer.load({} if codec is None else dump_any(codec, {})) == {'year': None}
+
+
 @parametrize_codec
-def test_typeddict_flatten_missing_optional_default_parity_codec(codec):
+def test_typeddict_flatten_missing_optional_key_codec(codec):
     class Address(TypedDict):
         street: str
         city: NotRequired[str]
@@ -882,12 +905,10 @@ def test_typeddict_flatten_missing_optional_default_parity_codec(codec):
 
     s = Serializer(Person)
     sc = Serializer(Person, codec=codec)
-    # 'city' is entirely absent from the wire payload; Address.city is
-    # NotRequired, so the dict-path default (None) applies.
     raw_dict = {'name': 'John', 'street': '123 Main'}
     raw = dump_any(codec, raw_dict)
     assert sc.load(raw) == s.load(raw_dict)
-    assert sc.load(raw) == {'name': 'John', 'address': {'street': '123 Main', 'city': None}}
+    assert sc.load(raw) == {'name': 'John', 'address': {'street': '123 Main'}}
 
 
 @parametrize_codec
