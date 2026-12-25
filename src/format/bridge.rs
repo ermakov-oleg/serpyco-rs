@@ -3,7 +3,7 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyT
 use pyo3::IntoPyObjectExt;
 
 use crate::errors::{ToPyErr, ValidationError};
-use crate::format::{Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
+use crate::format::{Encoded, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer};
 use crate::python::{create_py_dict_known_size, create_py_string, py_list_get_item};
 use std::sync::Arc;
 
@@ -84,6 +84,19 @@ pub(crate) fn write_py_int(writer: &mut Writer, v: &Bound<'_, PyInt>) -> SerdeRe
             .map_err(|msg| SerdeError::Py(ValidationError::new_err(msg)))?,
     }
     Ok(())
+}
+
+/// An exact `str`, `bool` or `int` rendered ahead. `None` for other types, whose output can
+/// change between dumps, and for a value some format rejects: dumping it raises the error.
+pub(crate) fn encode_scalar(value: &Bound<'_, PyAny>) -> Option<Encoded> {
+    let immutable = value.is_exact_instance_of::<PyString>()
+        || value.is_exact_instance_of::<PyBool>()
+        || value.is_exact_instance_of::<PyInt>();
+    if !immutable {
+        return None;
+    }
+    let ctx = Context::new(false, 1);
+    Encoded::value(|writer| write_any(value, writer, &ctx)).ok()
 }
 
 /// Stream a Python `float` to the writer, mapping the format's "cannot represent"

@@ -11,7 +11,7 @@ use pyo3::types::{
 };
 use pyo3::{intern, PyAny, PyResult};
 
-use crate::format::{EncodedKey, Parser, Writer};
+use crate::format::{Encoded, Parser, Writer};
 use crate::python::{
     get_object_type, BaseTypeInfo, EntityFieldInfo, LoadMap, StrLoadMap, StringTypeInfo, Type,
 };
@@ -321,7 +321,8 @@ pub fn get_encoder(
             Child::boxed(LiteralEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
                 load_map: type_info.load_map.clone(),
-                dump_map: type_info.dump_map.clone_ref(py),
+                dump_map: type_info.dump_map,
+                equal_map: type_info.equal_map.clone_ref(py),
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
         )?,
@@ -545,7 +546,7 @@ pub fn get_encoder(
             Child::boxed(EnumEncoder {
                 enum_items: type_info.items_repr.as_str().into(),
                 load_map: type_info.load_map.clone(),
-                dump_map: type_info.dump_map.clone(),
+                dump_map: type_info.dump_map,
                 str_load_map: clone_str_load_map(py, &type_info.str_load_map),
             }),
         )?,
@@ -761,7 +762,7 @@ fn iterate_on_fields(
         let fld = Field {
             name: f_name.clone().unbind(),
             dict_key: dict_key.clone().unbind(),
-            dump_key: EncodedKey::new(&dict_key_rs),
+            dump_key: Encoded::key(&dict_key_rs),
             dict_key_rs,
             encoder: get_encoder(py, f_type, encoder_state, naive_datetime_to_utc)?,
             required: field.required,

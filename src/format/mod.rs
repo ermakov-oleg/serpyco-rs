@@ -92,20 +92,33 @@ pub(crate) enum Checkpoint {
     Msgpack(MsgpackCheckpoint),
 }
 
-/// A map key rendered once at encoder-construction time: Entity/TypedDict keys
-/// are fixed by the type, so the hot path copies these bytes instead of re-escaping.
+/// Output rendered once at encoder-construction time: Entity/TypedDict keys and Literal/Enum
+/// values are fixed by the type, so the hot path copies these bytes instead of re-escaping.
 #[derive(Debug, Clone)]
-pub(crate) struct EncodedKey {
+pub(crate) struct Encoded {
     json: Box<[u8]>,
     msgpack: Box<[u8]>,
 }
 
-impl EncodedKey {
-    pub(crate) fn new(key: &str) -> Self {
-        EncodedKey {
+impl Encoded {
+    /// A map key, with the JSON `:`.
+    pub(crate) fn key(key: &str) -> Self {
+        Encoded {
             json: json::writer::encode_map_key(key),
             msgpack: msgpack::writer::encode_map_key(key),
         }
+    }
+
+    /// A value, given how to write it.
+    pub(crate) fn value<E>(write: impl Fn(&mut Writer) -> Result<(), E>) -> Result<Self, E> {
+        let mut json = Writer::Json(JsonWriter::with_capacity(0));
+        write(&mut json)?;
+        let mut msgpack = Writer::Msgpack(MsgpackWriter::with_capacity(0));
+        write(&mut msgpack)?;
+        Ok(Encoded {
+            json: json.as_bytes().into(),
+            msgpack: msgpack.as_bytes().into(),
+        })
     }
 }
 
@@ -264,12 +277,12 @@ impl Writer {
         }
     }
 
-    /// Write a key pre-rendered by [`EncodedKey`] — no escaping, one copy.
+    /// Write a pre-rendered key or value — no escaping, one copy.
     #[inline]
-    pub(crate) fn map_key_encoded(&mut self, key: &EncodedKey) {
+    pub(crate) fn write_encoded(&mut self, encoded: &Encoded) {
         match self {
-            Writer::Json(w) => w.map_key_encoded(&key.json),
-            Writer::Msgpack(w) => w.map_key_encoded(&key.msgpack),
+            Writer::Json(w) => w.write_encoded(&encoded.json),
+            Writer::Msgpack(w) => w.write_encoded(&encoded.msgpack),
         }
     }
 

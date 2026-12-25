@@ -184,7 +184,7 @@ impl MsgpackWriter {
     }
 
     #[inline]
-    pub(crate) fn map_key_encoded(&mut self, encoded: &[u8]) {
+    pub(crate) fn write_encoded(&mut self, encoded: &[u8]) {
         self.buf.extend_from_slice(encoded);
     }
 

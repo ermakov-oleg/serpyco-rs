@@ -395,8 +395,16 @@ def test_load_list_literal(bench_or_check_refcount, codec):
     serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
     bench_or_check_refcount.group = 'literal (codec)'
     data = ['foo', 'bar', 1, 2, True] * 200
-    raw = Serializer(Any, codec=codec).dump(data)  # dump of the Literal itself writes 1 as true
+    raw = Serializer(Any, codec=codec).dump(data)
     bench_or_check_refcount(repeat(lambda: serializer.load(raw)))
+
+
+@parametrize_codec
+def test_dump_list_literal(bench_or_check_refcount, codec):
+    serializer = Serializer(list[Literal['foo', 'bar', 1, 2, True]], codec=codec)
+    bench_or_check_refcount.group = 'literal (codec)'
+    data = ['foo', 'bar', 1, 2, True] * 200
+    bench_or_check_refcount(repeat(lambda: serializer.dump(data)))
 
 
 @dataclass

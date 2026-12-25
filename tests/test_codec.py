@@ -2088,3 +2088,53 @@ def test_load_codec_dict_key_pattern(codec):
     with pytest.raises(SchemaValidationError) as e:
         s.load(dump_any(codec, {'ab': 1, 'A1': 2}))
     assert e.value.errors[0].message == '"A1" does not match "^[a-z]+$"'
+
+
+@pytest.mark.parametrize('codec', [None, JSON, MSGPACK])
+@pytest.mark.parametrize('typ', [Literal[1, True, 0, False], Literal[False, 0, True, 1]])
+def test_literal_dump_tells_bool_from_int(typ, codec):
+    data = [1, True, 0, False]
+    assert repr(Serializer(list[typ], codec=codec).dump(data)) == repr(_wire(codec, data))
+
+
+class _Scalars(Enum):
+    TEXT = 'a"\x00ж' * 5
+    BIG = 2**63
+    SMALL = -(2**63)
+    FLOAT = 1.5
+    NONE = None
+    LIST = (1, 'a')
+    STR_SUBCLASS = _StrSubclass('sub"')
+
+
+@parametrize_codec
+def test_enum_and_literal_dump_match_any(codec):
+    plain = Serializer(Any, codec=codec)
+    for member in _Scalars:
+        expected = plain.dump(member.value)
+        assert Serializer(_Scalars, codec=codec).dump(member) == expected
+        if isinstance(member.value, (str, int)):
+            assert Serializer(Literal[member], codec=codec).dump(member) == expected
+            assert Serializer(Literal[member.value], codec=codec).dump(member.value) == expected
+
+
+@parametrize_codec
+def test_literal_dump_accepts_an_equal_object(codec):
+    text = 'long "text" ж'
+    copy = ''.join(list(text))
+    assert copy is not text
+    serializer = Serializer(Literal[text, 7], codec=codec)
+    assert serializer.dump(copy) == serializer.dump(_StrSubclass(text)) == serializer.dump(text)
+    assert load_any(codec, serializer.dump(copy)) == text
+
+
+@parametrize_codec
+def test_enum_member_that_a_format_rejects_fails_on_dump(codec):
+    class Values(Enum):
+        SURROGATE = '\ud800'
+        OK = 'ok'
+
+    serializer = Serializer(Values, codec=codec)
+    assert load_any(codec, serializer.dump(Values.OK)) == 'ok'
+    with pytest.raises(UnicodeEncodeError):
+        serializer.dump(Values.SURROGATE)
