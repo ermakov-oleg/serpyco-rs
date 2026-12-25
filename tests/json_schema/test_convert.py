@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Any, Literal, Optional, TypedDict, Union
@@ -7,7 +7,18 @@ from uuid import UUID
 
 import pytest
 from serpyco_rs import JsonSchemaBuilder, Serializer
-from serpyco_rs.metadata import Alias, CamelCase, Discriminator, Max, MaxLength, Min, MinLength, OmitNone, Pattern
+from serpyco_rs.metadata import (
+    Alias,
+    CamelCase,
+    CustomEncoder,
+    Discriminator,
+    Max,
+    MaxLength,
+    Min,
+    MinLength,
+    OmitNone,
+    Pattern,
+)
 from typing_extensions import Never
 
 
@@ -524,6 +535,39 @@ def test_array_length():
         'minItems': 1,
         'maxItems': 10,
     }
+
+
+class _Key(Enum):
+    A = 'a'
+    ONE = 1
+    INF = float('inf')
+    NOT_A_JSON_KEY = b'b'
+
+
+class _BytesKey(Enum):
+    B = b'b'
+
+
+@pytest.mark.parametrize(
+    ['key', 'expected'],
+    [
+        (Annotated[str, MinLength(2), Pattern('^a')], {'type': 'string', 'minLength': 2, 'pattern': '^a'}),
+        (Literal['a', 1, True], {'enum': ['a', '1', 'true']}),
+        (_Key, {'enum': ['a', '1', 'inf']}),
+        (int, {'type': 'string', 'pattern': '^-?(0|[1-9][0-9]*)$'}),
+        (UUID, {'type': 'string', 'format': 'uuid'}),
+        (date, {'type': 'string', 'format': 'date'}),
+    ],
+)
+def test_dict_property_names(key, expected):
+    assert Serializer(dict[key, str]).get_json_schema()['propertyNames'] == expected
+
+
+@pytest.mark.parametrize(
+    'key', [str, Any, Union[int, str], _BytesKey, Annotated[int, CustomEncoder(serialize=str, deserialize=int)]]
+)
+def test_dict_property_names__not_described(key):
+    assert 'propertyNames' not in Serializer(dict[key, str]).get_json_schema()
 
 
 def test_dict_length():

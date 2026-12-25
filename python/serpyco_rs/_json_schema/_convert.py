@@ -266,12 +266,40 @@ def _(arg: _type_info.ArrayType, doc: str | None = None, *, config: Config) -> S
 def _(arg: _type_info.DictionaryType, doc: str | None = None, *, config: Config) -> Schema:
     return ObjectType(
         additionalProperties=to_json_schema(arg.value_type, config=config),
+        propertyNames=_property_names(_type_info.unwrap_post_load(arg.key_type), config),
         minProperties=arg.min_length,
         maxProperties=arg.max_length,
         description=doc,
         config=config,
         json_schema_extensions=arg.json_schema_extensions,
     )
+
+
+def _property_names(key: _type_info.BaseType, config: Config) -> Schema | None:
+    """What a key looks like in JSON, where it is always a string. `None` when that is not known."""
+    if key.custom_encoder is not None:
+        return None
+    if isinstance(key, _type_info.IntegerType):
+        return StringType(pattern='^-?(0|[1-9][0-9]*)$', config=config)
+    if isinstance(key, (_type_info.EnumType, _type_info.LiteralType)):
+        names = [_member_key(v) for v in to_json_schema(key, config=config).enum or []]
+        names = list(dict.fromkeys(n for n in names if n is not None))
+        return Schema(enum=names, config=config) if names else None
+    if isinstance(key, _type_info.StringType):
+        constrained = (key.min_length, key.max_length, key.pattern) != (None, None, None)
+        return to_json_schema(key, config=config) if constrained else None
+    if isinstance(key, (_type_info.UUIDType, _type_info.DateType, _type_info.DateTimeType, _type_info.TimeType)):
+        return to_json_schema(key, config=config)
+    return None
+
+
+def _member_key(value: Any) -> str | None:
+    """Same spellings as `members_key_form` in Rust; `None` for a value that cannot be a JSON key."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, str):
+        return value
+    return str(value) if isinstance(value, (int, float)) else None
 
 
 @to_json_schema.register

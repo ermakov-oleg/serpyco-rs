@@ -51,6 +51,10 @@ dev = [
     "hypothesis",
     "tzdata; sys_platform == 'win32'",
 ]
+property = [
+    { include-group = "dev" },
+    "schemathesis; python_version >= '3.11'",
+]
 lint = [
     { include-group = "dev" },
     "ruff",
