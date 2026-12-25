@@ -15,7 +15,7 @@ import serpyco_rs
 from serpyco_rs import JSON, MSGPACK, SchemaValidationError, Serializer, ValidationError
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs._custom_types import CustomType
-from serpyco_rs.metadata import CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
+from serpyco_rs.metadata import Alias, CustomEncoder, Discriminator, Flatten, Max, MaxLength, Min, MinLength, Pattern
 
 from tests._codecs import dump_any, load_any, parametrize_codec, parametrize_codec_or_dict
 
@@ -1292,6 +1292,16 @@ def test_json_str_dump_escapes_at_every_position(fill, special):
     expected = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
     for typ in (dict[str, list[str]], Any):
         assert Serializer(typ, codec=JSON).dump(data) == expected
+
+
+@pytest.mark.parametrize('name', ['', 'a"', 'abcdefgh', 'abcdefgh"\x00', 'abcdefghijk\\ж\n'])
+def test_json_field_name_is_escaped(name):
+    @dataclass
+    class Model:
+        x: Annotated[int, Alias(name)]
+
+    expected = json.dumps({name: 1}, ensure_ascii=False, separators=(',', ':')).encode()
+    assert Serializer(Model, codec=JSON).dump(Model(1)) == expected
 
 
 @dataclass
