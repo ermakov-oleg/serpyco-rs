@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Idempotent, non-interactive setup of an x86_64 Ubuntu/Debian host for compare.py.
-# Usage: prepare_host.sh [--python VER]...   (default: 3.13)
+# Usage: prepare_host.sh [--python VER]...   (default: 3.14)
 set -euo pipefail
 
 # Runner version and installer hash as pinned by CodSpeedHQ/action v5.8.1 (.codspeed-runner-version,
@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
         *) echo "usage: $0 [--python VER]..." >&2; exit 2 ;;
     esac
 done
-[ ${#pythons[@]} -gt 0 ] || pythons=(3.13)
+[ ${#pythons[@]} -gt 0 ] || pythons=(3.14)
 
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 

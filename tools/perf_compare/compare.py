@@ -169,6 +169,11 @@ def header_mode(base: Mode, head: Mode) -> Literal['PGO', 'non-PGO', 'mixed']:
     return 'mixed'
 
 
+def uv_python(version: str) -> str:
+    """A bare "3.14" may resolve to a free-threaded build; ask for the GIL one unless "t" is given."""
+    return version if version.endswith('t') else f'{version}+gil'
+
+
 def pgo_sync_groups(pyproject_text: str) -> list[str]:
     """Dependency groups a PGO build needs: `dev`, plus `pgo` while the commit still defines that group."""
     groups = tomllib.loads(pyproject_text).get('dependency-groups', {})
@@ -180,7 +185,7 @@ def build_wheel(ctx: Ctx, side: str, sha: str, out: Path, mode: Mode) -> None:
     wt = ensure_worktree(ctx, f'build-{side}', sha, log)
     venv = wt / '.venv'
     groups = pgo_sync_groups((wt / 'pyproject.toml').read_text()) if mode == 'pgo' else ['dev']
-    sync = ['uv', 'sync', '--locked', '--no-install-project', '--python', ctx.args.python]
+    sync = ['uv', 'sync', '--locked', '--no-install-project', '--python', uv_python(ctx.args.python)]
     run(sync + [x for g in groups for x in ('--group', g)], log, cwd=wt)
     if ctx.args.no_cache:  # a stability check needs each build to start from a clean target dir
         target = ctx.workdir / 'runs' / ctx.run_id / 'work' / side / 'target'
@@ -214,7 +219,8 @@ def prepare_venv(ctx: Ctx, side: str, src: Source, wheel_dir: Path, bench_wt: Pa
     """One venv path for both sides (sides run sequentially): synced exactly, then the side's serpyco-rs."""
     log = ctx.log(f'{side}-venv')
     venv = ctx.measure_venv
-    sync = ['uv', 'sync', '--locked', '--group', 'codspeed', '--no-install-project', '--python', ctx.args.python]
+    python = uv_python(ctx.args.python)
+    sync = ['uv', 'sync', '--locked', '--group', 'codspeed', '--no-install-project', '--python', python]
     run(sync, log, env={'UV_PROJECT_ENVIRONMENT': str(venv), 'VIRTUAL_ENV': ''}, cwd=bench_wt)
     install = ['uv', 'pip', 'install', '--python', str(venv / 'bin/python'), '--reinstall-package', 'serpyco-rs']
     if src.kind == 'pypi':
@@ -463,7 +469,7 @@ def validate(a: argparse.Namespace) -> tuple[Source, Source]:
 
 def host_fingerprint(ctx: Ctx) -> str:
     codspeed_version = capture([ctx.codspeed, '--version'], ctx.log('fingerprint-codspeed')).strip()
-    py = capture(['uv', 'python', 'find', ctx.args.python], ctx.log('fingerprint-python-path')).strip()
+    py = capture(['uv', 'python', 'find', uv_python(ctx.args.python)], ctx.log('fingerprint-python-path')).strip()
     code = 'import sys; print("PC_PYV=" + sys.version.replace(chr(10), " "))'
     pyv = envkey.parse_marked(capture([py, '-c', code], ctx.log('fingerprint-python')), 'PC_PYV')
     return envkey.host_fingerprint(codspeed_version, pyv)
@@ -585,7 +591,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     p.add_argument('--reps', type=int, default=2, help='repetitions per side (default: 2)')
     p.add_argument('--jobs', type=int, default=os.cpu_count() or 1, help='parallel measurement shards (default: cpus)')
-    p.add_argument('--python', default='3.13', help='Python version for builds and benchmarks (default: 3.13)')
+    p.add_argument('--python', default='3.14', help='Python version for builds and benchmarks (default: 3.14)')
     p.add_argument('--no-cache', action='store_true', help='build and measure both sides afresh, ignoring caches')
     p.add_argument('--workdir', default='~/perfcmp', help='working directory on this host')
     p.add_argument('--repo', default='~/serpyco-rs', help='git repo holding the commits to build')

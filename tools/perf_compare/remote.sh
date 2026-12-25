@@ -13,7 +13,7 @@
 # Defaults: host $PERF_HOST, base git:origin/master, head = snapshot of the working tree.
 set -euo pipefail
 
-HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.13 DRY=0 MATRIX=''
+HOST="${PERF_HOST:-}" BASE=git:origin/master HEAD_SPEC='' BENCH_REF='' PYVER=3.14 DRY=0 MATRIX=''
 extra=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -106,7 +106,7 @@ resolve() { # name spec
             local id="${spec#ci:}" dest="$TMP/ci-$name"
             [[ "$id" =~ ^[0-9]+$ ]] || { echo "error: bad CI run id '$id'" >&2; exit 2; }
             mkdir -p "$dest"
-            local suffix=gil; [ "$PYVER" = 3.13 ] && suffix=3.13; [[ "$PYVER" == *t ]] && suffix=ft
+            local suffix=gil; [ "$PYVER" = 3.14 ] && suffix=3.14; [[ "$PYVER" == *t ]] && suffix=ft
             gh run download "$id" -n "wheels_ubuntu-latest_$suffix" -D "$dest" >&2
             sha="$(gh run view "$id" --json headSha -q .headSha)"
             git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" >&2
@@ -136,9 +136,10 @@ if [ "$DRY" != 1 ]; then
         < <(COPYFILE_DISABLE=1 tar -C tools/perf_compare --exclude __pycache__ --exclude tests -cf - .)
     host_ssh "rm -rf ~/perfcmp/tool && mv ~/perfcmp/tool.new ~/perfcmp/tool"
 
+    uv_python="$PYVER"; [[ "$PYVER" == *t ]] || uv_python="$PYVER+gil"
     want="$(shasum -a 256 tools/perf_compare/prepare_host.sh | cut -d' ' -f1)"
     have="$(host_ssh 'cat ~/.cache/perf_compare/prepared 2>/dev/null' || true)"
-    if [ "$want" != "$have" ] || ! host_ssh "export PATH=\$HOME/.local/bin:\$PATH; uv python find $PYVER" >/dev/null 2>&1; then
+    if [ "$want" != "$have" ] || ! host_ssh "export PATH=\$HOME/.local/bin:\$PATH; uv python find $uv_python" >/dev/null 2>&1; then
         echo "preparing host (log: ~/perfcmp/logs/prepare.log on host)" >&2
         host_ssh 'mkdir -p ~/perfcmp/logs'
         if ! host_ssh "bash ~/perfcmp/tool/prepare_host.sh --python $PYVER >~/perfcmp/logs/prepare.log 2>&1"; then

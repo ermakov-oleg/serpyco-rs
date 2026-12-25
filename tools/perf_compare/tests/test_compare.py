@@ -228,6 +228,11 @@ def test_matrix_with_k_or_all_is_a_usage_error(extra, tmp_path, capsys):
     assert not (tmp_path / 'runs').exists()
 
 
+def test_uv_python_asks_for_the_gil_build():
+    assert compare.uv_python('3.14') == '3.14+gil'
+    assert compare.uv_python('3.14t') == '3.14t'
+
+
 def test_pgo_sync_groups():
     assert compare.pgo_sync_groups('[dependency-groups]\ndev = []\npgo = ["x"]\n') == ['dev', 'pgo']
     assert compare.pgo_sync_groups('[dependency-groups]\ndev = []\n') == ['dev']
@@ -244,8 +249,8 @@ def test_side_build_modes_in_wheel_id(tmp_path, monkeypatch):
     ctx = _ctx(tmp_path, '--base-build', 'fast', '--head-build', 'pgo')
     base = _plan_for(ctx, 'base', 'abc', monkeypatch)
     head = _plan_for(ctx, 'head', 'abc', monkeypatch)
-    assert base.wheel_id == 'abc-fast-py3.13-rustc1'
-    assert head.wheel_id == 'abc-pgo-py3.13-rustc1'
+    assert base.wheel_id == 'abc-fast-py3.14-rustc1'
+    assert head.wheel_id == 'abc-pgo-py3.14-rustc1'
     assert base.key != head.key
     assert compare.header_mode('fast', 'pgo') == 'mixed'
     assert compare.header_mode('pgo', 'pgo') == 'PGO'
