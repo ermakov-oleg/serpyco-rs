@@ -130,9 +130,9 @@ impl JsonWriter {
         self.buf.push(b':');
     }
 
-    /// Append a key already rendered by [`encode_map_key`] — quotes, escaping and `:` included.
+    /// Append a key or value already rendered as JSON, see [`super::super::Encoded`].
     #[inline]
-    pub(crate) fn map_key_encoded(&mut self, encoded: &[u8]) {
+    pub(crate) fn write_encoded(&mut self, encoded: &[u8]) {
         self.buf.extend_from_slice(encoded);
     }
 

@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock};
 
 use dyn_clone::{clone_trait_object, DynClone};
-use nohash_hasher::IntMap;
 use num_bigint::BigInt;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
 use pyo3::types::{
@@ -27,7 +26,7 @@ use crate::format::bridge::{
     write_py_float, write_py_int, wrong_enum_at_cursor, wrong_type_at_cursor, wrong_type_err,
     wrong_type_shared_err,
 };
-use crate::format::{EncodedKey, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer, FORMAT_JSON};
+use crate::format::{Encoded, Kind, Len, ParsedInt, ParsedNumber, Parser, Writer, FORMAT_JSON};
 use crate::python::slots::{
     read_slot, resolve as slots_resolve, store_slot, version_of as type_version,
 };
@@ -36,7 +35,9 @@ use crate::python::{
     dump_date, dump_datetime, dump_time, generic_set_attr, parse_date, parse_datetime, parse_time,
     py_dict_set_item, py_list_get_item, py_list_set_item, py_tuple_set_item, set_attr_unchecked,
 };
-use crate::python::{DecimalTypeInfo, FloatTypeInfo, IntegerTypeInfo, LoadMap, StrLoadMap};
+use crate::python::{
+    DecimalTypeInfo, DumpMap, DumpMember, FloatTypeInfo, IntegerTypeInfo, LoadMap, StrLoadMap,
+};
 use crate::serde_error::{AtPath, Message, SchemaError, SerdeError, SerdeResult};
 use crate::validator::validators::{
     check_bounds, check_int_bounds, check_sequence_size, invalid_enum_item, invalid_type,
@@ -853,13 +854,13 @@ impl Encoder for BytesEncoder {
 #[inline(always)]
 fn dump_field_unless_null(
     writer: &mut Writer,
-    key: &EncodedKey,
+    key: &Encoded,
     encoder: &Child,
     value: &Bound<'_, PyAny>,
     ctx: &Context,
 ) -> SerdeResult<()> {
     let cp = writer.checkpoint();
-    writer.map_key_encoded(key);
+    writer.write_encoded(key);
     let value_start = writer.position();
     encoder.dump_format(value, writer, ctx)?;
     if writer.tail_is_null(value_start) {
@@ -868,6 +869,22 @@ fn dump_field_unless_null(
         writer.item_end();
     }
     Ok(())
+}
+
+#[inline(always)]
+fn write_member(
+    member: &DumpMember,
+    py: Python<'_>,
+    writer: &mut Writer,
+    ctx: &Context,
+) -> SerdeResult<()> {
+    match &member.encoded {
+        Some(encoded) => {
+            writer.write_encoded(encoded);
+            Ok(())
+        }
+        None => write_scalar_item(member.value.bind(py), writer, ctx),
+    }
 }
 
 /// Stream an enum/literal value directly by its concrete Python type; anything
@@ -1848,7 +1865,7 @@ fn dump_object_streaming<S: StreamingObject>(
             dump_field_unless_null(writer, &field.dump_key, &field.encoder, &field_val, ctx)
                 .at_key(name)?;
         } else {
-            writer.map_key_encoded(&field.dump_key);
+            writer.write_encoded(&field.dump_key);
             field
                 .encoder
                 .dump_format(&field_val, writer, ctx)
@@ -1907,7 +1924,7 @@ pub struct Field {
     pub(crate) dict_key: Py<PyString>,
     pub(crate) dict_key_rs: String,
     /// `dict_key_rs` pre-rendered for the streaming dump path (escaped once).
-    pub(crate) dump_key: EncodedKey,
+    pub(crate) dump_key: Encoded,
     pub(crate) encoder: Child,
     pub(crate) required: bool,
     pub(crate) default: Option<Py<PyAny>>,
@@ -2512,16 +2529,15 @@ impl Encoder for UUIDEncoder {
 pub struct EnumEncoder {
     pub(crate) enum_items: Arc<str>,
     pub(crate) load_map: LoadMap,
-    pub(crate) dump_map: IntMap<usize, Py<PyAny>>,
+    pub(crate) dump_map: DumpMap,
     pub(crate) str_load_map: StrLoadMap,
 }
 
 impl Encoder for EnumEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        let id = value.as_ptr() as *const _ as usize;
-        if let Some(py_item) = self.dump_map.get(&id) {
-            return Ok(py_item.bind(value.py()).clone());
+        if let Some(member) = self.dump_map.get(value) {
+            return Ok(member.value.bind(value.py()).clone());
         }
         invalid_enum_item!(&self.enum_items, value)
     }
@@ -2552,9 +2568,8 @@ impl Encoder for EnumEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
-        let id = value.as_ptr() as *const _ as usize;
-        if let Some(py_item) = self.dump_map.get(&id) {
-            return write_scalar_item(py_item.bind(value.py()), writer, ctx);
+        if let Some(member) = self.dump_map.get(value) {
+            return write_member(member, value.py(), writer, ctx);
         }
         invalid_enum_item!(&self.enum_items, value)
     }
@@ -2585,14 +2600,18 @@ impl Encoder for EnumEncoder {
 pub struct LiteralEncoder {
     pub(crate) enum_items: Arc<str>,
     pub(crate) load_map: LoadMap,
-    pub(crate) dump_map: Py<PyDict>,
+    pub(crate) dump_map: DumpMap,
+    pub(crate) equal_map: Py<PyDict>,
     pub(crate) str_load_map: StrLoadMap,
 }
 
 impl Encoder for LiteralEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
-        if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
+        if let Some(member) = self.dump_map.get(value) {
+            return Ok(member.value.bind(value.py()).clone());
+        }
+        if let Ok(Some(py_item)) = self.equal_map.bind(value.py()).get_item(value) {
             return Ok(py_item);
         }
         invalid_enum_item!(&self.enum_items, value)
@@ -2624,7 +2643,10 @@ impl Encoder for LiteralEncoder {
         writer: &mut Writer,
         ctx: &Context,
     ) -> SerdeResult<()> {
-        if let Ok(Some(py_item)) = self.dump_map.bind(value.py()).get_item(value) {
+        if let Some(member) = self.dump_map.get(value) {
+            return write_member(member, value.py(), writer, ctx);
+        }
+        if let Ok(Some(py_item)) = self.equal_map.bind(value.py()).get_item(value) {
             return write_scalar_item(&py_item, writer, ctx);
         }
         invalid_enum_item!(&self.enum_items, value)

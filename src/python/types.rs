@@ -11,6 +11,7 @@ use pyo3::types::{
 use pyo3::{intern, Bound, Py, PyAny, PyResult, Python};
 use rustc_hash::FxHashMap;
 
+use crate::format::{bridge::encode_scalar, Encoded};
 use crate::python::fmt_py;
 use crate::validator::validators::StrPattern;
 
@@ -392,11 +393,41 @@ fn bool_index(value: &Bound<'_, PyAny>) -> usize {
     usize::from(value.is(PyBool::new(value.py(), true)))
 }
 
+/// Enum/literal members by address: a member is nearly always dumped as the very object the type
+/// names. Unlike a dict, this also tells `1` from `True`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DumpMap(IntMap<usize, DumpMember>);
+
+#[derive(Clone, Debug)]
+pub(crate) struct DumpMember {
+    /// Keeps the address in the map taken.
+    _member: Py<PyAny>,
+    pub(crate) value: Py<PyAny>,
+    /// `None` for a value that has to be written on each dump.
+    pub(crate) encoded: Option<Encoded>,
+}
+
+impl DumpMap {
+    fn insert(&mut self, member: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) {
+        let entry = DumpMember {
+            _member: member.clone().unbind(),
+            value: value.clone().unbind(),
+            encoded: encode_scalar(value),
+        };
+        self.0.insert(member.as_ptr() as usize, entry);
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, member: &Bound<'_, PyAny>) -> Option<&DumpMember> {
+        self.0.get(&(member.as_ptr() as usize))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct EnumTypeInfo {
     pub items_repr: String,
     pub load_map: LoadMap,
-    pub dump_map: IntMap<usize, Py<PyAny>>,
+    pub(crate) dump_map: DumpMap,
     pub str_load_map: StrLoadMap,
 }
 
@@ -405,14 +436,13 @@ impl EnumTypeInfo {
         let items = type_info.getattr("items")?;
         let items = items.cast::<PyList>()?;
         let mut load_map = LoadMap::new(type_info.py());
-        let mut dump_map = IntMap::default();
+        let mut dump_map = DumpMap::default();
         let mut str_load_map = StrLoadMap::default();
         let mut items_repr = Vec::with_capacity(items.len());
 
         for py_value in items.iter() {
             let value = py_value.getattr(intern!(py_value.py(), "value"))?;
-            let py_value_id = py_value.as_ptr() as *const _ as usize;
-            dump_map.insert(py_value_id, value.clone().unbind());
+            dump_map.insert(&py_value, &value);
             load_map.insert(&value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
@@ -439,7 +469,9 @@ impl EnumTypeInfo {
 pub struct LiteralTypeInfo {
     pub items_repr: String,
     pub load_map: LoadMap,
-    pub dump_map: Py<PyDict>,
+    pub(crate) dump_map: DumpMap,
+    /// Members by equality, for a value that is not the member object itself.
+    pub equal_map: Py<PyDict>,
     pub str_load_map: StrLoadMap,
 }
 
@@ -448,7 +480,8 @@ impl LiteralTypeInfo {
         let args = type_info.getattr("args")?;
         let args = args.cast::<PyList>()?;
         let mut load_map = LoadMap::new(type_info.py());
-        let dump_map = PyDict::new(type_info.py());
+        let mut dump_map = DumpMap::default();
+        let equal_map = PyDict::new(type_info.py());
         let mut str_load_map = StrLoadMap::default();
         let mut items_repr = Vec::with_capacity(args.len());
 
@@ -458,7 +491,8 @@ impl LiteralTypeInfo {
                 Err(_) => py_value.clone(),
             };
 
-            dump_map.set_item(&py_value, value.clone().unbind())?;
+            dump_map.insert(&py_value, &value);
+            equal_map.set_item(&py_value, &value)?;
             load_map.insert(&value, &py_value)?;
             add_str_member(&mut str_load_map, &value, &py_value);
             items_repr.push(fmt_py(&value));
@@ -475,7 +509,8 @@ impl LiteralTypeInfo {
         Ok(Self {
             items_repr: format!("[{}]", items_repr.join(", ")),
             load_map,
-            dump_map: dump_map.unbind(),
+            dump_map,
+            equal_map: equal_map.unbind(),
             str_load_map,
         })
     }
