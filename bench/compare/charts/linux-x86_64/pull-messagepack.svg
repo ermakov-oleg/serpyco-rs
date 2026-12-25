@@ -9,28 +9,28 @@ text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 <text x="16.0" y="46.0" class="note">Median latency, lower is better</text>
 <text x="16.0" y="78.0" class="own">Load</text>
 <text x="172.0" y="100.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 88H210.3q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="220.3" y="100.0" class="">18.7 µs</text>
+<path class="bar " d="M180 88H209.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="219.0" y="100.0" class="">17.9 µs</text>
 <text x="172.0" y="122.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 110H220.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="230.0" y="122.0" class="own">24.0 µs</text>
+<path class="bar own" d="M180 110H220.2q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="230.2" y="122.0" class="own">24.0 µs</text>
 <text x="172.0" y="144.0" class="" text-anchor="end">serpyco-rs + ormsgpack</text>
-<path class="bar " d="M180 132H261.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="271.0" y="144.0" class="">46.3 µs</text>
+<path class="bar " d="M180 132H262.1q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="272.1" y="144.0" class="">46.7 µs</text>
 <text x="172.0" y="166.0" class="" text-anchor="end">mashumaro + ormsgpack</text>
 <path class="bar " d="M180 154H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="332.0" y="166.0" class="">79.6 µs</text>
+<text x="332.0" y="166.0" class="">79.2 µs</text>
 <text x="16.0" y="200.0" class="own">Dump</text>
 <text x="172.0" y="222.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 210H207.9q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="217.9" y="222.0" class="">8.7 µs</text>
+<path class="bar " d="M180 210H207.6q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="217.6" y="222.0" class="">8.7 µs</text>
 <text x="172.0" y="244.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 232H217.9q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="227.9" y="244.0" class="own">11.4 µs</text>
+<path class="bar own" d="M180 232H212.6q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="222.6" y="244.0" class="own">10.1 µs</text>
 <text x="172.0" y="266.0" class="" text-anchor="end">serpyco-rs + ormsgpack</text>
-<path class="bar " d="M180 254H264.9q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="274.9" y="266.0" class="">24.3 µs</text>
+<path class="bar " d="M180 254H262.4q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="272.4" y="266.0" class="">23.9 µs</text>
 <text x="172.0" y="288.0" class="" text-anchor="end">mashumaro + ormsgpack</text>
 <path class="bar " d="M180 276H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="332.0" y="288.0" class="">39.9 µs</text>
+<text x="332.0" y="288.0" class="">40.3 µs</text>
 </svg>

@@ -9,34 +9,34 @@ text{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica
 <text x="16.0" y="46.0" class="note">Median latency, lower is better</text>
 <text x="16.0" y="78.0" class="own">Load</text>
 <text x="172.0" y="100.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 88H214.8q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="224.8" y="100.0" class="">20.6 µs</text>
+<path class="bar " d="M180 88H215.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="225.0" y="100.0" class="">20.8 µs</text>
 <text x="172.0" y="122.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 110H224.1q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="234.1" y="122.0" class="own">25.6 µs</text>
+<path class="bar own" d="M180 110H224.6q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="234.6" y="122.0" class="own">26.0 µs</text>
 <text x="172.0" y="144.0" class="" text-anchor="end">serpyco-rs + orjson</text>
-<path class="bar " d="M180 132H263.1q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="273.1" y="144.0" class="">46.4 µs</text>
+<path class="bar " d="M180 132H265.0q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="275.0" y="144.0" class="">47.5 µs</text>
 <text x="172.0" y="166.0" class="" text-anchor="end">pydantic</text>
-<path class="bar " d="M180 154H287.8q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="297.8" y="166.0" class="">59.5 µs</text>
+<path class="bar " d="M180 154H290.1q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="300.1" y="166.0" class="">61.0 µs</text>
 <text x="172.0" y="188.0" class="" text-anchor="end">mashumaro + orjson</text>
 <path class="bar " d="M180 176H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="332.0" y="188.0" class="">77.7 µs</text>
+<text x="332.0" y="188.0" class="">78.0 µs</text>
 <text x="16.0" y="222.0" class="own">Dump</text>
 <text x="172.0" y="244.0" class="" text-anchor="end">msgspec (Struct)</text>
-<path class="bar " d="M180 232H220.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="230.0" y="244.0" class="">12.4 µs</text>
+<path class="bar " d="M180 232H219.6q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="229.6" y="244.0" class="">12.3 µs</text>
 <text x="172.0" y="266.0" class="own" text-anchor="end">serpyco-rs</text>
-<path class="bar own" d="M180 254H226.7q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="236.7" y="266.0" class="own">14.3 µs</text>
+<path class="bar own" d="M180 254H220.9q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="230.9" y="266.0" class="own">12.7 µs</text>
 <text x="172.0" y="288.0" class="" text-anchor="end">serpyco-rs + orjson</text>
-<path class="bar " d="M180 276H250.4q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="260.4" y="288.0" class="">20.9 µs</text>
+<path class="bar " d="M180 276H248.1q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="258.1" y="288.0" class="">20.4 µs</text>
 <text x="172.0" y="310.0" class="" text-anchor="end">mashumaro + orjson</text>
-<path class="bar " d="M180 298H307.3q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="317.3" y="310.0" class="">36.9 µs</text>
+<path class="bar " d="M180 298H307.6q4 0 4 4v8q0 4 -4 4H180z"/>
+<text x="317.6" y="310.0" class="">37.2 µs</text>
 <text x="172.0" y="332.0" class="" text-anchor="end">pydantic</text>
 <path class="bar " d="M180 320H322.0q4 0 4 4v8q0 4 -4 4H180z"/>
-<text x="332.0" y="332.0" class="">41.1 µs</text>
+<text x="332.0" y="332.0" class="">41.3 µs</text>
 </svg>
