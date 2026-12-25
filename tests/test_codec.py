@@ -890,7 +890,8 @@ def test_typeddict_missing_key_with_forced_default(codec):
         month: NotRequired[int | None]
 
     serializer = Serializer(Movie, codec=codec, force_default_for_optional=True)
-    assert serializer.load({} if codec is None else dump_any(codec, {})) == {'year': None}
+    for raw, expected in (({}, {'year': None}), ({'month': None}, {'year': None, 'month': None})):
+        assert serializer.load(raw if codec is None else dump_any(codec, raw)) == expected
 
 
 @parametrize_codec
@@ -901,6 +902,7 @@ def test_typeddict_flatten_missing_optional_key_codec(codec):
 
     class Person(TypedDict):
         name: str
+        age: NotRequired[int]
         address: Annotated[Address, Flatten]
 
     s = Serializer(Person)
