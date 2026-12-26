@@ -705,7 +705,6 @@ def test_describe__typed_dict():
                 dict_key='barField',
                 required=False,
                 field_type=StringType(custom_encoder=None),
-                default=None,
             ),
             EntityField(
                 name='generic_field',
@@ -730,7 +729,6 @@ def test_describe__typed_dict__total_false():
                 dict_key='foo',
                 required=False,
                 field_type=IntegerType(custom_encoder=None),
-                default=None,
             ),
             EntityField(
                 name='bar',

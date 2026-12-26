@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use dyn_clone::{clone_trait_object, DynClone};
 use num_bigint::BigInt;
-use pyo3::exceptions::{PyAttributeError, PyRuntimeError};
+use pyo3::exceptions::{PyArithmeticError, PyAttributeError, PyRuntimeError};
 use pyo3::types::{
     PyBool, PyByteArray, PyBytes, PyDate, PyDateTime, PyDict, PyFloat, PyInt, PyList, PyMapping,
     PyMappingProxy, PyMemoryView, PySequence, PySet, PyString, PyTime, PyTuple, PyType,
@@ -572,6 +572,21 @@ pub struct DecimalEncoder {
     pub(crate) decimal_cls: Py<PyAny>,
 }
 
+impl DecimalEncoder {
+    #[inline]
+    fn build<'py>(&self, text: Bound<'py, PyString>) -> SerdeResult<Bound<'py, PyAny>> {
+        let py = text.py();
+        self.decimal_cls.bind(py).call1((&text,)).map_err(|err| {
+            // `decimal.InvalidOperation`: a well-formed number with an exponent out of range.
+            if err.is_instance_of::<PyArithmeticError>(py) {
+                invalid_type_err("decimal", &text)
+            } else {
+                err.into()
+            }
+        })
+    }
+}
+
 impl Encoder for DecimalEncoder {
     #[inline]
     fn dump<'a>(&self, value: &Bound<'a, PyAny>, _ctx: &Context) -> SerdeResult<Bound<'a, PyAny>> {
@@ -608,8 +623,7 @@ impl Encoder for DecimalEncoder {
             false
         };
         if valid {
-            let str_value = value.str()?;
-            Ok(self.decimal_cls.bind(value.py()).call1((str_value,))?)
+            self.build(value.str()?)
         } else {
             invalid_type!("decimal", value)
         }
@@ -643,7 +657,7 @@ impl Encoder for DecimalEncoder {
                 match raw.parse::<f64>() {
                     Ok(v) => {
                         check_bounds!(v, self.type_info)?;
-                        Ok(self.decimal_cls.bind(py).call1((PyString::new(py, raw),))?)
+                        self.build(PyString::new(py, raw))
                     }
                     // Unreachable: jiter only yields valid JSON numbers.
                     Err(_) => Err(invalid_number_err(raw)),
@@ -654,7 +668,7 @@ impl Encoder for DecimalEncoder {
                 match decimal_str_as_f64(s) {
                     Some(v) => {
                         check_bounds!(v, self.type_info)?;
-                        Ok(self.decimal_cls.bind(py).call1((PyString::new(py, s),))?)
+                        self.build(PyString::new(py, s))
                     }
                     None => {
                         // Not a decimal-shaped string -> same error as `load`.
@@ -1802,7 +1816,9 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
             } else {
                 continue; // already set from the stream
             };
-            enc.set(&target, field, val)?;
+            if let Some(val) = val {
+                enc.set(&target, field, val)?;
+            }
         }
     } else {
         let mut expect = 0;
@@ -1831,8 +1847,9 @@ fn load_object_streaming<'py, S: StreamingObject + 'py>(
         }
         for (idx, field) in fields.iter().enumerate() {
             if !seen.contains(idx) {
-                let val = field.get_default(py)?;
-                enc.set(&target, field, val)?;
+                if let Some(val) = field.get_default(py)? {
+                    enc.set(&target, field, val)?;
+                }
             }
         }
     }
@@ -1889,8 +1906,9 @@ fn load_dict_path<'a, S: StreamingObject + 'a>(
     };
     let target = enc.create(value.py())?;
     for field in enc.fields() {
-        let val = field.load_value(dict, ctx, enc.used_keys())?;
-        enc.set(&target, field, val)?;
+        if let Some(val) = field.load_value(dict, ctx, enc.used_keys())? {
+            enc.set(&target, field, val)?;
+        }
     }
     Ok(S::finish(target))
 }
@@ -1938,10 +1956,12 @@ pub struct Field {
 }
 
 impl Field {
-    pub(crate) fn get_default<'a>(&self, py: Python<'a>) -> SerdeResult<Bound<'a, PyAny>> {
+    /// `None`: an optional TypedDict key, left out of the result.
+    pub(crate) fn get_default<'a>(&self, py: Python<'a>) -> SerdeResult<Option<Bound<'a, PyAny>>> {
         match (&self.default, &self.default_factory) {
-            (Some(val), _) => Ok(val.bind(py).clone()),
-            (_, Some(factory)) => Ok(factory.bind(py).call0()?),
+            (Some(val), _) => Ok(Some(val.bind(py).clone())),
+            (_, Some(factory)) => Ok(Some(factory.bind(py).call0()?)),
+            (None, _) if !self.required => Ok(None),
             (None, _) => Err(missing_required_property(self.dict_key.bind(py))),
         }
     }
@@ -1953,20 +1973,21 @@ impl Field {
         val: &Bound<'a, PyDict>,
         ctx: &Context,
         used_keys: &Py<PySet>,
-    ) -> SerdeResult<Bound<'a, PyAny>> {
+    ) -> SerdeResult<Option<Bound<'a, PyAny>>> {
         if self.is_flattened {
             if self.is_dict_flatten {
                 let remaining_dict = create_remaining_dict(val, used_keys)?;
-                self.encoder.load(&remaining_dict, ctx)
+                self.encoder.load(&remaining_dict, ctx).map(Some)
             } else {
-                self.encoder.load(val, ctx)
+                self.encoder.load(val, ctx).map(Some)
             }
         } else {
             match val.get_item(&self.dict_key)? {
                 Some(field_val) => self
                     .encoder
                     .load(&field_val, ctx)
-                    .at_key(self.dict_key.bind(val.py()).as_any()),
+                    .at_key(self.dict_key.bind(val.py()).as_any())
+                    .map(Some),
                 None => self.get_default(val.py()),
             }
         }

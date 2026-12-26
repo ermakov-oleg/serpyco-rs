@@ -10,6 +10,8 @@ from serpyco_rs import JSON, SchemaValidationError, Serializer
 from serpyco_rs._impl import ErrorItem
 from serpyco_rs.metadata import CustomEncoder, Discriminator, Max, MaxLength, Min, MinLength, Pattern, post_load
 
+from tests._codecs import dump_any, parametrize_codec_or_dict
+
 
 def _check_errors(s: Serializer, value: Any, expected_errors: list[ErrorItem]):
     with pytest.raises(SchemaValidationError) as native_schema_error:
@@ -246,6 +248,22 @@ def test_decimal_validation__invalid_type():
         s.load('foo')
 
     assert e.value.errors == [ErrorItem(message='"foo" is not of type "decimal"', instance_path='')]
+
+
+@parametrize_codec_or_dict
+def test_decimal_validation__exponent_out_of_range(codec):
+    """`Decimal` raises `InvalidOperation` for it, not `ValueError`."""
+    value = '1e99999999999999999999'
+    data = value if codec is None else dump_any(codec, value)
+    with pytest.raises(SchemaValidationError) as e:
+        Serializer(Decimal, codec=codec).load(data)
+    assert e.value.errors == [ErrorItem(message=f'"{value}" is not of type "decimal"', instance_path='')]
+    assert Serializer(Union[Decimal, str], codec=codec).load(data) == value
+
+
+def test_decimal_validation__json_number_exponent_out_of_range():
+    with pytest.raises(SchemaValidationError):
+        Serializer(Decimal, codec=JSON).load('1e99999999999999999999')
 
 
 def test_boolean_validation__invalid_type():

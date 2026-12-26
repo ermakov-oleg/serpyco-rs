@@ -215,6 +215,15 @@ def test_load_query_params__typed_dict():
     assert serializer.load_query_params(MultiDict({'id': '1', 'name': 'test'})) == Foo(id=1, name='test')
 
 
+def test_load_query_params__typed_dict_missing_optional_keys():
+    class Foo(TypedDict, total=False):
+        id: int
+        tags: list[int]
+
+    serializer = serpyco_rs.Serializer(Foo)
+    assert serializer.load_query_params(MultiDict({'id': '1'})) == {'id': 1}
+
+
 def test_load_query_params__dict():
     serializer = serpyco_rs.Serializer(dict[str, int])
     assert serializer.load_query_params(MultiDict({'id': '1'})) == {'id': 1}
