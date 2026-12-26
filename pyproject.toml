@@ -55,6 +55,10 @@ property = [
     { include-group = "dev" },
     "schemathesis; python_version >= '3.11'",
 ]
+fuzz = [
+    { include-group = "dev" },
+    "msgspec",
+]
 lint = [
     { include-group = "dev" },
     "ruff",
