@@ -17,7 +17,7 @@ speedate = "0.19.0"
 dyn-clone = "1.0.20"
 nohash-hasher = "0.2"
 rustc-hash = "2"
-smallvec = "1"
+smallvec = "2"
 
 uuid = "1"
 
