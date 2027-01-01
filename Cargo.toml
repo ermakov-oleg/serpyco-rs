@@ -21,7 +21,7 @@ smallvec = "1"
 
 uuid = "1"
 
-jiter = { version = "0.20", features = ["num-bigint"] }
+jiter = { version = "0.21", features = ["num-bigint"] }
 num-bigint = "0.4"
 itoa = "1"
 zmij = { version = "1", default-features = false }

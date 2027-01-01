@@ -70,9 +70,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiter"
-version = "0.20.1"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "254c0926955d324b27ffe3d0633dc01f728afde877750ffa23d2b8d7c8d5cc52"
+checksum = "2560a0d5eb67ad11753d328045336583f42b40c55b57e8119bfeeb1dd2b364f9"
 dependencies = [
  "lexical-parse-float",
  "num-bigint",
